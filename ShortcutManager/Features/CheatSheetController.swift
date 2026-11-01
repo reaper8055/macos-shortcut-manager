@@ -9,9 +9,12 @@ final class CheatSheetController {
 
     private var flagsMonitor: Any?
     private var keyDownMonitor: Any?
+    private var localFlagsMonitor: Any?
+    private var localKeyDownMonitor: Any?
     private var holdTask: Task<Void, Never>?
     private var panel: NSPanel?
     private var isShowing = false
+    private var isPreviewMode = false
 
     private init() {}
 
@@ -33,9 +36,26 @@ final class CheatSheetController {
         keyDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] _ in
             Task { @MainActor in self?.cancelOrDismiss() }
         }
+        localFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            self?.handleFlagsChanged(flags)
+            return event
+        }
+        localKeyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if self?.isPreviewMode == true {
+                if event.keyCode == 53 { // Escape closes preview
+                    self?.dismiss()
+                    return nil
+                }
+                return event
+            }
+            self?.cancelOrDismiss()
+            return event
+        }
     }
 
     private func handleFlagsChanged(_ flags: NSEvent.ModifierFlags) {
+        if isPreviewMode { return }
         guard isEnabled else {
             cancelOrDismiss()
             return
@@ -56,32 +76,118 @@ final class CheatSheetController {
     private func cancelOrDismiss() {
         holdTask?.cancel()
         holdTask = nil
-        if isShowing {
-            panel?.orderOut(nil)
-            isShowing = false
+        if isShowing && !isPreviewMode {
+            dismiss()
         }
     }
 
+    func dismiss() {
+        holdTask?.cancel()
+        holdTask = nil
+        panel?.orderOut(nil)
+        isShowing = false
+        isPreviewMode = false
+    }
+
+    /// Shows the cheat sheet immediately in preview mode using Shortcut Manager's own menu bar shortcuts.
+    func showPreview() {
+        holdTask?.cancel()
+        holdTask = nil
+        let items = Self.readInProcessMenuItems(layout: KeyboardLayout.shared)
+        isPreviewMode = true
+        presentPanel(
+            appName: "Shortcut Manager",
+            appIcon: NSApp.applicationIconImage,
+            items: items,
+            isPreview: true
+        )
+    }
+
     func showForFrontmostApp() async {
-        guard Permissions.accessibilityGranted,
-              let app = NSWorkspace.shared.frontmostApplication else { return }
+        guard let app = NSWorkspace.shared.frontmostApplication else { return }
         let pid = app.processIdentifier
         let appName = app.localizedName ?? "Application"
         let appIcon = app.icon
         let layout = KeyboardLayout.shared
 
-        let items = await Task.detached(priority: .userInitiated) {
-            AccessibilityMenuReader.readMenuItems(pid: pid, layout: layout)
-                .filter { $0.combo != nil }
-        }.value
+        let items: [MenuItemInfo]
+        if pid == ProcessInfo.processInfo.processIdentifier {
+            items = Self.readInProcessMenuItems(layout: layout)
+        } else {
+            guard Permissions.accessibilityGranted else { return }
+            items = await Task.detached(priority: .userInitiated) {
+                AccessibilityMenuReader.readMenuItems(pid: pid, layout: layout)
+                    .filter { $0.combo != nil }
+            }.value
+        }
 
         guard !Task.isCancelled, !items.isEmpty else { return }
-        presentPanel(appName: appName, appIcon: appIcon, items: items)
+        isPreviewMode = false
+        presentPanel(appName: appName, appIcon: appIcon, items: items, isPreview: false)
     }
 
-    private func presentPanel(appName: String, appIcon: NSImage?, items: [MenuItemInfo]) {
-        let content = CheatSheetView(appName: appName, appIcon: appIcon, items: items) { [weak self] in
-            self?.cancelOrDismiss()
+    /// Reads Shortcut Manager's own `NSApp.mainMenu` in-process without needing Accessibility permissions.
+    private static func readInProcessMenuItems(layout: KeyboardLayout) -> [MenuItemInfo] {
+        var result: [MenuItemInfo] = []
+        if let mainMenu = NSApp.mainMenu {
+            for top in mainMenu.items.dropFirst() {
+                guard let sub = top.submenu else { continue }
+                let topTitle = top.title.isEmpty ? sub.title : top.title
+                guard !topTitle.isEmpty else { continue }
+                collectNSMenu(menu: sub, path: [topTitle], depth: 1, maxDepth: 4, layout: layout, into: &result)
+            }
+        }
+        if !result.isEmpty { return result }
+
+        // Fallback sample items if mainMenu has not populated yet
+        return [
+            MenuItemInfo(path: ["File", "New Custom Hotkey…"], combo: KeyCombo(keyCode: 45, modifiers: [.command]), isEnabled: true),
+            MenuItemInfo(path: ["File", "New App Menu Shortcut…"], combo: KeyCombo(keyCode: 45, modifiers: [.command, .shift]), isEnabled: true),
+            MenuItemInfo(path: ["File", "Import Profile…"], combo: KeyCombo(keyCode: 31, modifiers: [.command]), isEnabled: true),
+            MenuItemInfo(path: ["File", "Export Profile…"], combo: KeyCombo(keyCode: 14, modifiers: [.command, .shift]), isEnabled: true),
+            MenuItemInfo(path: ["View", "Reload Shortcuts"], combo: KeyCombo(keyCode: 15, modifiers: [.command]), isEnabled: true),
+        ]
+    }
+
+    private static func collectNSMenu(
+        menu: NSMenu,
+        path: [String],
+        depth: Int,
+        maxDepth: Int,
+        layout: KeyboardLayout,
+        into result: inout [MenuItemInfo]
+    ) {
+        guard depth <= maxDepth else { return }
+        for item in menu.items where !item.isSeparatorItem && !item.isHidden {
+            let title = item.title
+            guard !title.isEmpty else { continue }
+            let nextPath = path + [title]
+            if let sub = item.submenu {
+                collectNSMenu(menu: sub, path: nextPath, depth: depth + 1, maxDepth: maxDepth, layout: layout, into: &result)
+            } else if !item.keyEquivalent.isEmpty {
+                var mods = Modifiers(eventFlags: item.keyEquivalentModifierMask)
+                let key = item.keyEquivalent
+                if key != key.lowercased() && key.lowercased() != key.uppercased() {
+                    mods.insert(.shift)
+                }
+                let combo: KeyCombo?
+                if let special = SpecialKeys.byUserKeyEquivalent[key] {
+                    combo = KeyCombo(keyCode: special.keyCode, modifiers: mods)
+                } else if let code = layout.keyCode(for: key.lowercased()) {
+                    combo = KeyCombo(keyCode: code, modifiers: mods)
+                } else {
+                    combo = nil
+                }
+                if let combo {
+                    result.append(MenuItemInfo(path: nextPath, combo: combo, isEnabled: item.isEnabled))
+                }
+            }
+        }
+    }
+
+    private func presentPanel(appName: String, appIcon: NSImage?, items: [MenuItemInfo], isPreview: Bool) {
+        let content = CheatSheetView(appName: appName, appIcon: appIcon, items: items, isPreview: isPreview) { [weak self] in
+            self?.dismiss()
         }
         let hosting = NSHostingView(rootView: content)
         let size = NSSize(width: 820, height: 520)
@@ -125,6 +231,7 @@ private struct CheatSheetView: View {
     let appName: String
     let appIcon: NSImage?
     let items: [MenuItemInfo]
+    var isPreview: Bool = false
     let onClose: () -> Void
 
     private var groupedMenus: [(menu: String, items: [MenuItemInfo])] {
@@ -148,8 +255,15 @@ private struct CheatSheetView: View {
                 }
                 Text("\(appName) Shortcuts")
                     .font(.title3.bold())
+                if isPreview {
+                    Text("Preview")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.18), in: Capsule())
+                }
                 Spacer()
-                Text("Release ⌘ to close")
+                Text(isPreview ? "Press Esc or click × to close" : "Release ⌘ to close")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Button(action: onClose) {

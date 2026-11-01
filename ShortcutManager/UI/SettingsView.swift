@@ -119,13 +119,33 @@ struct SettingsView: View {
 
     private var cheatSheetTab: some View {
         Form {
-            Toggle("Show shortcut cheat sheet when holding ⌘", isOn: $cheatSheetEnabled)
-            Slider(value: $cheatSheetHoldDuration, in: 0.4...3.0, step: 0.2) {
-                Text("Hold duration: \(cheatSheetHoldDuration, specifier: "%.1f")s")
+            Section {
+                Toggle("Show shortcut cheat sheet when holding ⌘", isOn: $cheatSheetEnabled)
+                Slider(value: $cheatSheetHoldDuration, in: 0.4...3.0, step: 0.2) {
+                    Text("Hold duration: \(cheatSheetHoldDuration, specifier: "%.1f")s")
+                }
+                Text("Hold the Command (⌘) key by itself in any application to see an overlay of its menu shortcuts. Requires Accessibility permission for other apps.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            Text("Hold the Command (⌘) key by itself in any application to see an overlay of its menu shortcuts. Requires Accessibility permission.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+
+            Section("Preview") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("See how the floating overlay looks")
+                            .font(.callout)
+                        Text("Displays Shortcut Manager's menu shortcuts in the centered HUD overlay.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button {
+                        CheatSheetController.shared.showPreview()
+                    } label: {
+                        Label("Preview Cheat Sheet", systemImage: "eye")
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
     }
