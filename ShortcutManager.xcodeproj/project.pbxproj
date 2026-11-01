@@ -14,11 +14,19 @@
 			remoteGlobalIDString = AA0000000000000000000010;
 			remoteInfo = ShortcutManager;
 		};
+		AA0000000000000000000064 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AA0000000000000000000010;
+			remoteInfo = ShortcutManager;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		AA0000000000000000000004 /* ShortcutManager.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ShortcutManager.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000005 /* ShortcutManagerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ShortcutManagerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA0000000000000000000055 /* ShortcutManagerUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ShortcutManagerUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -30,6 +38,11 @@
 		AA0000000000000000000007 /* ShortcutManagerTests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = ShortcutManagerTests;
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000057 /* ShortcutManagerUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ShortcutManagerUITests;
 			sourceTree = "<group>";
 		};
 		AA0000000000000000000008 /* Config */ = {
@@ -54,6 +67,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA0000000000000000000062 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -62,6 +82,7 @@
 			children = (
 				AA0000000000000000000006 /* ShortcutManager */,
 				AA0000000000000000000007 /* ShortcutManagerTests */,
+				AA0000000000000000000057 /* ShortcutManagerUITests */,
 				AA0000000000000000000008 /* Config */,
 				AA0000000000000000000003 /* Products */,
 			);
@@ -72,6 +93,7 @@
 			children = (
 				AA0000000000000000000004 /* ShortcutManager.app */,
 				AA0000000000000000000005 /* ShortcutManagerTests.xctest */,
+				AA0000000000000000000055 /* ShortcutManagerUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -124,6 +146,29 @@
 			productReference = AA0000000000000000000005 /* ShortcutManagerTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		AA0000000000000000000060 /* ShortcutManagerUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA0000000000000000000033 /* Build configuration list for PBXNativeTarget "ShortcutManagerUITests" */;
+			buildPhases = (
+				AA0000000000000000000061 /* Sources */,
+				AA0000000000000000000062 /* Frameworks */,
+				AA0000000000000000000063 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				AA0000000000000000000065 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				AA0000000000000000000057 /* ShortcutManagerUITests */,
+			);
+			name = ShortcutManagerUITests;
+			packageProductDependencies = (
+			);
+			productName = ShortcutManagerUITests;
+			productReference = AA0000000000000000000055 /* ShortcutManagerUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -138,6 +183,10 @@
 						CreatedOnToolsVersion = 27.1;
 					};
 					AA0000000000000000000020 = {
+						CreatedOnToolsVersion = 27.1;
+						TestTargetID = AA0000000000000000000010;
+					};
+					AA0000000000000000000060 = {
 						CreatedOnToolsVersion = 27.1;
 						TestTargetID = AA0000000000000000000010;
 					};
@@ -159,6 +208,7 @@
 			targets = (
 				AA0000000000000000000010 /* ShortcutManager */,
 				AA0000000000000000000020 /* ShortcutManagerTests */,
+				AA0000000000000000000060 /* ShortcutManagerUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -172,6 +222,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		AA0000000000000000000023 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0000000000000000000063 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -195,6 +252,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA0000000000000000000061 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -202,6 +266,11 @@
 			isa = PBXTargetDependency;
 			target = AA0000000000000000000010 /* ShortcutManager */;
 			targetProxy = AA0000000000000000000024 /* PBXContainerItemProxy */;
+		};
+		AA0000000000000000000065 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AA0000000000000000000010 /* ShortcutManager */;
+			targetProxy = AA0000000000000000000064 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -346,6 +415,38 @@
 			};
 			name = Release;
 		};
+		AA0000000000000000000046 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.grimreaper.ShortcutManagerUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TEST_TARGET_NAME = ShortcutManager;
+			};
+			name = Debug;
+		};
+		AA0000000000000000000047 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.grimreaper.ShortcutManagerUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TEST_TARGET_NAME = ShortcutManager;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -372,6 +473,15 @@
 			buildConfigurations = (
 				AA0000000000000000000044 /* Debug */,
 				AA0000000000000000000045 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA0000000000000000000033 /* Build configuration list for PBXNativeTarget "ShortcutManagerUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000000000000000000046 /* Debug */,
+				AA0000000000000000000047 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

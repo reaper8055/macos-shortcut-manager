@@ -4,6 +4,9 @@ enum AppEnvironment {
     /// True when the app is hosting unit tests: skip hotkeys, monitors and other side effects.
     static let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
         || NSClassFromString("XCTestCase") != nil
+
+    /// True when launched by XCUITest (`--ui-testing`): uses an isolated in-memory backend and temporary directory.
+    static let isUITesting = CommandLine.arguments.contains("--ui-testing")
 }
 
 /// Sheets that can be opened from menus / toolbar.
@@ -42,7 +45,29 @@ struct ShortcutManagerApp: App {
     @AppStorage(AppSettingsKey.showMenuBarIcon) private var showMenuBarIcon = true
 
     init() {
-        let store = ShortcutStore(liveHotkeys: !AppEnvironment.isRunningTests)
+        let store: ShortcutStore
+        if AppEnvironment.isUITesting {
+            let tempRoot = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ShortcutManager-UITest-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+            let backend = InMemoryPreferencesBackend([
+                PreferenceDomains.global: [
+                    AppMenuShortcutsProvider.key: ["Lock Screen": "@\u{238b}"]
+                ],
+                PreferenceDomains.universalAccess: [
+                    AppMenuShortcutsProvider.customMenuAppsKey: [PreferenceDomains.global]
+                ]
+            ])
+            store = ShortcutStore(
+                backend: backend,
+                storage: CustomHotkeyStorage(fileURL: tempRoot.appendingPathComponent("hotkeys.json")),
+                backupDirectory: tempRoot.appendingPathComponent("Backups", isDirectory: true),
+                candidateDomains: { [] },
+                liveHotkeys: false,
+                activateSettings: { true }
+            )
+        } else {
+            store = ShortcutStore(liveHotkeys: !AppEnvironment.isRunningTests)
+        }
         _store = State(initialValue: store)
         AppDelegate.store = store
     }

@@ -6,7 +6,7 @@ DESTINATION := platform=macOS
 APP         := $(DERIVED)/Build/Products/Debug/ShortcutManager.app
 CONCEPT     ?= A
 
-.PHONY: build release test test-sanitize run clean icon
+.PHONY: build release test test-sanitize ui-test run clean icon
 
 icon:
 	swift Config/generate_app_icon.swift $(CONCEPT)
@@ -29,6 +29,10 @@ test-sanitize:
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) \
 		-derivedDataPath $(DERIVED) -destination '$(DESTINATION)' \
 		-enableAddressSanitizer YES -enableUndefinedBehaviorSanitizer YES test
+
+ui-test:
+	xcodebuild -project $(PROJECT) -scheme ShortcutManagerUITests \
+		-derivedDataPath $(DERIVED) -destination '$(DESTINATION)' test
 
 run: build
 	-pkill -x ShortcutManager

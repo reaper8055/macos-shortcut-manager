@@ -10,7 +10,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Self.applyApplicationIcon()
         AppSettingsKey.registerDefaults()
         Self.store?.start()
-        CheatSheetController.shared.start()
+        if !AppEnvironment.isUITesting {
+            CheatSheetController.shared.start()
+        }
 
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { _ in
