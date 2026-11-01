@@ -1,0 +1,75 @@
+import SwiftUI
+
+enum SidebarItem: Hashable {
+    case all
+    case conflicts
+    case systemAll
+    case systemCategory(String)
+    case appMenusAll
+    case appMenuDomain(String)
+    case custom
+
+    static func icon(forSystemCategory category: String) -> String {
+        switch category {
+        case "Mission Control": "macwindow.on.rectangle"
+        case "Screenshots": "camera.viewfinder"
+        case "Spotlight": "magnifyingglass"
+        case "Keyboard": "keyboard"
+        case "Input Sources": "globe"
+        case "Accessibility": "accessibility"
+        case "Launchpad & Dock": "dock.rectangle"
+        default: "gearshape"
+        }
+    }
+}
+
+struct SidebarView: View {
+    @Environment(ShortcutStore.self) private var store
+    @Environment(UIState.self) private var ui
+
+    var body: some View {
+        @Bindable var ui = ui
+        List(selection: $ui.sidebar) {
+            Section("Overview") {
+                NavigationLink(value: SidebarItem.all) {
+                    Label("All Shortcuts", systemImage: "command")
+                        .badge(store.allEntries.count)
+                }
+                NavigationLink(value: SidebarItem.conflicts) {
+                    Label("Conflicts", systemImage: "exclamationmark.triangle")
+                        .badge(store.conflictGroups.count)
+                        .foregroundStyle(store.conflictGroups.isEmpty ? Color.primary : Color.orange)
+                }
+                NavigationLink(value: SidebarItem.custom) {
+                    Label("Custom Hotkeys", systemImage: "bolt.fill")
+                        .badge(store.customHotkeys.count)
+                }
+            }
+
+            Section("System Shortcuts") {
+                NavigationLink(value: SidebarItem.systemAll) {
+                    Label("All System", systemImage: "apple.logo")
+                        .badge(store.systemEntries.count)
+                }
+                ForEach(store.systemCategories, id: \.self) { category in
+                    NavigationLink(value: SidebarItem.systemCategory(category)) {
+                        Label(category, systemImage: SidebarItem.icon(forSystemCategory: category))
+                    }
+                }
+            }
+
+            Section("App Menu Shortcuts") {
+                NavigationLink(value: SidebarItem.appMenusAll) {
+                    Label("All Apps", systemImage: "menubar.rectangle")
+                        .badge(store.appMenuEntries.count)
+                }
+                ForEach(store.appMenuDomains, id: \.domain) { item in
+                    NavigationLink(value: SidebarItem.appMenuDomain(item.domain)) {
+                        Label(item.name, systemImage: item.domain == PreferenceDomains.global ? "globe" : "app")
+                    }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+    }
+}

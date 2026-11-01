@@ -1,0 +1,122 @@
+import AppKit
+import SwiftUI
+
+struct MenuBarView: View {
+    @Environment(ShortcutStore.self) private var store
+    @Environment(UIState.self) private var ui
+    @Environment(\.openWindow) private var openWindow
+
+    @State private var query = ""
+
+    private var matchingEntries: [ShortcutEntry] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return [] }
+        return store.allEntries
+            .filter { $0.isEnabled && $0.matches(query: q) }
+            .prefix(8)
+            .map { $0 }
+    }
+
+    var body: some View {
+        @Bindable var store = store
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: "command.square.fill")
+                    .foregroundStyle(Color.accentColor)
+                Text("Shortcut Manager")
+                    .font(.headline)
+                Spacer()
+                if !store.conflictGroups.isEmpty {
+                    Label("\(store.conflictGroups.count)", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .help("\(store.conflictGroups.count) shortcut conflict(s)")
+                }
+            }
+
+            TextField("Quick search shortcuts…", text: $query)
+                .textFieldStyle(.roundedBorder)
+
+            if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                if matchingEntries.isEmpty {
+                    Text("No matching shortcuts")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(matchingEntries) { entry in
+                            Button {
+                                openMainWindow(selecting: entry.id)
+                            } label: {
+                                HStack {
+                                    Text(entry.title)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if let combo = entry.combo {
+                                        Text(combo.displayString)
+                                            .font(.system(.caption, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                Divider()
+            }
+
+            if !store.customHotkeys.isEmpty {
+                Text("Custom Hotkeys")
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+
+                ForEach(store.customHotkeys.prefix(6)) { hotkey in
+                    HStack {
+                        Button {
+                            Task { await store.run(hotkey.action) }
+                        } label: {
+                            Label(hotkey.name, systemImage: hotkey.action.kind.systemImage)
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!hotkey.isEnabled)
+
+                        Spacer()
+                        if let combo = hotkey.combo {
+                            Text(combo.displayString)
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Divider()
+            }
+
+            Toggle("Pause Custom Hotkeys", isOn: $store.customHotkeysPaused)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+            Divider()
+
+            HStack {
+                Button("Open Shortcut Manager") {
+                    openMainWindow(selecting: nil)
+                }
+                Spacer()
+                Button("Quit") {
+                    NSApplication.shared.terminate(nil)
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 310)
+    }
+
+    private func openMainWindow(selecting id: String?) {
+        if let id { ui.selectedEntryID = id }
+        NSApp.setActivationPolicy(.regular)
+        openWindow(id: "main")
+        NSApp.activate()
+    }
+}

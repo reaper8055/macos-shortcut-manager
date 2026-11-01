@@ -1,0 +1,231 @@
+import SwiftUI
+
+struct CustomHotkeyDetailView: View {
+    @Environment(ShortcutStore.self) private var store
+    let hotkeyID: UUID
+
+    @State private var draft = CustomHotkey(name: "", combo: nil, action: HotkeyAction(kind: .launchApp, value: ""))
+    @State private var shortcutsList: [String] = []
+    @State private var isTesting = false
+
+    private var current: CustomHotkey? { store.customHotkey(id: hotkeyID) }
+
+    var body: some View {
+        ScrollView {
+            if let current {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("Custom Global Hotkey", systemImage: "bolt.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(current.name.isEmpty ? "Untitled Hotkey" : current.name)
+                                .font(.title2.bold())
+                            Text(current.action.summary)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            store.deleteCustomHotkey(id: hotkeyID)
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+
+                    if let regError = store.hotkeyErrors[hotkeyID] {
+                        Label(regError, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                            .font(.callout)
+                    }
+
+                    Divider()
+
+                    CustomHotkeyFormFields(
+                        hotkey: $draft,
+                        excludingEntryID: "custom.\(hotkeyID.uuidString)",
+                        shortcutsList: shortcutsList
+                    )
+
+                    HStack(spacing: 12) {
+                        Button("Save Changes") {
+                            store.updateCustomHotkey(draft)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty || draft.action.value.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                        Button {
+                            isTesting = true
+                            Task {
+                                await store.run(draft.action)
+                                isTesting = false
+                            }
+                        } label: {
+                            Label(isTesting ? "Running…" : "Test Action", systemImage: "play.fill")
+                        }
+                        .disabled(isTesting || draft.action.value.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                        if let msg = store.lastActionMessage {
+                            Text(msg)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                    }
+                }
+                .padding(20)
+            }
+        }
+        .onAppear { sync() }
+        .onChange(of: hotkeyID) { _, _ in sync() }
+        .task {
+            shortcutsList = await ActionRunner.listShortcuts()
+        }
+    }
+
+    private func sync() {
+        if let current { draft = current }
+    }
+}
+
+struct NewCustomHotkeySheet: View {
+    @Environment(ShortcutStore.self) private var store
+    @Environment(UIState.self) private var ui
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var draft = CustomHotkey(
+        name: "",
+        combo: nil,
+        action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")
+    )
+    @State private var shortcutsList: [String] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("New Custom Global Hotkey")
+                .font(.title3.bold())
+
+            CustomHotkeyFormFields(
+                hotkey: $draft,
+                excludingEntryID: nil,
+                shortcutsList: shortcutsList
+            )
+
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                Button("Create Hotkey") {
+                    store.addCustomHotkey(draft)
+                    ui.selectedEntryID = "custom.\(draft.id.uuidString)"
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty || draft.action.value.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 560)
+        .task {
+            shortcutsList = await ActionRunner.listShortcuts()
+        }
+    }
+}
+
+struct CustomHotkeyFormFields: View {
+    @Environment(ShortcutStore.self) private var store
+    @Binding var hotkey: CustomHotkey
+    let excludingEntryID: String?
+    let shortcutsList: [String]
+
+    var body: some View {
+        Form {
+            TextField("Name", text: $hotkey.name, prompt: Text("e.g. Open Terminal"))
+
+            Toggle("Enabled", isOn: $hotkey.isEnabled)
+
+            LabeledContent("Key Combination") {
+                ShortcutRecorderView(
+                    combo: $hotkey.combo,
+                    conflictScope: nil,
+                    excludingEntryID: excludingEntryID,
+                    requireModifier: true
+                )
+            }
+
+            Picker("Action Type", selection: $hotkey.action.kind) {
+                ForEach(HotkeyAction.Kind.allCases) { kind in
+                    Label(kind.label, systemImage: kind.systemImage).tag(kind)
+                }
+            }
+            .onChange(of: hotkey.action.kind) { _, newKind in
+                switch newKind {
+                case .launchApp:
+                    if hotkey.action.value.isEmpty { hotkey.action.value = store.installedApps.first?.bundleID ?? "com.apple.Finder" }
+                case .openURL:
+                    if !hotkey.action.value.contains("://") && !hotkey.action.value.hasPrefix("/") {
+                        hotkey.action.value = "https://"
+                    }
+                case .runShortcut:
+                    if let first = shortcutsList.first, hotkey.action.value.isEmpty {
+                        hotkey.action.value = first
+                    }
+                case .shellScript, .appleScript:
+                    break
+                }
+            }
+
+            switch hotkey.action.kind {
+            case .launchApp:
+                Picker("Application", selection: $hotkey.action.value) {
+                    ForEach(store.installedApps) { app in
+                        Text("\(app.name) (\(app.bundleID))").tag(app.bundleID)
+                    }
+                }
+
+            case .openURL:
+                LabeledContent("URL or Path") {
+                    HStack {
+                        TextField("https://example.com or /Applications/Notes.app", text: $hotkey.action.value)
+                            .textFieldStyle(.roundedBorder)
+                        Button("Choose File…") {
+                            let panel = NSOpenPanel()
+                            panel.canChooseFiles = true
+                            panel.canChooseDirectories = true
+                            if panel.runModal() == .OK, let url = panel.url {
+                                hotkey.action.value = url.path
+                            }
+                        }
+                    }
+                }
+
+            case .shellScript:
+                LabeledContent("Shell Script (/bin/zsh)") {
+                    TextEditor(text: $hotkey.action.value)
+                        .font(.system(.body, design: .monospaced))
+                        .frame(minHeight: 90)
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
+                }
+
+            case .appleScript:
+                LabeledContent("AppleScript") {
+                    TextEditor(text: $hotkey.action.value)
+                        .font(.system(.body, design: .monospaced))
+                        .frame(minHeight: 90)
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
+                }
+
+            case .runShortcut:
+                if shortcutsList.isEmpty {
+                    TextField("Shortcut Name", text: $hotkey.action.value)
+                } else {
+                    Picker("Shortcut", selection: $hotkey.action.value) {
+                        ForEach(shortcutsList, id: \.self) { name in
+                            Text(name).tag(name)
+                        }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}

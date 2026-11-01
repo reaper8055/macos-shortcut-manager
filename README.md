@@ -1,0 +1,26 @@
+# Shortcut Manager for macOS
+
+A native SwiftUI macOS application (main window + menu bar icon) that lets you inspect, search, create, and manage all OS-level keyboard shortcuts in one place — built with **zero third-party dependencies** using only Apple's system frameworks.
+
+## Features
+
+1. **System Shortcuts (`com.apple.symbolichotkeys`)** — View, rebind, enable/disable, or reset shortcuts from *System Settings → Keyboard → Keyboard Shortcuts* (Mission Control, Spotlight, Screenshots, Accessibility, Input Sources, Spaces). Changes apply immediately via `activateSettings -u`.
+2. **App Menu Shortcuts (`NSUserKeyEquivalents`)** — Create and edit custom menu item shortcuts for all applications (`NSGlobalDomain`) or specific apps, including nested menu paths (`Menu>Submenu>Item`) and live menu-bar inspection of running apps via Accessibility.
+3. **Custom Global Hotkeys (Carbon `RegisterEventHotKey`)** — Register system-wide hotkeys that launch apps, open URLs/files, run `/bin/zsh` scripts, run AppleScripts, or run Apple Shortcuts workflows. Requires no Accessibility or Input Monitoring permissions.
+4. **Conflict Detection** — Automatically detects overlapping shortcuts across system shortcuts, global app menu shortcuts, per-app shortcuts, and custom hotkeys.
+5. **Safety Backups & Restore** — Automatically snapshots `com.apple.symbolichotkeys` and all `NSUserKeyEquivalents` domains before the first change to `~/Library/Application Support/ShortcutManager/Backups/`.
+6. **JSON Profiles** — Export and import portable shortcut profiles with a diff preview.
+7. **Hold-⌘ Cheat Sheet** — Hold ⌘ for 1 second in any application to display a floating overlay of that app's menu bar shortcuts.
+
+## Building & Running
+
+No external tools or packages are needed — only Xcode:
+
+```bash
+make build    # Debug build
+make test     # Run unit test suite (uses an in-memory preferences backend; never touches real user settings)
+make release  # Release build
+make run      # Build and launch ShortcutManager.app
+```
+
+You can also open `ShortcutManager.xcodeproj` directly in Xcode.

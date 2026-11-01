@@ -1,0 +1,100 @@
+import Foundation
+
+/// Reads and writes System Settings → Keyboard → Shortcuts (com.apple.symbolichotkeys).
+///
+/// Storage format:
+/// ```
+/// AppleSymbolicHotKeys = {
+///   "<id>" = { enabled = 1; value = { type = standard; parameters = (ascii, keyCode, modifierMask); }; };
+/// }
+/// ```
+/// An id that is absent from the dictionary uses the macOS default.
+struct SymbolicHotKeysProvider: Sendable {
+    static let key = "AppleSymbolicHotKeys"
+    let backend: PreferencesBackend
+    var domain: String = PreferenceDomains.symbolicHotKeys
+
+    // MARK: Read
+
+    func rawHotKeys() -> [String: Any] {
+        backend.value(forKey: Self.key, domain: domain) as? [String: Any] ?? [:]
+    }
+
+    func loadEntries() -> [ShortcutEntry] {
+        let raw = rawHotKeys()
+        var ids = Set(SymbolicHotKeysCatalog.all.map(\.id))
+        for k in raw.keys { if let id = Int(k) { ids.insert(id) } }
+
+        return ids.sorted().map { id in
+            let info = SymbolicHotKeysCatalog.byID[id]
+            let stored = raw[String(id)] as? [String: Any]
+            var entry = ShortcutEntry(
+                source: .system(id: id),
+                title: SymbolicHotKeysCatalog.name(for: id),
+                category: SymbolicHotKeysCatalog.category(for: id),
+                combo: info?.defaultCombo,
+                isEnabled: (stored?["enabled"] as? Bool) ?? (info?.defaultEnabled ?? false),
+                isCustomized: stored != nil,
+                defaultCombo: info?.defaultCombo
+            )
+            if let value = stored?["value"] as? [String: Any] {
+                if (value["type"] as? String) == "standard", let params = Self.intArray(value["parameters"]) {
+                    entry.combo = KeyCombo(symbolicParameters: params)
+                } else {
+                    entry.combo = nil
+                    entry.isReadOnly = true
+                }
+            }
+            return entry
+        }
+    }
+
+    // MARK: Write
+
+    /// Sets the key combo (nil = no key) and enabled state for `id`.
+    func setShortcut(id: Int, combo: KeyCombo?, enabled: Bool, layout: KeyboardLayout) {
+        var all = rawHotKeys()
+        var item = all[String(id)] as? [String: Any] ?? [:]
+        item["enabled"] = enabled
+        let params = combo?.symbolicParameters(layout: layout) ?? [KeyCombo.noKey, KeyCombo.noKey, 0]
+        item["value"] = ["type": "standard", "parameters": params] as [String: Any]
+        all[String(id)] = item
+        write(all)
+    }
+
+    /// Toggles enabled without touching the key (keeps unknown value types intact).
+    func setEnabled(id: Int, enabled: Bool) {
+        var all = rawHotKeys()
+        var item = all[String(id)] as? [String: Any] ?? [:]
+        item["enabled"] = enabled
+        if item["value"] == nil, let params = SymbolicHotKeysCatalog.byID[id]?.defaultParameters {
+            item["value"] = ["type": "standard", "parameters": params] as [String: Any]
+        }
+        all[String(id)] = item
+        write(all)
+    }
+
+    /// Removes the override so macOS uses its default.
+    func resetToDefault(id: Int) {
+        var all = rawHotKeys()
+        all.removeValue(forKey: String(id))
+        write(all)
+    }
+
+    /// Replaces the whole dictionary (used by backup restore / profile import). nil removes the key entirely.
+    func replaceAll(_ dict: [String: Any]?) {
+        backend.setValue(dict, forKey: Self.key, domain: domain)
+        backend.synchronize(domain: domain)
+    }
+
+    private func write(_ all: [String: Any]) {
+        backend.setValue(all, forKey: Self.key, domain: domain)
+        backend.synchronize(domain: domain)
+    }
+
+    static func intArray(_ value: Any?) -> [Int]? {
+        if let ints = value as? [Int] { return ints }
+        if let nums = value as? [NSNumber] { return nums.map(\.intValue) }
+        return nil
+    }
+}
