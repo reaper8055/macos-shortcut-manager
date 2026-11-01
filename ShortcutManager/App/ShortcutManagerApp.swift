@@ -99,7 +99,7 @@ struct ShortcutManagerApp: App {
             }
         }
 
-        MenuBarExtra("Shortcut Manager", systemImage: "command.square", isInserted: $showMenuBarIcon) {
+        MenuBarExtra("Shortcut Manager", image: "MenuBarIcon", isInserted: $showMenuBarIcon) {
             MenuBarView()
                 .environment(store)
                 .environment(ui)

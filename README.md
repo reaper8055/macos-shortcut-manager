@@ -12,6 +12,14 @@ A native SwiftUI macOS application (main window + menu bar icon) that lets you i
 6. **JSON Profiles** — Export and import portable shortcut profiles with a diff preview.
 7. **Hold-⌘ Cheat Sheet** — Hold ⌘ for 1 second in any application to display a floating overlay of that app's menu bar shortcuts.
 
+## Permissions & Privacy
+
+Shortcut Manager runs locally with zero network access and only requests macOS permissions when a specific feature requires them:
+
+- **No Startup Permission Prompts**: On launch, Shortcut Manager reads `~/Library/Preferences/com.apple.symbolichotkeys.plist` and only those app preference domains registered in `com.apple.universalaccess` (`com.apple.custommenu.apps`) plus `NSGlobalDomain`. It never scans TCC-protected media preference domains (such as `com.apple.Music`, which would otherwise trigger an Apple Music / Media Library permission prompt via `cfprefsd`).
+- **Accessibility (Optional)**: Only requested if you use the **Pick from Running App…** menu inspector or the **Hold-⌘ Cheat Sheet** overlay (`AXUIElement` inspection of another app's menu bar). Managing system shortcuts, app menu shortcuts by title, and custom global hotkeys (`RegisterEventHotKey`) works without Accessibility access.
+- **Automation / Apple Events (Optional)**: Only requested if you create and trigger a custom hotkey whose action runs an AppleScript targeting another app.
+
 ## Building & Running
 
 No external tools or packages are needed — only Xcode:

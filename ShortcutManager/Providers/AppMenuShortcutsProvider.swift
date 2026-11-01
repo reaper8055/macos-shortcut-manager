@@ -119,14 +119,24 @@ struct AppMenuShortcutsProvider: Sendable {
 
     // MARK: Default candidate domains
 
-    /// Installed app bundle IDs plus every preference file in ~/Library/Preferences.
+    /// Bundle identifiers whose preference domains are gated behind macOS TCC prompts
+    /// (e.g. `kTCCServiceMediaLibrary` for Apple Music) when queried via `cfprefsd`.
+    static let tccProtectedDomains: Set<String> = [
+        "com.apple.Music",
+        "com.apple.iTunes",
+        "com.apple.amp.mediasharingd",
+        "com.apple.TV",
+        "com.apple.podcasts",
+        "com.apple.Photos"
+    ]
+
+    /// Default additional candidate domains beyond `com.apple.universalaccess` → `com.apple.custommenu.apps`
+    /// and `NSGlobalDomain`.
+    ///
+    /// Returning `[]` here avoids scanning every installed app and `~/Library/Preferences/*.plist`
+    /// on launch, which would otherwise query `com.apple.Music` via `CFPreferencesCopyValue` and
+    /// trigger an unnecessary macOS Apple Music (`kTCCServiceMediaLibrary`) permission prompt.
     static func defaultCandidateDomains() -> [String] {
-        var domains = Set(InstalledApps.scan().map(\.bundleID))
-        let prefs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences")
-        if let files = try? FileManager.default.contentsOfDirectory(atPath: prefs.path) {
-            for f in files where f.hasSuffix(".plist") { domains.insert(String(f.dropLast(6))) }
-        }
-        domains.remove(".GlobalPreferences")
-        return Array(domains)
+        []
     }
 }

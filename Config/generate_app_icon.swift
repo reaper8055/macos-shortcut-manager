@@ -678,6 +678,45 @@ struct IconConceptC: View {
     }
 }
 
+// MARK: - Menu Bar Template Icon (3-Keycap Silhouette Matching App Icon)
+
+struct MenuBarTemplateIcon: View {
+    var body: some View {
+        GeometryReader { geo in
+            let s = geo.size.width / 18.0
+            VStack(spacing: 1.5 * s) {
+                HStack(spacing: 1.5 * s) {
+                    RoundedRectangle(cornerRadius: 1.6 * s, style: .continuous)
+                        .strokeBorder(Color.black, lineWidth: 1.35 * s)
+                        .frame(width: 6.75 * s, height: 6.2 * s)
+                        .overlay(
+                            Image(systemName: "option")
+                                .font(.system(size: 3.3 * s, weight: .bold))
+                                .foregroundStyle(Color.black)
+                        )
+                    RoundedRectangle(cornerRadius: 1.6 * s, style: .continuous)
+                        .strokeBorder(Color.black, lineWidth: 1.35 * s)
+                        .frame(width: 6.75 * s, height: 6.2 * s)
+                        .overlay(
+                            Image(systemName: "shift.fill")
+                                .font(.system(size: 3.1 * s, weight: .bold))
+                                .foregroundStyle(Color.black)
+                        )
+                }
+                RoundedRectangle(cornerRadius: 1.8 * s, style: .continuous)
+                    .strokeBorder(Color.black, lineWidth: 1.45 * s)
+                    .frame(width: 15.0 * s, height: 7.3 * s)
+                    .overlay(
+                        Image(systemName: "command")
+                            .font(.system(size: 4.3 * s, weight: .bold))
+                            .foregroundStyle(Color.black)
+                    )
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+    }
+}
+
 // MARK: - Rendering Helper
 
 @MainActor
@@ -727,13 +766,47 @@ func generateAppIconSet(concept: String, to appIconDir: URL) throws {
 }
 
 @MainActor
+func generateMenuBarIconSet(to menuBarDir: URL) throws {
+    try FileManager.default.createDirectory(at: menuBarDir, withIntermediateDirectories: true)
+    try renderPNG(MenuBarTemplateIcon(), pixelSize: 18, to: menuBarDir.appendingPathComponent("menubar_18x18.png"))
+    try renderPNG(MenuBarTemplateIcon(), pixelSize: 36, to: menuBarDir.appendingPathComponent("menubar_18x18@2x.png"))
+
+    let contentsJSON = """
+    {
+      "images" : [
+        {
+          "filename" : "menubar_18x18.png",
+          "idiom" : "mac",
+          "scale" : "1x"
+        },
+        {
+          "filename" : "menubar_18x18@2x.png",
+          "idiom" : "mac",
+          "scale" : "2x"
+        }
+      ],
+      "info" : {
+        "author" : "xcode",
+        "version" : 1
+      },
+      "properties" : {
+        "template-rendering-intent" : "template"
+      }
+    }
+    """
+    try contentsJSON.write(to: menuBarDir.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
+}
+
+@MainActor
 func main() throws {
     let selectedConcept = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "A"
     let scriptURL = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
     let repoRoot = scriptURL.deletingLastPathComponent().deletingLastPathComponent()
     let appIconDir = repoRoot.appendingPathComponent("ShortcutManager/Assets.xcassets/AppIcon.appiconset")
     try generateAppIconSet(concept: selectedConcept, to: appIconDir)
-    print("Generated AppIcon.appiconset using concept \(selectedConcept.uppercased()).")
+    let menuBarDir = repoRoot.appendingPathComponent("ShortcutManager/Assets.xcassets/MenuBarIcon.imageset")
+    try generateMenuBarIconSet(to: menuBarDir)
+    print("Generated AppIcon.appiconset and MenuBarIcon.imageset using concept \(selectedConcept.uppercased()).")
 }
 
 try MainActor.assumeIsolated {

@@ -21,7 +21,7 @@ struct MenuBarView: View {
         @Bindable var store = store
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Image(systemName: "command.square.fill")
+                Image("MenuBarIcon")
                     .foregroundStyle(Color.accentColor)
                 Text("Shortcut Manager")
                     .font(.headline)

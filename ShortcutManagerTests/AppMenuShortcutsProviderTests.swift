@@ -21,4 +21,9 @@ final class AppMenuShortcutsProviderTests: XCTestCase {
         XCTAssertTrue(provider.registeredDomains().isEmpty)
         XCTAssertTrue(provider.loadEntries(layout: layout, appName: { $0 }).isEmpty)
     }
+
+    func testDefaultCandidateDomainsDoesNotIncludeTCCProtectedMediaApps() {
+        let candidates = Set(AppMenuShortcutsProvider.defaultCandidateDomains())
+        XCTAssertTrue(candidates.isDisjoint(with: AppMenuShortcutsProvider.tccProtectedDomains))
+    }
 }
