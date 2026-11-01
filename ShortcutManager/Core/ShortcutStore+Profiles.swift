@@ -64,14 +64,15 @@ extension ShortcutStore {
                 section: "Custom",
                 title: item.name,
                 from: existing.map { format($0.combo, $0.isEnabled) },
-                to: format(item.combo, item.isEnabled)
+                to: format(item.combo, item.isEnabled),
+                details: item.action.summary
             ))
         }
 
         return changes
     }
 
-    func applyImport(_ profile: ShortcutProfile) async {
+    func applyImport(_ profile: ShortcutProfile, disableExecutableScripts: Bool = false) async {
         guard prepareForWrite() else { return }
         do {
             try backupManager.createSnapshot(reason: "Before profile import")
@@ -91,7 +92,13 @@ extension ShortcutStore {
             appMenus.replace(domain: domain, with: dict)
         }
         if let custom = profile.custom {
-            upsertCustomHotkeys(custom)
+            let sanitized = custom.map { item -> CustomHotkey in
+                guard disableExecutableScripts && item.action.isExecutableScript else { return item }
+                var copy = item
+                copy.isEnabled = false
+                return copy
+            }
+            upsertCustomHotkeys(sanitized)
         }
         if profile.system?.isEmpty == false {
             applySystemChanges()

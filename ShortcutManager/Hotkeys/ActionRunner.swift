@@ -26,10 +26,19 @@ enum ActionRunner {
 
         case .openURL:
             let trimmed = action.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  trimmed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
+                return Result(success: false, output: "Invalid URL")
+            }
             let url: URL? = trimmed.hasPrefix("/") || trimmed.hasPrefix("~")
                 ? URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath)
                 : URL(string: trimmed)
-            guard let url else { return Result(success: false, output: "Invalid URL") }
+            guard let url,
+                  let scheme = url.scheme?.lowercased(),
+                  scheme != "javascript",
+                  scheme != "data" else {
+                return Result(success: false, output: "Invalid or blocked URL scheme")
+            }
             let ok = NSWorkspace.shared.open(url)
             return Result(success: ok, output: ok ? "" : "Could not open \(trimmed)")
 
@@ -40,7 +49,12 @@ enum ActionRunner {
             return await runProcess("/usr/bin/osascript", ["-e", action.value])
 
         case .runShortcut:
-            return await runProcess("/usr/bin/shortcuts", ["run", action.value])
+            let name = action.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty,
+                  name.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
+                return Result(success: false, output: "Invalid shortcut name")
+            }
+            return await runProcess("/usr/bin/shortcuts", ["run", "--", name])
         }
     }
 

@@ -17,10 +17,14 @@ struct CustomHotkeyStorage: Sendable {
     }
 
     func save(_ hotkeys: [CustomHotkey]) throws {
-        try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let fm = FileManager.default
+        let dir = fileURL.deletingLastPathComponent()
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(hotkeys).write(to: fileURL, options: .atomic)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
     }
 
     static func entry(for hotkey: CustomHotkey) -> ShortcutEntry {

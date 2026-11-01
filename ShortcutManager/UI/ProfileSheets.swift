@@ -89,6 +89,7 @@ struct ImportProfileSheet: View {
     @State private var profile: ShortcutProfile?
     @State private var changes: [ProfileChange] = []
     @State private var errorMessage: String?
+    @State private var disableExecutableScripts = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -108,6 +109,19 @@ struct ImportProfileSheet: View {
                                        systemImage: "doc",
                                        description: Text("This profile does not contain any changes."))
             } else {
+                if profile?.containsExecutableScripts == true {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("This profile contains custom hotkeys that run shell scripts or AppleScripts. Review the Details column carefully before importing.",
+                              systemImage: "exclamationmark.shield.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Toggle("Import shell & AppleScript hotkeys as disabled (recommended)", isOn: $disableExecutableScripts)
+                            .font(.caption)
+                    }
+                    .padding(10)
+                    .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                }
+
                 Text("A safety backup will be created automatically before applying these changes.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -117,21 +131,27 @@ struct ImportProfileSheet: View {
                         Text(item.kind.rawValue)
                             .foregroundStyle(item.kind == .unchanged ? .secondary : .primary)
                     }
-                    .width(80)
+                    .width(75)
                     TableColumn("Section", value: \.section)
-                        .width(120)
+                        .width(110)
                     TableColumn("Shortcut", value: \.title)
                     TableColumn("Current") { item in
                         Text(item.from ?? "—")
                             .font(.system(.callout, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
-                    .width(100)
+                    .width(95)
                     TableColumn("New") { item in
                         Text(item.to)
                             .font(.system(.callout, design: .monospaced))
                     }
-                    .width(100)
+                    .width(95)
+                    TableColumn("Details") { item in
+                        Text(item.details ?? "—")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 .frame(minHeight: 260)
             }
@@ -142,7 +162,7 @@ struct ImportProfileSheet: View {
                 if let profile, !changes.isEmpty {
                     Button("Apply Import") {
                         Task {
-                            await store.applyImport(profile)
+                            await store.applyImport(profile, disableExecutableScripts: disableExecutableScripts)
                             dismiss()
                         }
                     }
@@ -151,7 +171,7 @@ struct ImportProfileSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 680, height: 460)
+        .frame(width: 760, height: 500)
         .onAppear {
             do {
                 let data = try Data(contentsOf: fileURL)

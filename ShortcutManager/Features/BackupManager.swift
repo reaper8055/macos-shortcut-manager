@@ -70,9 +70,13 @@ struct BackupManager: Sendable {
             folder = directory.appendingPathComponent("\(formatter.string(from: date))-\(n)")
             n += 1
         }
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         let data = try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
-        try data.write(to: folder.appendingPathComponent(Self.fileName), options: .atomic)
+        let plistURL = folder.appendingPathComponent(Self.fileName)
+        try data.write(to: plistURL, options: .atomic)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: plistURL.path)
         return Backup(url: folder, createdAt: date, reason: reason)
     }
 

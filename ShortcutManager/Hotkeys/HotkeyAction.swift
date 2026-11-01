@@ -31,6 +31,10 @@ struct HotkeyAction: Codable, Hashable, Sendable {
     /// Bundle ID, URL string, script source or shortcut name depending on `kind`.
     var value: String
 
+    var isExecutableScript: Bool {
+        kind == .shellScript || kind == .appleScript
+    }
+
     var summary: String {
         switch kind {
         case .launchApp: "Launch \(value)"

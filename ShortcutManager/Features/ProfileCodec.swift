@@ -25,6 +25,11 @@ struct ShortcutProfile: Codable, Equatable, Sendable {
     var system: [SystemItem]?
     var appMenus: [AppMenuItem]?
     var custom: [CustomHotkey]?
+
+    /// True when the profile includes custom hotkeys that execute shell scripts or AppleScripts.
+    var containsExecutableScripts: Bool {
+        (custom ?? []).contains { $0.action.isExecutableScript }
+    }
 }
 
 /// One line of the import preview.
@@ -36,6 +41,7 @@ struct ProfileChange: Identifiable, Hashable, Sendable {
     let title: String
     let from: String?
     let to: String
+    var details: String? = nil
 }
 
 enum ProfileCodec {
