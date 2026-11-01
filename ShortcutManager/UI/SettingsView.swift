@@ -9,11 +9,16 @@ struct SettingsView: View {
     @AppStorage(AppSettingsKey.hideDockIconWhenClosed) private var hideDockIconWhenClosed = true
     @AppStorage(AppSettingsKey.cheatSheetEnabled) private var cheatSheetEnabled = true
     @AppStorage(AppSettingsKey.cheatSheetHoldDuration) private var cheatSheetHoldDuration = 1.0
+    @AppStorage(AppSettingsKey.iconVariant) private var iconVariantRaw = AppIconVariant.optionA.rawValue
 
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
     @State private var launchAtLoginError: String?
     @State private var accessibilityGranted = Permissions.accessibilityGranted
     @State private var confirmRestoreBackup: Backup?
+
+    private var activeVariant: AppIconVariant {
+        AppIconVariant(rawValue: iconVariantRaw) ?? .optionA
+    }
 
     var body: some View {
         TabView {
@@ -33,34 +38,81 @@ struct SettingsView: View {
                 .tabItem { Label("Profiles", systemImage: "square.and.arrow.up.on.square") }
         }
         .padding(20)
-        .frame(width: 540, height: 380)
+        .frame(width: 540, height: 420)
     }
 
     // MARK: Tabs
 
     private var generalTab: some View {
         Form {
-            Toggle("Launch at login", isOn: $launchAtLogin)
-                .onChange(of: launchAtLogin) { _, newValue in
-                    do {
-                        try LaunchAtLogin.set(newValue)
-                        launchAtLoginError = nil
-                    } catch {
-                        launchAtLoginError = error.localizedDescription
-                        launchAtLogin = LaunchAtLogin.isEnabled
+            Section("Startup & Menu Bar") {
+                Toggle("Launch at login", isOn: $launchAtLogin)
+                    .onChange(of: launchAtLogin) { _, newValue in
+                        do {
+                            try LaunchAtLogin.set(newValue)
+                            launchAtLoginError = nil
+                        } catch {
+                            launchAtLoginError = error.localizedDescription
+                            launchAtLogin = LaunchAtLogin.isEnabled
+                        }
                     }
+                if let launchAtLoginError {
+                    Text(launchAtLoginError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
                 }
-            if let launchAtLoginError {
-                Text(launchAtLoginError)
-                    .font(.caption)
-                    .foregroundStyle(.red)
+
+                Toggle("Show icon in menu bar", isOn: $showMenuBarIcon)
+                Toggle("Hide Dock icon when main window is closed", isOn: $hideDockIconWhenClosed)
+                    .onChange(of: hideDockIconWhenClosed) { _, _ in
+                        AppDelegate.updateActivationPolicy()
+                    }
             }
 
-            Toggle("Show icon in menu bar", isOn: $showMenuBarIcon)
-            Toggle("Hide Dock icon when main window is closed", isOn: $hideDockIconWhenClosed)
-                .onChange(of: hideDockIconWhenClosed) { _, _ in
-                    AppDelegate.updateActivationPolicy()
+            Section("Icon Appearance") {
+                HStack(spacing: 12) {
+                    ForEach(AppIconVariant.allCases) { variant in
+                        let isSelected = variant == activeVariant
+                        Button {
+                            iconVariantRaw = variant.rawValue
+                            AppDelegate.applyApplicationIcon(variant: variant)
+                        } label: {
+                            VStack(spacing: 6) {
+                                HStack(spacing: 8) {
+                                    Image(variant.appIconImageName)
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .frame(width: 44, height: 44)
+                                    Image(variant.menuBarImageName)
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .frame(width: 18, height: 18)
+                                        .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                                }
+                                Text(variant.title)
+                                    .font(.caption.weight(isSelected ? .semibold : .medium))
+                                    .foregroundStyle(isSelected ? .primary : .secondary)
+                                Text(variant.subtitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .padding(.horizontal, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+                .padding(.vertical, 4)
+            }
         }
         .formStyle(.grouped)
     }

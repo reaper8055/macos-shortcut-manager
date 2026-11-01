@@ -60,13 +60,14 @@ enum KeycapPalette {
 
 struct SculptedKeycap: View {
     var sfSymbol: String
+    var secondarySymbol: String? = nil
     var label: String? = nil
     var keySize: CGFloat
     var scale: CGFloat
     var palette: KeycapPalette = .darkSlate
     var accentGlow: Color = Color(red: 0.35, green: 0.55, blue: 1.0)
     var badgeColor: Color? = nil
-    var symbolScale: CGFloat = 0.32
+    var symbolScale: CGFloat = 0.34
 
     private var isLight: Bool { palette == .ivory }
 
@@ -79,14 +80,14 @@ struct SculptedKeycap: View {
         ZStack {
             // Backlit underglow
             RoundedRectangle(cornerRadius: outerRadius * 1.1, style: .continuous)
-                .fill(accentGlow.opacity(isLight ? 0.35 : 0.60))
+                .fill(accentGlow.opacity(isLight ? 0.38 : 0.65))
                 .frame(width: w * 0.96, height: w * 0.96)
                 .offset(y: 8 * scale)
-                .blur(radius: 18 * scale)
+                .blur(radius: 20 * scale)
 
             // Keycap drop shadow in well
             RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
-                .fill(Color.black.opacity(isLight ? 0.35 : 0.65))
+                .fill(Color.black.opacity(isLight ? 0.38 : 0.68))
                 .frame(width: w, height: w)
                 .offset(y: 14 * scale)
                 .blur(radius: 14 * scale)
@@ -106,14 +107,14 @@ struct SculptedKeycap: View {
                         .strokeBorder(
                             LinearGradient(
                                 colors: [
-                                    Color.white.opacity(isLight ? 0.90 : 0.42),
-                                    Color.white.opacity(0.08),
+                                    Color.white.opacity(isLight ? 0.92 : 0.48),
+                                    Color.white.opacity(0.10),
                                     Color.black.opacity(0.45)
                                 ],
                                 startPoint: .top,
                                 endPoint: .bottom
                             ),
-                            lineWidth: max(1.0, 2.5 * scale)
+                            lineWidth: max(1.0, 2.8 * scale)
                         )
                 )
 
@@ -133,14 +134,14 @@ struct SculptedKeycap: View {
                         .strokeBorder(
                             LinearGradient(
                                 colors: [
-                                    Color.white.opacity(isLight ? 0.95 : 0.32),
-                                    Color.white.opacity(isLight ? 0.45 : 0.10),
-                                    Color.white.opacity(isLight ? 0.75 : 0.38)
+                                    Color.white.opacity(isLight ? 0.95 : 0.36),
+                                    Color.white.opacity(isLight ? 0.45 : 0.12),
+                                    Color.white.opacity(isLight ? 0.75 : 0.42)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             ),
-                            lineWidth: max(1.0, 2.0 * scale)
+                            lineWidth: max(1.0, 2.2 * scale)
                         )
                         .offset(y: -5 * scale)
                 )
@@ -149,7 +150,13 @@ struct SculptedKeycap: View {
             if let label = label {
                 VStack(spacing: 0) {
                     HStack(alignment: .top) {
-                        if let badgeColor = badgeColor {
+                        if let secondarySymbol = secondarySymbol {
+                            Image(systemName: secondarySymbol)
+                                .font(.system(size: keySize * 0.12 * scale, weight: .bold, design: .rounded))
+                                .foregroundStyle(badgeColor ?? accentGlow)
+                                .shadow(color: (badgeColor ?? accentGlow).opacity(0.7), radius: 8 * scale)
+                                .padding(.top, keySize * 0.01 * scale)
+                        } else if let badgeColor = badgeColor {
                             Circle()
                                 .fill(badgeColor)
                                 .frame(width: keySize * 0.052 * scale, height: keySize * 0.052 * scale)
@@ -172,7 +179,7 @@ struct SculptedKeycap: View {
                             .foregroundStyle(
                                 isLight
                                     ? Color(red: 0.18, green: 0.24, blue: 0.42).opacity(0.88)
-                                    : Color.white.opacity(0.88)
+                                    : Color.white.opacity(0.90)
                             )
                         Spacer()
                     }
@@ -201,9 +208,9 @@ struct SculptedKeycap: View {
             ]
         case .electricIndigo:
             return [
-                Color(red: 0.26, green: 0.44, blue: 0.88),
-                Color(red: 0.16, green: 0.26, blue: 0.60),
-                Color(red: 0.10, green: 0.15, blue: 0.38)
+                Color(red: 0.28, green: 0.47, blue: 0.94),
+                Color(red: 0.17, green: 0.28, blue: 0.66),
+                Color(red: 0.10, green: 0.16, blue: 0.42)
             ]
         case .ivory:
             return [
@@ -223,8 +230,8 @@ struct SculptedKeycap: View {
             ]
         case .electricIndigo:
             return [
-                Color(red: 0.18, green: 0.33, blue: 0.74),
-                Color(red: 0.27, green: 0.48, blue: 0.96)
+                Color(red: 0.20, green: 0.36, blue: 0.80),
+                Color(red: 0.30, green: 0.52, blue: 0.98)
             ]
         case .ivory:
             return [
@@ -238,8 +245,8 @@ struct SculptedKeycap: View {
         if isLight {
             return LinearGradient(
                 colors: [
-                    Color(red: 0.14, green: 0.19, blue: 0.36),
-                    Color(red: 0.25, green: 0.38, blue: 0.72)
+                    Color(red: 0.14, green: 0.20, blue: 0.40),
+                    Color(red: 0.26, green: 0.40, blue: 0.78)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -248,7 +255,7 @@ struct SculptedKeycap: View {
             return LinearGradient(
                 colors: [
                     Color.white,
-                    Color(red: 0.80, green: 0.91, blue: 1.0)
+                    Color(red: 0.82, green: 0.92, blue: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -257,7 +264,7 @@ struct SculptedKeycap: View {
     }
 }
 
-// MARK: - Concept A: Tactile Command & Modifier Keycaps (Space Gray & Electric Indigo)
+// MARK: - Concept A: Midnight & Electric Indigo Centered Emblem (Minimalist & Coherent)
 
 struct IconConceptA: View {
     var compact: Bool = false
@@ -269,238 +276,40 @@ struct IconConceptA: View {
 
             MacOSSquircle(compact: compact) {
                 ZStack {
-                    // Anodized dark slate / indigo metallic body
+                    // Deep Midnight Space-Black metallic base
                     LinearGradient(
                         colors: [
-                            Color(red: 0.18, green: 0.21, blue: 0.30),
-                            Color(red: 0.10, green: 0.12, blue: 0.19),
-                            Color(red: 0.07, green: 0.08, blue: 0.13)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-
-                    // Subtle radial ambient glow in center
-                    RadialGradient(
-                        colors: [
-                            Color(red: 0.28, green: 0.48, blue: 1.0).opacity(0.45),
-                            Color(red: 0.45, green: 0.25, blue: 0.92).opacity(0.18),
-                            Color.clear
-                        ],
-                        center: .center,
-                        startRadius: 20 * scale,
-                        endRadius: 390 * scale
-                    )
-
-                    // Recessed keyboard deck well
-                    if !compact {
-                        RoundedRectangle(cornerRadius: 140 * scale, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color.black.opacity(0.50),
-                                        Color(red: 0.05, green: 0.06, blue: 0.10).opacity(0.68)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .frame(width: 706 * scale, height: 706 * scale)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 140 * scale, style: .continuous)
-                                    .strokeBorder(
-                                        LinearGradient(
-                                            colors: [
-                                                Color.black.opacity(0.65),
-                                                Color.white.opacity(0.18)
-                                            ],
-                                            startPoint: .top,
-                                            endPoint: .bottom
-                                        ),
-                                        lineWidth: 3 * scale
-                                    )
-                            )
-
-                        // Top-row secondary modifier keys (⌥ Option & ⇧ Shift)
-                        HStack(spacing: 28 * scale) {
-                            SculptedKeycap(
-                                sfSymbol: "option",
-                                label: "option",
-                                keySize: 278,
-                                scale: scale,
-                                palette: .darkSlate,
-                                accentGlow: Color(red: 0.22, green: 0.65, blue: 1.0),
-                                symbolScale: 0.29
-                            )
-                            SculptedKeycap(
-                                sfSymbol: "shift",
-                                label: "shift",
-                                keySize: 278,
-                                scale: scale,
-                                palette: .darkSlate,
-                                accentGlow: Color(red: 0.55, green: 0.38, blue: 1.0),
-                                symbolScale: 0.29
-                            )
-                        }
-                        .offset(y: -158 * scale)
-
-                        // Bottom hero Command keycap
-                        HeroCommandKeycap(scale: scale)
-                            .offset(y: 145 * scale)
-                    } else {
-                        // Compact optical version for 16x16 & 32x32 preserving electric indigo keycap
-                        SculptedKeycap(
-                            sfSymbol: "command",
-                            label: nil,
-                            keySize: 700,
-                            scale: scale,
-                            palette: .electricIndigo,
-                            accentGlow: Color(red: 0.30, green: 0.62, blue: 1.0),
-                            symbolScale: 0.46
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-struct HeroCommandKeycap: View {
-    var scale: CGFloat
-
-    var body: some View {
-        let w = 584.0 * scale
-        let h = 292.0 * scale
-        let outerRadius = 62.0 * scale
-        let innerW = 532.0 * scale
-        let innerH = 240.0 * scale
-        let innerRadius = 46.0 * scale
-        let glowColor = Color(red: 0.28, green: 0.58, blue: 1.0)
-
-        ZStack {
-            // Vibrant electric blue-indigo backlight underglow
-            RoundedRectangle(cornerRadius: outerRadius * 1.1, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.20, green: 0.68, blue: 1.0).opacity(0.72),
-                            Color(red: 0.48, green: 0.32, blue: 1.0).opacity(0.72)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .frame(width: w * 0.96, height: h * 0.94)
-                .offset(y: 10 * scale)
-                .blur(radius: 22 * scale)
-
-            // Drop shadow
-            RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
-                .fill(Color.black.opacity(0.70))
-                .frame(width: w, height: h)
-                .offset(y: 16 * scale)
-                .blur(radius: 14 * scale)
-
-            // Outer sculpted key skirt (electric indigo-tinted dark anodized cap)
-            RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.26, green: 0.44, blue: 0.88),
-                            Color(red: 0.16, green: 0.26, blue: 0.60),
-                            Color(red: 0.10, green: 0.15, blue: 0.38)
+                            Color(red: 0.14, green: 0.16, blue: 0.24),
+                            Color(red: 0.07, green: 0.08, blue: 0.14),
+                            Color(red: 0.04, green: 0.05, blue: 0.09)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                )
-                .frame(width: w, height: h)
-                .overlay(
-                    RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.55),
-                                    Color.white.opacity(0.15),
-                                    Color.black.opacity(0.45)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 3.0 * scale
-                        )
-                )
 
-            // Concave top dish
-            RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
-                .fill(
-                    LinearGradient(
+                    // Ambient electric-indigo radial glow
+                    RadialGradient(
                         colors: [
-                            Color(red: 0.18, green: 0.33, blue: 0.74),
-                            Color(red: 0.27, green: 0.48, blue: 0.96)
+                            Color(red: 0.25, green: 0.55, blue: 1.0).opacity(0.45),
+                            Color.clear
                         ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                        center: .center,
+                        startRadius: 40 * scale,
+                        endRadius: 420 * scale
                     )
-                )
-                .frame(width: innerW, height: innerH)
-                .offset(y: -6 * scale)
-                .overlay(
-                    RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.38),
-                                    Color.white.opacity(0.12),
-                                    Color.white.opacity(0.48)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 2.2 * scale
-                        )
-                        .offset(y: -6 * scale)
-                )
 
-            // Keycap legend content
-            HStack(alignment: .center, spacing: 20 * scale) {
-                VStack(alignment: .leading, spacing: 8 * scale) {
-                    // Glowing green/cyan active LED indicator pill
-                    HStack(spacing: 9 * scale) {
-                        Circle()
-                            .fill(Color(red: 0.30, green: 0.96, blue: 0.65))
-                            .frame(width: 15 * scale, height: 15 * scale)
-                            .shadow(color: Color(red: 0.30, green: 0.96, blue: 0.65), radius: 7 * scale)
-                        Text("SHORTCUTS")
-                            .font(.system(size: 21 * scale, weight: .bold, design: .rounded))
-                            .tracking(2.2 * scale)
-                            .foregroundStyle(Color.white.opacity(0.82))
-                    }
-                    Spacer()
-                    Text("command")
-                        .font(.system(size: 46 * scale, weight: .semibold, design: .rounded))
-                        .tracking(0.8 * scale)
-                        .foregroundStyle(Color.white.opacity(0.96))
-                }
-                Spacer()
-                Image(systemName: "command")
-                    .font(.system(size: 112 * scale, weight: .semibold, design: .rounded))
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [
-                                Color.white,
-                                Color(red: 0.85, green: 0.94, blue: 1.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+                    // Single Minimalist Centered Electric-Indigo Keycap (no text clutter, matches MenuBarTemplateA 1:1)
+                    SculptedKeycap(
+                        sfSymbol: "command",
+                        label: nil,
+                        keySize: compact ? 700 : 648,
+                        scale: scale,
+                        palette: .electricIndigo,
+                        accentGlow: Color(red: 0.28, green: 0.62, blue: 1.0),
+                        symbolScale: 0.46
                     )
-                    .shadow(color: glowColor.opacity(0.85), radius: 14 * scale)
+                }
             }
-            .padding(.horizontal, 40 * scale)
-            .padding(.vertical, 32 * scale)
-            .frame(width: innerW, height: innerH)
-            .offset(y: -6 * scale)
         }
     }
 }
@@ -573,7 +382,7 @@ struct IconConceptB: View {
     }
 }
 
-// MARK: - Concept C: Vibrant Cobalt-Violet Utility & Ivory Tactile Key Chord
+// MARK: - Concept C: Cobalt-Violet & Ivory 3D Tactile Keycap (Bold Centered ⌘ + 3D Skirt)
 
 struct IconConceptC: View {
     var compact: Bool = false
@@ -585,92 +394,92 @@ struct IconConceptC: View {
 
             MacOSSquircle(compact: compact) {
                 ZStack {
-                    // Rich vibrant macOS Sonoma/Sequoia Cobalt-Indigo-Violet gradient
+                    // Rich vibrant Cobalt-Indigo-Violet gradient
                     LinearGradient(
                         colors: [
-                            Color(red: 0.20, green: 0.44, blue: 0.99),
-                            Color(red: 0.30, green: 0.22, blue: 0.88),
-                            Color(red: 0.14, green: 0.10, blue: 0.46)
+                            Color(red: 0.22, green: 0.46, blue: 1.0),
+                            Color(red: 0.34, green: 0.22, blue: 0.92),
+                            Color(red: 0.16, green: 0.10, blue: 0.50)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
 
-                    // Ambient warm cyan highlight
+                    // Ambient cyan top-left highlight
                     RadialGradient(
                         colors: [
-                            Color(red: 0.35, green: 0.82, blue: 1.0).opacity(0.45),
+                            Color(red: 0.38, green: 0.82, blue: 1.0).opacity(0.42),
                             Color.clear
                         ],
                         center: UnitPoint(x: 0.25, y: 0.20),
                         startRadius: 10 * scale,
-                        endRadius: 520 * scale
+                        endRadius: 500 * scale
                     )
 
-                    // Subtle architectural grid lines
-                    if !compact {
-                        Path { path in
-                            let step = 103.0 * scale
-                            for i in 1..<8 {
-                                let p = CGFloat(i) * step
-                                path.move(to: CGPoint(x: p, y: 0))
-                                path.addLine(to: CGPoint(x: p, y: 824 * scale))
-                                path.move(to: CGPoint(x: 0, y: p))
-                                path.addLine(to: CGPoint(x: 824 * scale, y: p))
-                            }
-                        }
-                        .stroke(Color.white.opacity(0.08), lineWidth: 1.5 * scale)
-                    }
+                    // Prominent 3D Sculpted Ivory Keycap with thick physical bottom bevel (matches MenuBarTemplateC 1:1)
+                    ZStack {
+                        // Deep drop shadow
+                        RoundedRectangle(cornerRadius: 142 * scale, style: .continuous)
+                            .fill(Color.black.opacity(0.42))
+                            .frame(width: 620 * scale, height: 620 * scale)
+                            .offset(y: 28 * scale)
+                            .blur(radius: 22 * scale)
 
-                    // Ivory Magic Keyboard keycaps in a dynamic layered arrangement
-                    if !compact {
-                        // Secondary keycaps behind
-                        SculptedKeycap(
-                            sfSymbol: "option",
-                            label: nil,
-                            keySize: 274,
-                            scale: scale,
-                            palette: .ivory,
-                            accentGlow: .white,
-                            symbolScale: 0.35
-                        )
-                        .rotationEffect(.degrees(-8))
-                        .offset(x: -158 * scale, y: -140 * scale)
+                        // Thick 3D bottom keycap skirt (cobalt-tinted aluminum/ivory base)
+                        RoundedRectangle(cornerRadius: 142 * scale, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.82, green: 0.86, blue: 0.95),
+                                        Color(red: 0.62, green: 0.68, blue: 0.84),
+                                        Color(red: 0.46, green: 0.52, blue: 0.72)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .frame(width: 620 * scale, height: 620 * scale)
+                            .offset(y: 12 * scale)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 142 * scale, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.65), lineWidth: 3 * scale)
+                                    .offset(y: 12 * scale)
+                            )
 
-                        SculptedKeycap(
-                            sfSymbol: "shift",
-                            label: nil,
-                            keySize: 274,
-                            scale: scale,
-                            palette: .ivory,
-                            accentGlow: .white,
-                            symbolScale: 0.35
-                        )
-                        .rotationEffect(.degrees(8))
-                        .offset(x: 158 * scale, y: -140 * scale)
+                        // Raised concave ivory top keycap dish
+                        RoundedRectangle(cornerRadius: 118 * scale, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.95, green: 0.97, blue: 1.0),
+                                        Color.white
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .frame(width: 548 * scale, height: 516 * scale)
+                            .offset(y: -24 * scale)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 118 * scale, style: .continuous)
+                                    .strokeBorder(Color.white, lineWidth: 3 * scale)
+                                    .offset(y: -24 * scale)
+                            )
 
-                        // Hero front ivory keycap
-                        SculptedKeycap(
-                            sfSymbol: "command",
-                            label: "command",
-                            keySize: 440,
-                            scale: scale,
-                            palette: .ivory,
-                            accentGlow: Color(red: 0.4, green: 0.7, blue: 1.0),
-                            badgeColor: Color(red: 0.20, green: 0.50, blue: 1.0),
-                            symbolScale: 0.34
-                        )
-                        .offset(y: 88 * scale)
-                    } else {
-                        SculptedKeycap(
-                            sfSymbol: "command",
-                            label: nil,
-                            keySize: 640,
-                            scale: scale,
-                            palette: .ivory,
-                            accentGlow: .white,
-                            symbolScale: 0.44
-                        )
+                        // Bold centered Cobalt-Indigo ⌘ symbol on the dish
+                        Image(systemName: "command")
+                            .font(.system(size: 276 * scale, weight: .bold, design: .rounded))
+                            .foregroundStyle(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.16, green: 0.24, blue: 0.58),
+                                        Color(red: 0.28, green: 0.38, blue: 0.88)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                            .offset(y: -24 * scale)
                     }
                 }
             }
@@ -678,40 +487,89 @@ struct IconConceptC: View {
     }
 }
 
-// MARK: - Menu Bar Template Icon (3-Keycap Silhouette Matching App Icon)
+// MARK: - Monochrome Template Menu Bar Icons (18x18pt / 36x36px)
+// All three status bar icons use a clean, single-keycap silhouette matching the app icons.
 
-struct MenuBarTemplateIcon: View {
+/// Option A: Solid filled rounded keycap with negative-space `⌘` cutout (bold, high-contrast badge)
+struct MenuBarTemplateA: View {
     var body: some View {
         GeometryReader { geo in
-            let s = geo.size.width / 18.0
-            VStack(spacing: 1.5 * s) {
-                HStack(spacing: 1.5 * s) {
-                    RoundedRectangle(cornerRadius: 1.6 * s, style: .continuous)
-                        .strokeBorder(Color.black, lineWidth: 1.35 * s)
-                        .frame(width: 6.75 * s, height: 6.2 * s)
-                        .overlay(
-                            Image(systemName: "option")
-                                .font(.system(size: 3.3 * s, weight: .bold))
-                                .foregroundStyle(Color.black)
-                        )
-                    RoundedRectangle(cornerRadius: 1.6 * s, style: .continuous)
-                        .strokeBorder(Color.black, lineWidth: 1.35 * s)
-                        .frame(width: 6.75 * s, height: 6.2 * s)
-                        .overlay(
-                            Image(systemName: "shift.fill")
-                                .font(.system(size: 3.1 * s, weight: .bold))
-                                .foregroundStyle(Color.black)
-                        )
-                }
-                RoundedRectangle(cornerRadius: 1.8 * s, style: .continuous)
-                    .strokeBorder(Color.black, lineWidth: 1.45 * s)
-                    .frame(width: 15.0 * s, height: 7.3 * s)
-                    .overlay(
-                        Image(systemName: "command")
-                            .font(.system(size: 4.3 * s, weight: .bold))
-                            .foregroundStyle(Color.black)
-                    )
+            let s = geo.size.width / 36.0
+            ZStack {
+                // Filled continuous squircle keycap
+                RoundedRectangle(cornerRadius: 7.5 * s, style: .continuous)
+                    .fill(Color.black)
+                    .frame(width: 29.0 * s, height: 29.0 * s)
+
+                // Subtle inner keycap dish rim cutout
+                RoundedRectangle(cornerRadius: 5.5 * s, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.28), lineWidth: 1.2 * s)
+                    .frame(width: 24.0 * s, height: 24.0 * s)
+                    .blendMode(.destinationOut)
+
+                // Crisp negative-space ⌘ symbol
+                Image(systemName: "command")
+                    .font(.system(size: 15.0 * s, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.white)
+                    .blendMode(.destinationOut)
             }
+            .compositingGroup()
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+    }
+}
+
+/// Option B: Outlined aluminum bezel + inner dish + `⌘` (kept as-is per user preference)
+struct MenuBarTemplateB: View {
+    var body: some View {
+        GeometryReader { geo in
+            let s = geo.size.width / 36.0
+            ZStack {
+                // Outer aluminum bezel
+                RoundedRectangle(cornerRadius: 7.5 * s, style: .continuous)
+                    .strokeBorder(Color.black, lineWidth: 2.4 * s)
+                    .frame(width: 30.0 * s, height: 30.0 * s)
+
+                // Inner keycap dish
+                RoundedRectangle(cornerRadius: 5.0 * s, style: .continuous)
+                    .fill(Color.black.opacity(0.16))
+                    .frame(width: 23.0 * s, height: 23.0 * s)
+
+                // Command symbol
+                Image(systemName: "command")
+                    .font(.system(size: 15.0 * s, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.black)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+    }
+}
+
+/// Option C: Clean keycap outline with a tactile 3D bottom lip & crisp `⌘`
+struct MenuBarTemplateC: View {
+    var body: some View {
+        GeometryReader { geo in
+            let s = geo.size.width / 36.0
+            ZStack {
+                // 3D bottom keycap skirt
+                RoundedRectangle(cornerRadius: 7.5 * s, style: .continuous)
+                    .fill(Color.black)
+                    .frame(width: 29.0 * s, height: 29.0 * s)
+
+                // Cut out the concave top keycap dish, leaving a thicker bottom 3D bevel
+                RoundedRectangle(cornerRadius: 5.5 * s, style: .continuous)
+                    .fill(Color.white)
+                    .frame(width: 24.6 * s, height: 23.0 * s)
+                    .offset(y: -1.2 * s)
+                    .blendMode(.destinationOut)
+
+                // Command symbol centered on the keycap dish
+                Image(systemName: "command")
+                    .font(.system(size: 14.2 * s, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.black)
+                    .offset(y: -1.2 * s)
+            }
+            .compositingGroup()
             .frame(width: geo.size.width, height: geo.size.height)
         }
     }
@@ -736,6 +594,30 @@ func renderPNG<V: View>(_ view: V, pixelSize: Int, to url: URL) throws {
 }
 
 @MainActor
+func renderConcept(_ concept: String, compact: Bool, pixelSize: Int, to url: URL) throws {
+    switch concept.uppercased() {
+    case "B":
+        try renderPNG(IconConceptB(compact: compact), pixelSize: pixelSize, to: url)
+    case "C":
+        try renderPNG(IconConceptC(compact: compact), pixelSize: pixelSize, to: url)
+    default:
+        try renderPNG(IconConceptA(compact: compact), pixelSize: pixelSize, to: url)
+    }
+}
+
+@MainActor
+func renderMenuBarConcept(_ concept: String, pixelSize: Int, to url: URL) throws {
+    switch concept.uppercased() {
+    case "B":
+        try renderPNG(MenuBarTemplateB(), pixelSize: pixelSize, to: url)
+    case "C":
+        try renderPNG(MenuBarTemplateC(), pixelSize: pixelSize, to: url)
+    default:
+        try renderPNG(MenuBarTemplateA(), pixelSize: pixelSize, to: url)
+    }
+}
+
+@MainActor
 func generateAppIconSet(concept: String, to appIconDir: URL) throws {
     try FileManager.default.createDirectory(at: appIconDir, withIntermediateDirectories: true)
 
@@ -754,33 +636,63 @@ func generateAppIconSet(concept: String, to appIconDir: URL) throws {
 
     for spec in specs {
         let outURL = appIconDir.appendingPathComponent(spec.name)
-        switch concept.uppercased() {
-        case "B":
-            try renderPNG(IconConceptB(compact: spec.compact), pixelSize: spec.size, to: outURL)
-        case "C":
-            try renderPNG(IconConceptC(compact: spec.compact), pixelSize: spec.size, to: outURL)
-        default:
-            try renderPNG(IconConceptA(compact: spec.compact), pixelSize: spec.size, to: outURL)
-        }
+        try renderConcept(concept, compact: spec.compact, pixelSize: spec.size, to: outURL)
     }
 }
 
 @MainActor
-func generateMenuBarIconSet(to menuBarDir: URL) throws {
-    try FileManager.default.createDirectory(at: menuBarDir, withIntermediateDirectories: true)
-    try renderPNG(MenuBarTemplateIcon(), pixelSize: 18, to: menuBarDir.appendingPathComponent("menubar_18x18.png"))
-    try renderPNG(MenuBarTemplateIcon(), pixelSize: 36, to: menuBarDir.appendingPathComponent("menubar_18x18@2x.png"))
+func generateImageSet(concept: String, name: String, in xcassetsDir: URL) throws {
+    let imagesetDir = xcassetsDir.appendingPathComponent("\(name).imageset")
+    try FileManager.default.createDirectory(at: imagesetDir, withIntermediateDirectories: true)
+
+    let file1x = "\(name).png"
+    let file2x = "\(name)@2x.png"
+    try renderConcept(concept, compact: false, pixelSize: 512, to: imagesetDir.appendingPathComponent(file1x))
+    try renderConcept(concept, compact: false, pixelSize: 1024, to: imagesetDir.appendingPathComponent(file2x))
 
     let contentsJSON = """
     {
       "images" : [
         {
-          "filename" : "menubar_18x18.png",
+          "filename" : "\(file1x)",
           "idiom" : "mac",
           "scale" : "1x"
         },
         {
-          "filename" : "menubar_18x18@2x.png",
+          "filename" : "\(file2x)",
+          "idiom" : "mac",
+          "scale" : "2x"
+        }
+      ],
+      "info" : {
+        "author" : "xcode",
+        "version" : 1
+      }
+    }
+    """
+    try contentsJSON.write(to: imagesetDir.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
+}
+
+@MainActor
+func generateMenuBarImageSet(concept: String, name: String, in xcassetsDir: URL) throws {
+    let imagesetDir = xcassetsDir.appendingPathComponent("\(name).imageset")
+    try FileManager.default.createDirectory(at: imagesetDir, withIntermediateDirectories: true)
+
+    let file1x = "menubar_18x18.png"
+    let file2x = "menubar_18x18@2x.png"
+    try renderMenuBarConcept(concept, pixelSize: 18, to: imagesetDir.appendingPathComponent(file1x))
+    try renderMenuBarConcept(concept, pixelSize: 36, to: imagesetDir.appendingPathComponent(file2x))
+
+    let contentsJSON = """
+    {
+      "images" : [
+        {
+          "filename" : "\(file1x)",
+          "idiom" : "mac",
+          "scale" : "1x"
+        },
+        {
+          "filename" : "\(file2x)",
           "idiom" : "mac",
           "scale" : "2x"
         }
@@ -794,7 +706,7 @@ func generateMenuBarIconSet(to menuBarDir: URL) throws {
       }
     }
     """
-    try contentsJSON.write(to: menuBarDir.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
+    try contentsJSON.write(to: imagesetDir.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
 }
 
 @MainActor
@@ -802,11 +714,16 @@ func main() throws {
     let selectedConcept = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "A"
     let scriptURL = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
     let repoRoot = scriptURL.deletingLastPathComponent().deletingLastPathComponent()
-    let appIconDir = repoRoot.appendingPathComponent("ShortcutManager/Assets.xcassets/AppIcon.appiconset")
+    let xcassetsDir = repoRoot.appendingPathComponent("ShortcutManager/Assets.xcassets")
+    let appIconDir = xcassetsDir.appendingPathComponent("AppIcon.appiconset")
+
     try generateAppIconSet(concept: selectedConcept, to: appIconDir)
-    let menuBarDir = repoRoot.appendingPathComponent("ShortcutManager/Assets.xcassets/MenuBarIcon.imageset")
-    try generateMenuBarIconSet(to: menuBarDir)
-    print("Generated AppIcon.appiconset and MenuBarIcon.imageset using concept \(selectedConcept.uppercased()).")
+    try generateMenuBarImageSet(concept: selectedConcept, name: "MenuBarIcon", in: xcassetsDir)
+    for c in ["A", "B", "C"] {
+        try generateImageSet(concept: c, name: "AppIcon\(c)", in: xcassetsDir)
+        try generateMenuBarImageSet(concept: c, name: "MenuBarIcon\(c)", in: xcassetsDir)
+    }
+    print("Generated AppIcon.appiconset, AppIconA/B/C.imageset, and MenuBarIconA/B/C.imageset in Assets.xcassets.")
 }
 
 try MainActor.assumeIsolated {

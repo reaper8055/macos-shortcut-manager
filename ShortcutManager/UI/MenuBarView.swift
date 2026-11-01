@@ -6,7 +6,12 @@ struct MenuBarView: View {
     @Environment(UIState.self) private var ui
     @Environment(\.openWindow) private var openWindow
 
+    @AppStorage(AppSettingsKey.iconVariant) private var iconVariantRaw = AppIconVariant.optionA.rawValue
     @State private var query = ""
+
+    private var activeVariant: AppIconVariant {
+        AppIconVariant(rawValue: iconVariantRaw) ?? .optionA
+    }
 
     private var matchingEntries: [ShortcutEntry] {
         let q = query.trimmingCharacters(in: .whitespaces)
@@ -20,9 +25,11 @@ struct MenuBarView: View {
     var body: some View {
         @Bindable var store = store
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Image("MenuBarIcon")
-                    .foregroundStyle(Color.accentColor)
+            HStack(spacing: 8) {
+                Image(activeVariant.appIconImageName)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 24, height: 24)
                 Text("Shortcut Manager")
                     .font(.headline)
                 Spacer()
@@ -104,6 +111,9 @@ struct MenuBarView: View {
                     openMainWindow(selecting: nil)
                 }
                 Spacer()
+                SettingsLink {
+                    Text("Settings…")
+                }
                 Button("Quit") {
                     NSApplication.shared.terminate(nil)
                 }
@@ -116,6 +126,7 @@ struct MenuBarView: View {
     private func openMainWindow(selecting id: String?) {
         if let id { ui.selectedEntryID = id }
         NSApp.setActivationPolicy(.regular)
+        AppDelegate.applyApplicationIcon(variant: activeVariant)
         openWindow(id: "main")
         NSApp.activate()
     }

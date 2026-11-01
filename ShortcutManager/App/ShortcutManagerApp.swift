@@ -43,6 +43,11 @@ struct ShortcutManagerApp: App {
     @State private var store: ShortcutStore
     @State private var ui = UIState()
     @AppStorage(AppSettingsKey.showMenuBarIcon) private var showMenuBarIcon = true
+    @AppStorage(AppSettingsKey.iconVariant) private var iconVariantRaw = AppIconVariant.optionA.rawValue
+
+    private var activeIconVariant: AppIconVariant {
+        AppIconVariant(rawValue: iconVariantRaw) ?? .optionA
+    }
 
     init() {
         let store: ShortcutStore
@@ -99,7 +104,7 @@ struct ShortcutManagerApp: App {
             }
         }
 
-        MenuBarExtra("Shortcut Manager", image: "MenuBarIcon", isInserted: $showMenuBarIcon) {
+        MenuBarExtra("Shortcut Manager", image: activeIconVariant.menuBarImageName, isInserted: $showMenuBarIcon) {
             MenuBarView()
                 .environment(store)
                 .environment(ui)

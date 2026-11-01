@@ -7,8 +7,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !AppEnvironment.isRunningTests else { return }
-        Self.applyApplicationIcon()
         AppSettingsKey.registerDefaults()
+        Self.applyApplicationIcon()
         Self.store?.start()
         if !AppEnvironment.isUITesting {
             CheatSheetController.shared.start()
@@ -49,9 +49,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Explicitly pushes the bundled AppIcon to the Dock tile, bypassing stale LaunchServices/IconServices cache.
-    @MainActor static func applyApplicationIcon() {
-        if let icon = NSImage(named: "AppIcon") {
+    /// Explicitly pushes the selected AppIcon variant to the Dock tile, bypassing stale LaunchServices/IconServices cache.
+    @MainActor static func applyApplicationIcon(variant: AppIconVariant? = nil) {
+        let resolved = variant
+            ?? AppIconVariant(rawValue: UserDefaults.standard.string(forKey: AppSettingsKey.iconVariant) ?? "")
+            ?? .optionA
+        if let icon = NSImage(named: resolved.appIconImageName) ?? NSImage(named: "AppIcon") {
             NSApp.applicationIconImage = icon
             NSApp.dockTile.display()
         } else if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
