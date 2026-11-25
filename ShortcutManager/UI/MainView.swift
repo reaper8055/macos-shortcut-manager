@@ -5,35 +5,16 @@ struct MainView: View {
     @Environment(UIState.self) private var ui
     @Environment(\.openWindow) private var openWindow
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var filterCache = FilteredEntriesCache()
 
     private var filteredEntries: [ShortcutEntry] {
-        let base: [ShortcutEntry]
-        switch ui.sidebar ?? .all {
-        case .all:
-            base = store.allEntries
-        case .conflicts:
-            base = store.allEntries.filter { store.conflictingIDs.contains($0.id) }
-        case .systemAll:
-            base = store.systemEntries
-        case .systemCategory(let cat):
-            base = store.systemEntries.filter { $0.category == cat }
-        case .appMenusAll:
-            base = store.appMenuEntries
-        case .appMenuDomain(let domain):
-            base = store.appMenuEntries.filter {
-                if case .appMenu(let d, _) = $0.source { return d == domain }
-                return false
-            }
-        case .custom:
-            base = store.customEntries
-        }
-
-        return base.filter { $0.matches(query: ui.searchText, comboFilter: ui.comboFilter) }
+        filterCache.entries(for: store, ui: ui)
     }
 
     var body: some View {
         @Bindable var ui = ui
         @Bindable var store = store
+        let entries = ui.sidebar == .conflicts ? [] : filteredEntries
 
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView()
@@ -44,14 +25,14 @@ struct MainView: View {
                     logoutBanner
                 }
 
-                filterBar
+                filterBar(count: ui.sidebar == .conflicts ? filteredEntries.count : entries.count)
 
                 Divider()
 
                 if ui.sidebar == .conflicts {
                     ConflictsListView()
                 } else {
-                    entriesTableView
+                    entriesTableView(entries: entries)
                 }
             }
             .navigationSplitViewColumnWidth(min: 440, ideal: 560)
@@ -129,6 +110,7 @@ struct MainView: View {
         HStack {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
+                .accessibilityHidden(true)
             Text("Some system shortcut changes may require logging out and back in to take effect.")
                 .font(.caption)
             Spacer()
@@ -139,15 +121,23 @@ struct MainView: View {
         .background(.orange.opacity(0.15))
     }
 
-    private var filterBar: some View {
+    private func filterBar(count: Int) -> some View {
         @Bindable var ui = ui
         return HStack(spacing: 12) {
-            Text("Filter by key:")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            ShortcutRecorderView(combo: $ui.comboFilter, requireModifier: false, showConflicts: false)
+            LabeledContent {
+                ShortcutRecorderView(
+                    combo: $ui.comboFilter,
+                    requireModifier: false,
+                    showConflicts: false,
+                    accessibilityLabel: "Filter by key"
+                )
+            } label: {
+                Text("Filter by key:")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Spacer()
-            Text("\(filteredEntries.count) shortcuts")
+            Text("\(count) shortcuts")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -155,15 +145,16 @@ struct MainView: View {
         .padding(.vertical, 8)
     }
 
-    private var entriesTableView: some View {
+    private func entriesTableView(entries: [ShortcutEntry]) -> some View {
         @Bindable var ui = ui
-        return Table(filteredEntries, selection: $ui.selectedEntryID) {
+        return Table(entries, selection: $ui.selectedEntryID) {
             TableColumn("Shortcut") { entry in
                 HStack(spacing: 6) {
                     if store.conflictingIDs.contains(entry.id) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                             .help("Conflicts with another active shortcut")
+                            .accessibilityLabel("Conflicts with another active shortcut")
                     }
                     if let combo = entry.combo {
                         Text(combo.displayString)
@@ -174,6 +165,7 @@ struct MainView: View {
                     } else {
                         Text("—")
                             .foregroundStyle(.tertiary)
+                            .accessibilityLabel("No shortcut assigned")
                     }
                 }
             }
@@ -254,5 +246,63 @@ struct MainView: View {
         case .appMenu:
             break
         }
+    }
+}
+
+@MainActor
+private final class FilteredEntriesCache {
+    private struct FilterKey: Equatable {
+        let sidebar: SidebarItem
+        let searchText: String
+        let comboFilter: KeyCombo?
+        let systemEntries: [ShortcutEntry]
+        let appMenuEntries: [ShortcutEntry]
+        let customHotkeys: [CustomHotkey]
+        let conflictingIDs: Set<String>
+    }
+
+    private var lastKey: FilterKey?
+    private var cached: [ShortcutEntry] = []
+
+    func entries(for store: ShortcutStore, ui: UIState) -> [ShortcutEntry] {
+        let sidebar = ui.sidebar ?? .all
+        let key = FilterKey(
+            sidebar: sidebar,
+            searchText: ui.searchText,
+            comboFilter: ui.comboFilter,
+            systemEntries: store.systemEntries,
+            appMenuEntries: store.appMenuEntries,
+            customHotkeys: store.customHotkeys,
+            conflictingIDs: store.conflictingIDs
+        )
+        if key == lastKey {
+            return cached
+        }
+
+        let base: [ShortcutEntry]
+        switch sidebar {
+        case .all:
+            base = store.allEntries
+        case .conflicts:
+            base = store.allEntries.filter { store.conflictingIDs.contains($0.id) }
+        case .systemAll:
+            base = store.systemEntries
+        case .systemCategory(let cat):
+            base = store.systemEntries.filter { $0.category == cat }
+        case .appMenusAll:
+            base = store.appMenuEntries
+        case .appMenuDomain(let domain):
+            base = store.appMenuEntries.filter {
+                if case .appMenu(let d, _) = $0.source { return d == domain }
+                return false
+            }
+        case .custom:
+            base = store.customEntries
+        }
+
+        let filtered = base.filter { $0.matches(query: ui.searchText, comboFilter: ui.comboFilter) }
+        lastKey = key
+        cached = filtered
+        return filtered
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import os
 
 /// Single source of truth for the UI: aggregates all providers, tracks conflicts, performs writes.
 @MainActor
@@ -69,9 +70,25 @@ final class ShortcutStore {
     private let liveHotkeys: Bool
     private let activateSettings: @MainActor () async -> Bool
     private var hotkeyTokens: [UInt32] = []
+    private let registeredTokenBox = OSAllocatedUnfairLock<[UInt32]>(initialState: [])
+    private var isShutDown = false
     private var appMenuOperationTask: Task<Void, Never>?
     private var systemApplyGeneration: UInt64 = 0
     private var systemApplyTask: Task<Void, Never>?
+
+    deinit {
+        let tokens = registeredTokenBox.withLock { tokens -> [UInt32] in
+            let copy = tokens
+            tokens.removeAll()
+            return copy
+        }
+        if !tokens.isEmpty {
+            Task { @MainActor in
+                let center = HotKeyCenter.shared
+                tokens.forEach(center.unregister)
+            }
+        }
+    }
 
     init(backend: PreferencesBackend = CFPreferencesBackend.shared,
          storage: CustomHotkeyStorage = .default,
@@ -117,15 +134,40 @@ final class ShortcutStore {
         ConflictDetector.conflicts(for: combo, scope: scope, excluding: id, in: allEntries)
     }
 
+    /// Tears down active tasks and unregisters any Carbon hotkeys owned by this store.
+    func shutdown() {
+        isShutDown = true
+        systemApplyTask?.cancel()
+        systemApplyTask = nil
+        appMenuOperationTask?.cancel()
+        appMenuOperationTask = nil
+        unregisterHotkeys()
+    }
+
+    private func unregisterHotkeys() {
+        guard !hotkeyTokens.isEmpty else { return }
+        let center = HotKeyCenter.shared
+        hotkeyTokens.forEach(center.unregister)
+        hotkeyTokens.removeAll()
+        registeredTokenBox.withLock { $0.removeAll() }
+    }
+
     // MARK: Loading
 
     func start() {
+        isShutDown = false
         loadCustomHotkeys()
         reloadSystem()
         registerHotkeys()
         refreshBackups()
-        Task { await reloadAppMenus() }
-        Task { await refreshInstalledApps() }
+        Task {
+            guard !isShutDown else { return }
+            await reloadAppMenus()
+        }
+        Task {
+            guard !isShutDown else { return }
+            await refreshInstalledApps()
+        }
     }
 
     func reloadAll() async {
@@ -199,12 +241,18 @@ final class ShortcutStore {
 
     /// Every write goes through here: guarantees a backup exists first.
     func prepareForWrite() -> Bool {
+        prepareForWriteWithStatus().succeeded
+    }
+
+    /// Guarantees an initial backup exists and reports whether this call created it.
+    func prepareForWriteWithStatus() -> (succeeded: Bool, createdInitialBackup: Bool) {
         do {
-            if try backupManager.ensureInitialBackup() != nil { refreshBackups() }
-            return true
+            let created = try backupManager.ensureInitialBackup() != nil
+            if created { refreshBackups() }
+            return (true, created)
         } catch {
             lastError = "Couldn't create a safety backup, so no changes were made.\n\(error.localizedDescription)"
-            return false
+            return (false, false)
         }
     }
 
@@ -406,12 +454,10 @@ final class ShortcutStore {
 
     /// (Re)registers all enabled custom hotkeys with Carbon.
     func registerHotkeys() {
-        guard liveHotkeys else { return }
-        let center = HotKeyCenter.shared
-        hotkeyTokens.forEach(center.unregister)
-        hotkeyTokens.removeAll()
+        unregisterHotkeys()
         hotkeyErrors.removeAll()
-        guard !customHotkeysPaused, !isRecording else { return }
+        guard liveHotkeys, !isShutDown, !customHotkeysPaused, !isRecording else { return }
+        let center = HotKeyCenter.shared
         for hotkey in customHotkeys where hotkey.isEnabled {
             guard let combo = hotkey.combo else { continue }
             let action = hotkey.action
@@ -421,6 +467,7 @@ final class ShortcutStore {
                     Task { await self?.run(action, hotkeyID: hotkeyID) }
                 }
                 hotkeyTokens.append(token)
+                registeredTokenBox.withLock { $0.append(token) }
             } catch {
                 hotkeyErrors[hotkey.id] = error.localizedDescription
             }

@@ -57,6 +57,7 @@ struct ExportProfileSheet: View {
                     exportFile()
                 }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
                 .disabled(!includeSystem && !includeAppMenus && !includeCustom)
             }
         }
@@ -213,6 +214,8 @@ struct ImportProfileSheet: View {
                                 Image(systemName: "exclamationmark.triangle.fill")
                                     .foregroundStyle(.orange)
                                     .font(.caption2)
+                                    .help(item.warning ?? "")
+                                    .accessibilityLabel(item.warning ?? "Warning")
                             }
                             Text(item.details ?? "—")
                                 .font(.caption)
@@ -269,11 +272,16 @@ struct ImportProfileSheet: View {
             }
 
             HStack {
+                if isApplying {
+                    ProgressView()
+                        .controlSize(.small)
+                }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .disabled(isApplying)
                 if let profile, !changes.isEmpty {
                     Button(isApplying ? "Applying…" : "Apply Import") {
+                        guard !isApplying else { return }
                         applyError = nil
                         isApplying = true
                         Task {
@@ -288,14 +296,20 @@ struct ImportProfileSheet: View {
                         }
                     }
                     .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
                     .disabled(isApplying)
                 }
             }
         }
         .padding(20)
         .frame(width: 780, height: 560)
+        .interactiveDismissDisabled(isApplying)
         .onAppear {
             do {
+                let values = try fileURL.resourceValues(forKeys: [.fileSizeKey])
+                if let fileSize = values.fileSize, fileSize > ProfileCodec.maxProfileBytes {
+                    throw ProfileCodec.CodecError.fileTooLarge(bytes: fileSize, maxBytes: ProfileCodec.maxProfileBytes)
+                }
                 let data = try Data(contentsOf: fileURL)
                 let decoded = try ProfileCodec.decode(data)
                 profile = decoded

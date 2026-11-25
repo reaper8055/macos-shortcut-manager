@@ -141,15 +141,18 @@ extension ShortcutStore {
             lastError = "Custom hotkeys file is corrupted. Resolve or restore it before importing."
             return false
         }
-        guard prepareForWrite() else { return false }
+        let writePrep = prepareForWriteWithStatus()
+        guard writePrep.succeeded else { return false }
 
-        do {
-            _ = try backupManager.createSnapshot(reason: "Before profile import")
-        } catch {
-            lastError = "Couldn't create a safety backup, import cancelled."
-            return false
+        if !writePrep.createdInitialBackup {
+            do {
+                _ = try backupManager.createSnapshot(reason: "Before profile import")
+            } catch {
+                lastError = "Couldn't create a safety backup, import cancelled."
+                return false
+            }
+            refreshBackups()
         }
-        refreshBackups()
 
         let layout = KeyboardLayout.shared
         var skippedMessages: [String] = []

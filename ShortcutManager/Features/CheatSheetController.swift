@@ -110,6 +110,7 @@ final class CheatSheetController {
             self.panelCloseObserver = nil
         }
         dismiss()
+        panel = nil
     }
 
     func handleFlagsChanged(_ flags: NSEvent.ModifierFlags) {
@@ -353,6 +354,7 @@ struct CheatSheetView: View {
                     Image(nsImage: appIcon)
                         .resizable()
                         .frame(width: 28, height: 28)
+                        .accessibilityHidden(true)
                 }
                 Text("\(appName) Shortcuts")
                     .font(.title3.bold())

@@ -12,6 +12,7 @@ struct ShortcutRecorderView: View {
     var requireModifier: Bool = true
     var allowFunctionModifier: Bool = true
     var showConflicts: Bool = true
+    var accessibilityLabel: String = "Shortcut recorder"
     var onChange: ((KeyCombo?) -> Void)? = nil
     var isValidCombo: ((KeyCombo) -> String?)? = nil
 
@@ -37,6 +38,7 @@ struct ShortcutRecorderView: View {
                     HStack(spacing: 6) {
                         Image(systemName: isRecording ? "record.circle.fill" : "keyboard")
                             .foregroundStyle(isRecording ? .red : .secondary)
+                            .accessibilityHidden(true)
                         Text(labelText)
                             .font(.system(.body, design: combo != nil && !isRecording ? .monospaced : .default))
                             .foregroundStyle(isRecording ? .primary : (combo == nil ? .secondary : .primary))
@@ -55,6 +57,10 @@ struct ShortcutRecorderView: View {
                 }
                 .buttonStyle(.plain)
                 .background(RecorderAnchorView(anchorBox: anchorBox))
+                .help("Click to record a shortcut. OS-reserved shortcuts (e.g., ⌘Space, ⌘Tab) are intercepted by macOS before reaching local monitors.")
+                .accessibilityLabel(accessibilityLabel)
+                .accessibilityValue(isRecording ? "Recording" : (combo?.displayString ?? "None"))
+                .accessibilityHint("Activate to record a key combination. Press Escape to cancel, or Delete to clear. OS-reserved shortcuts such as Command-Space or Command-Tab are intercepted by macOS.")
 
                 if combo != nil {
                     Button {
@@ -70,6 +76,12 @@ struct ShortcutRecorderView: View {
                     .help("Clear shortcut")
                     .accessibilityLabel("Clear shortcut")
                 }
+            }
+
+            if isRecording {
+                Text("OS-reserved shortcuts (e.g., ⌘Space, ⌘Tab) are intercepted by macOS.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
 
             if let validationMessage {

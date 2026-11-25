@@ -44,7 +44,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         })
     }
 
+    private func removeObservers() {
+        let center = NotificationCenter.default
+        for observer in observers {
+            center.removeObserver(observer)
+        }
+        observers.removeAll()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        removeObservers()
+        CheatSheetController.shared.stop()
+        Self.store?.shutdown()
         if let dir = Self.tempTestDirectory {
             try? FileManager.default.removeItem(at: dir)
             Self.tempTestDirectory = nil

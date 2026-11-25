@@ -50,6 +50,7 @@ struct ConflictsListView: View {
                             Label(group.combo.displayString, systemImage: "exclamationmark.triangle.fill")
                                 .font(.system(.headline, design: .monospaced))
                                 .foregroundStyle(.orange)
+                                .accessibilityLabel("Conflict on \(group.combo.displayString)")
                             Text(group.scope.map { "in \(InstalledApps.displayName(for: $0))" } ?? "Global conflict")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)

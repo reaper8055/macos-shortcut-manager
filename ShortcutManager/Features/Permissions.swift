@@ -21,7 +21,33 @@ enum Permissions {
 }
 
 enum LaunchAtLogin {
-    static var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
+    enum Status: Equatable, Sendable {
+        case enabled
+        case requiresApproval
+        case disabled
+    }
+
+    static var status: Status {
+        switch SMAppService.mainApp.status {
+        case .enabled:
+            .enabled
+        case .requiresApproval:
+            .requiresApproval
+        case .notRegistered, .notFound:
+            .disabled
+        @unknown default:
+            .disabled
+        }
+    }
+
+    static var isEnabled: Bool { status == .enabled }
+
+    @MainActor
+    static func openLoginItemsSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
 
     static func set(_ enabled: Bool) throws {
         if enabled {

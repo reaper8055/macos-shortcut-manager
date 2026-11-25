@@ -288,4 +288,71 @@ final class ErrorAndBoundaryTests: XCTestCase {
         XCTAssertFalse(blankShortcut.success)
         XCTAssertEqual(blankShortcut.output, "Invalid shortcut name")
     }
+
+    func testProfileCodecRejectsOversizedPayloadAndExcessiveEntryCounts() throws {
+        // 1. Oversized payload (> maxProfileBytes) is rejected before decoding
+        let oversized = Data(repeating: UInt8(ascii: " "), count: ProfileCodec.maxProfileBytes + 1)
+        XCTAssertThrowsError(try ProfileCodec.decode(oversized)) { error in
+            guard case ProfileCodec.CodecError.fileTooLarge(let bytes, let maxBytes) = error else {
+                return XCTFail("Expected fileTooLarge, got \(error)")
+            }
+            XCTAssertEqual(bytes, ProfileCodec.maxProfileBytes + 1)
+            XCTAssertEqual(maxBytes, ProfileCodec.maxProfileBytes)
+        }
+
+        // 2. Profile at exact maxTotalEntries boundary decodes cleanly
+        let atLimitItems = (0..<ProfileCodec.maxTotalEntries).map {
+            ShortcutProfile.SystemItem(id: $0, name: nil, enabled: true, combo: nil)
+        }
+        let atLimitData = try ProfileCodec.encode(ShortcutProfile(system: atLimitItems))
+        XCTAssertLessThanOrEqual(atLimitData.count, ProfileCodec.maxProfileBytes)
+        let decodedAtLimit = try ProfileCodec.decode(atLimitData)
+        XCTAssertEqual(decodedAtLimit.system?.count, ProfileCodec.maxTotalEntries)
+
+        // 3. Profile exceeding maxTotalEntries across sections throws tooManyEntries
+        let overLimitProfile = ShortcutProfile(
+            system: atLimitItems,
+            appMenus: [.init(domain: "com.apple.Safari", menuTitle: "Reload", keyEquivalent: "@r")]
+        )
+        let overLimitData = try ProfileCodec.encode(overLimitProfile)
+        XCTAssertThrowsError(try ProfileCodec.decode(overLimitData)) { error in
+            guard case ProfileCodec.CodecError.tooManyEntries(let count, let maxCount) = error else {
+                return XCTFail("Expected tooManyEntries, got \(error)")
+            }
+            XCTAssertEqual(count, ProfileCodec.maxTotalEntries + 1)
+            XCTAssertEqual(maxCount, ProfileCodec.maxTotalEntries)
+        }
+    }
+
+    @MainActor
+    func testApplyImportAvoidsDuplicateInitialBackupAndShutdownIsIdempotent() async throws {
+        let backend = InMemoryPreferencesBackend()
+        let storage = CustomHotkeyStorage(fileURL: tempDir.appendingPathComponent("hotkeys.json"))
+        let backupDir = tempDir.appendingPathComponent("Backups", isDirectory: true)
+        let store = ShortcutStore(
+            backend: backend,
+            storage: storage,
+            backupDirectory: backupDir,
+            candidateDomains: { [] },
+            liveHotkeys: false,
+            activateSettings: { true }
+        )
+        defer { store.shutdown() }
+
+        let profile = ShortcutProfile(
+            appMenus: [.init(domain: "com.apple.Safari", menuTitle: "Show Bookmarks", keyEquivalent: "@$b")]
+        )
+        let ok = await store.applyImport(profile)
+        XCTAssertTrue(ok)
+        XCTAssertEqual(store.backups.count, 1, "First write via applyImport must create only one initial backup")
+
+        // Second import when a backup already exists creates a dedicated pre-import snapshot
+        let ok2 = await store.applyImport(profile)
+        XCTAssertTrue(ok2)
+        XCTAssertEqual(store.backups.count, 2)
+        XCTAssertTrue(store.backups.contains { $0.reason == "Before profile import" })
+
+        store.shutdown()
+        store.shutdown()
+    }
 }

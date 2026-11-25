@@ -285,6 +285,7 @@ struct NewAppMenuShortcutSheet: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
                 .disabled(combo?.userKeyEquivalent(layout: KeyboardLayout.shared) == nil || parsedMenuTitle.isEmpty)
             }
         }

@@ -10,6 +10,7 @@ struct RunningAppMenuPickerSheet: View {
     @State private var items: [MenuItemInfo] = []
     @State private var isLoading = true
     @State private var search = ""
+    @State private var selectedItemID: MenuItemInfo.ID?
     @State private var includeFullPath = false
     @State private var accessibilityGranted = Permissions.accessibilityGranted
     @State private var loadTask: Task<Void, Never>?
@@ -17,6 +18,10 @@ struct RunningAppMenuPickerSheet: View {
     private var filtered: [MenuItemInfo] {
         guard !search.isEmpty else { return items }
         return items.filter { $0.displayPath.localizedCaseInsensitiveContains(search) }
+    }
+
+    private var selectedItem: MenuItemInfo? {
+        filtered.first { $0.id == selectedItemID }
     }
 
     var body: some View {
@@ -56,37 +61,46 @@ struct RunningAppMenuPickerSheet: View {
                 TextField("Filter menu items…", text: $search)
                     .textFieldStyle(.roundedBorder)
 
-                List(filtered) { item in
-                    Button {
-                        let value = includeFullPath
-                            ? AppMenuShortcutsProvider.storedTitle(path: item.path)
-                            : item.title
-                        onPick(value)
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Text(item.displayPath)
-                            Spacer()
-                            if let combo = item.combo {
-                                Text(combo.displayString)
-                                    .font(.system(.caption, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                            }
+                List(filtered, selection: $selectedItemID) { item in
+                    HStack {
+                        Text(item.displayPath)
+                        Spacer()
+                        if let combo = item.combo {
+                            Text(combo.displayString)
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(.secondary)
                         }
                     }
-                    .buttonStyle(.plain)
+                    .tag(item.id)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        pick(item)
+                    }
                 }
             }
 
             HStack {
                 Spacer()
-                Button("Close") { dismiss() }
+                Button("Cancel", role: .cancel) { dismiss() }
+                if accessibilityGranted && !isLoading && !items.isEmpty {
+                    Button("Select") {
+                        if let selectedItem {
+                            pick(selectedItem)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(selectedItem == nil)
+                }
             }
         }
         .padding(16)
         .frame(width: 520, height: 420)
         .onAppear {
             startLoading()
+        }
+        .onChange(of: search) { _, _ in
+            syncSelectionToFiltered()
         }
         .onDisappear {
             loadTask?.cancel()
@@ -100,6 +114,22 @@ struct RunningAppMenuPickerSheet: View {
                 accessibilityGranted = granted
             }
         }
+    }
+
+    private func pick(_ item: MenuItemInfo) {
+        let value = includeFullPath
+            ? AppMenuShortcutsProvider.storedTitle(path: item.path)
+            : item.title
+        onPick(value)
+        dismiss()
+    }
+
+    private func syncSelectionToFiltered() {
+        let visible = filtered
+        if let selectedItemID, visible.contains(where: { $0.id == selectedItemID }) {
+            return
+        }
+        selectedItemID = visible.first?.id
     }
 
     private func startLoading() {
@@ -125,6 +155,7 @@ struct RunningAppMenuPickerSheet: View {
             }
             guard !Task.isCancelled else { return }
             items = loaded
+            syncSelectionToFiltered()
             isLoading = false
             loadTask = nil
         }

@@ -12,7 +12,7 @@ struct SettingsView: View {
     @AppStorage(AppSettingsKey.cheatSheetHoldDuration) private var cheatSheetHoldDuration = 1.0
     @AppStorage(AppSettingsKey.iconVariant) private var iconVariantRaw = AppIconVariant.optionA.rawValue
 
-    @State private var launchAtLogin = LaunchAtLogin.isEnabled
+    @State private var launchAtLoginStatus = LaunchAtLogin.status
     @State private var launchAtLoginError: String?
     @State private var accessibilityGranted = Permissions.accessibilityGranted
     @State private var confirmRestoreBackup: Backup?
@@ -104,7 +104,7 @@ struct SettingsView: View {
     }
 
     private func refreshSystemStatuses() {
-        launchAtLogin = LaunchAtLogin.isEnabled
+        launchAtLoginStatus = LaunchAtLogin.status
         accessibilityGranted = Permissions.accessibilityGranted
     }
 
@@ -114,18 +114,31 @@ struct SettingsView: View {
         Form {
             Section("Startup & Menu Bar") {
                 Toggle("Launch at login", isOn: Binding(
-                    get: { launchAtLogin },
+                    get: { launchAtLoginStatus == .enabled || launchAtLoginStatus == .requiresApproval },
                     set: { newValue in
                         do {
                             try LaunchAtLogin.set(newValue)
                             launchAtLoginError = nil
-                            launchAtLogin = LaunchAtLogin.isEnabled
+                            launchAtLoginStatus = LaunchAtLogin.status
                         } catch {
                             launchAtLoginError = error.localizedDescription
-                            launchAtLogin = LaunchAtLogin.isEnabled
+                            launchAtLoginStatus = LaunchAtLogin.status
                         }
                     }
                 ))
+                if launchAtLoginStatus == .requiresApproval {
+                    HStack(spacing: 8) {
+                        Label("Approval required in System Settings → General → Login Items.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button("Open Login Items…") {
+                            LaunchAtLogin.openLoginItemsSettings()
+                        }
+                        .font(.caption)
+                    }
+                }
                 if let launchAtLoginError {
                     Text(launchAtLoginError)
                         .font(.caption)
@@ -158,11 +171,13 @@ struct SettingsView: View {
                                         .resizable()
                                         .interpolation(.high)
                                         .frame(width: 44, height: 44)
+                                        .accessibilityHidden(true)
                                     Image(variant.menuBarImageName)
                                         .resizable()
                                         .interpolation(.high)
                                         .frame(width: 18, height: 18)
                                         .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                                        .accessibilityHidden(true)
                                 }
                                 Text(variant.title)
                                     .font(.caption.weight(isSelected ? .semibold : .medium))
@@ -294,31 +309,39 @@ struct SettingsView: View {
 
     private var permissionsTab: some View {
         Form {
-            LabeledContent("Accessibility") {
-                HStack {
-                    Image(systemName: accessibilityGranted ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .foregroundStyle(accessibilityGranted ? .green : .orange)
-                    Text(accessibilityGranted ? "Granted" : "Not Granted")
-                    Spacer()
-                    Button("Request") {
-                        accessibilityGranted = Permissions.requestAccessibility()
+            Section("Accessibility") {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: accessibilityGranted ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            .foregroundStyle(accessibilityGranted ? .green : .orange)
+                            .accessibilityHidden(true)
+                        Text(accessibilityGranted ? "Granted" : "Not Granted")
+                            .fontWeight(.medium)
+                        Spacer()
+                        Button {
+                            accessibilityGranted = Permissions.accessibilityGranted
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .help("Refresh status")
+                        .accessibilityLabel("Refresh Accessibility status")
                     }
-                    Button("Open System Settings") {
-                        Permissions.openAccessibilitySettings()
-                    }
-                    Button {
-                        accessibilityGranted = Permissions.accessibilityGranted
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .help("Refresh status")
-                    .accessibilityLabel("Refresh Accessibility status")
-                }
-            }
 
-            Text("Accessibility is only needed for inspecting other apps' menu bars and the hold-⌘ cheat sheet. Custom global hotkeys use Carbon and work without any special permission.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Button("Request") {
+                            accessibilityGranted = Permissions.requestAccessibility()
+                        }
+                        Button("Open System Settings") {
+                            Permissions.openAccessibilitySettings()
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+
+                Text("Accessibility is only needed for inspecting other apps' menu bars and the hold-⌘ cheat sheet. Custom global hotkeys use Carbon and work without any special permission.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .onAppear { accessibilityGranted = Permissions.accessibilityGranted }

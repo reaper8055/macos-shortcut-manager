@@ -31,6 +31,7 @@ struct MenuBarView: View {
                     .resizable()
                     .interpolation(.high)
                     .frame(width: 24, height: 24)
+                    .accessibilityHidden(true)
                 Text("Shortcut Manager")
                     .font(.headline)
                 Spacer()
@@ -39,6 +40,7 @@ struct MenuBarView: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                         .help("\(store.conflictGroups.count) shortcut conflict(s)")
+                        .accessibilityLabel("\(store.conflictGroups.count) shortcut \(store.conflictGroups.count == 1 ? "conflict" : "conflicts")")
                 }
             }
 
@@ -119,6 +121,7 @@ struct MenuBarView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
+                        .accessibilityHidden(true)
                     Text(error)
                         .font(.caption)
                         .foregroundStyle(.red)
@@ -131,6 +134,7 @@ struct MenuBarView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss error")
                 }
                 Divider()
             } else if let status = store.lastActionMessage {
@@ -148,6 +152,7 @@ struct MenuBarView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss status message")
                 }
                 Divider()
             }

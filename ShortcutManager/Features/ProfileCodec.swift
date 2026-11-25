@@ -62,9 +62,16 @@ struct ProfileChange: Identifiable, Hashable, Sendable {
 }
 
 enum ProfileCodec {
+    /// Maximum encoded JSON payload size accepted when decoding a profile (5 MB).
+    static let maxProfileBytes = 5 * 1024 * 1024
+    /// Maximum total shortcut entries across all sections accepted in a profile.
+    static let maxTotalEntries = 10_000
+
     enum CodecError: LocalizedError {
         case unsupportedVersion(Int)
         case invalidAppMenuEntry(String)
+        case fileTooLarge(bytes: Int, maxBytes: Int)
+        case tooManyEntries(count: Int, maxCount: Int)
 
         var errorDescription: String? {
             switch self {
@@ -72,6 +79,10 @@ enum ProfileCodec {
                 "This profile has an unsupported version (format v\(v))."
             case .invalidAppMenuEntry(let reason):
                 "This profile contains an invalid app menu shortcut entry: \(reason)"
+            case .fileTooLarge(let bytes, let maxBytes):
+                "This profile is too large to import (\(bytes) bytes; maximum allowed is \(maxBytes) bytes)."
+            case .tooManyEntries(let count, let maxCount):
+                "This profile contains too many entries (\(count); maximum allowed is \(maxCount))."
             }
         }
     }
@@ -84,11 +95,20 @@ enum ProfileCodec {
     }
 
     static func decode(_ data: Data) throws -> ShortcutProfile {
+        guard data.count <= maxProfileBytes else {
+            throw CodecError.fileTooLarge(bytes: data.count, maxBytes: maxProfileBytes)
+        }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let profile = try decoder.decode(ShortcutProfile.self, from: data)
         guard (1...ShortcutProfile.currentVersion).contains(profile.version) else {
             throw CodecError.unsupportedVersion(profile.version)
+        }
+        let totalEntries = (profile.system?.count ?? 0)
+            + (profile.appMenus?.count ?? 0)
+            + (profile.custom?.count ?? 0)
+        guard totalEntries <= maxTotalEntries else {
+            throw CodecError.tooManyEntries(count: totalEntries, maxCount: maxTotalEntries)
         }
         for item in profile.appMenus ?? [] {
             try validateAppMenuItem(item)

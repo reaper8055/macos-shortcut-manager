@@ -198,6 +198,7 @@ struct NewCustomHotkeySheet: View {
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
                 .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.action.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
@@ -305,7 +306,10 @@ struct CustomHotkeyFormFields: View {
                 LabeledContent("Shell Script (/bin/zsh)") {
                     TextEditor(text: $hotkey.action.value)
                         .font(.system(.body, design: .monospaced))
+                        .scrollContentBackground(.hidden)
                         .frame(minHeight: 90)
+                        .padding(4)
+                        .background(.background.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
                 }
 
@@ -313,7 +317,10 @@ struct CustomHotkeyFormFields: View {
                 LabeledContent("AppleScript") {
                     TextEditor(text: $hotkey.action.value)
                         .font(.system(.body, design: .monospaced))
+                        .scrollContentBackground(.hidden)
                         .frame(minHeight: 90)
+                        .padding(4)
+                        .background(.background.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
                 }
 
