@@ -10,7 +10,7 @@ final class ShortcutStoreFlowTests: XCTestCase {
     private var backupDir: URL!
     private var activateCount = 0
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ShortcutStoreFlowTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -37,8 +37,9 @@ final class ShortcutStoreFlowTests: XCTestCase {
         activateCount = 0
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         if let tempDir {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tempDir.path)
             try? FileManager.default.removeItem(at: tempDir)
         }
     }
@@ -549,5 +550,153 @@ final class ShortcutStoreFlowTests: XCTestCase {
         }
         XCTAssertEqual(activateCallIndex, 2)
         XCTAssertFalse(store.needsLogout)
+    }
+
+    func testBackupManagerRestoreMidwayFailureRollsBackAllStoresAndCustomHotkeys() async throws {
+        let initialCustom = CustomHotkey(
+            name: "Initial Custom",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_I), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")
+        )
+        try storage.save([initialCustom])
+
+        let store = makeStore()
+        await store.reloadAll()
+        let baseline = try store.backupManager.createSnapshot(reason: "Baseline")
+
+        // Mutate symbolic, app menus (adding a new domain), and custom hotkeys
+        XCTAssertTrue(store.setSystemShortcut(id: 64, combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option]), enabled: true))
+        let setMenuOK = await store.setAppMenuShortcut(
+            domain: "com.apple.TextEdit",
+            menuTitle: "Zoom",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command])
+        )
+        XCTAssertTrue(setMenuOK)
+        let preRestoreCustom = CustomHotkey(
+            name: "Pre-Restore Custom",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_P), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.TextEdit")
+        )
+        XCTAssertTrue(store.addCustomHotkey(preRestoreCustom))
+
+        // Inject failure on universalAccess after symbolic & TextEdit were overwritten
+        backend.setFailingSynchronizeDomains([PreferenceDomains.universalAccess])
+        XCTAssertThrowsError(try store.backupManager.restore(baseline))
+
+        XCTAssertNotNil(store.symbolic.rawHotKeys()["64"], "Symbolic hotkey #64 must roll back to pre-restore state")
+        XCTAssertEqual(store.appMenus.shortcuts(in: "com.apple.TextEdit")["Zoom"], "@z")
+        XCTAssertTrue(store.appMenus.registeredDomains().contains("com.apple.TextEdit"))
+        XCTAssertEqual(try storage.load().map(\.name), [initialCustom.name, preRestoreCustom.name])
+
+        // Also verify ShortcutStore.restore surfaces error and leaves store state intact on midway failure
+        store.lastError = nil
+        await store.restore(baseline)
+        XCTAssertNotNil(store.lastError)
+        XCTAssertEqual(store.entry(id: "system.64")?.isCustomized, true)
+        XCTAssertNotNil(store.entry(id: "menu.com.apple.TextEdit.Zoom"))
+        XCTAssertEqual(store.customHotkeys.count, 2)
+    }
+
+    func testApplyImportErrorAndRollbackPaths() async throws {
+        // 1. Mid-way failure during custom hotkey persistence after symbolic, appMenus, and universalAccess wrote
+        let readOnlyParent = tempDir.appendingPathComponent("ReadOnlyCustomParent", isDirectory: true)
+        try FileManager.default.createDirectory(at: readOnlyParent, withIntermediateDirectories: true)
+        let customSubdir = readOnlyParent.appendingPathComponent("Nested", isDirectory: true)
+        storage = CustomHotkeyStorage(fileURL: customSubdir.appendingPathComponent("hotkeys.json"))
+
+        let store = makeStore()
+        await store.reloadAll()
+
+        // Make parent read-only so storage.load() sees ENOENT during snapshot,
+        // while storage.save() fails creating Nested/ after symbolic & appMenus already wrote.
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: readOnlyParent.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: readOnlyParent.path)
+        }
+
+        let importedCustom = CustomHotkey(
+            name: "Imported Custom",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_N), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")
+        )
+        let profile = ShortcutProfile(
+            system: [.init(id: 64, enabled: true, combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option]))],
+            appMenus: [.init(domain: "com.apple.TextEdit", menuTitle: "Zoom", keyEquivalent: "@z")],
+            custom: [importedCustom]
+        )
+
+        store.lastError = nil
+        let midwayOK = await store.applyImport(profile)
+        XCTAssertFalse(midwayOK)
+        XCTAssertTrue(store.lastError?.contains("rolled back") == true)
+        XCTAssertEqual(store.entry(id: "system.64")?.isCustomized, false)
+        XCTAssertTrue(store.appMenus.shortcuts(in: "com.apple.TextEdit").isEmpty)
+        XCTAssertEqual(store.appMenus.registeredDomains(), [PreferenceDomains.global])
+        XCTAssertTrue(store.customHotkeys.isEmpty)
+
+        // 2. Snapshot failure before import returns false without mutating any store
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: readOnlyParent.path)
+        let backupFailDir = tempDir.appendingPathComponent("ReadOnlyBackupDir", isDirectory: true)
+        backupDir = backupFailDir
+        let backupFailStore = makeStore()
+        await backupFailStore.reloadAll()
+        // Create initial backup first so prepareForWrite() passes, then make backupFailDir read-only
+        // so createSnapshot("Before profile import") throws.
+        _ = try backupFailStore.backupManager.createSnapshot(reason: "Initial baseline")
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: backupFailDir.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: backupFailDir.path)
+        }
+
+        backupFailStore.lastError = nil
+        let snapshotFailOK = await backupFailStore.applyImport(profile)
+        XCTAssertFalse(snapshotFailOK)
+        XCTAssertEqual(backupFailStore.lastError, "Couldn't create a safety backup, import cancelled.")
+        XCTAssertEqual(backupFailStore.entry(id: "system.64")?.isCustomized, false)
+        XCTAssertTrue(backupFailStore.appMenus.shortcuts(in: "com.apple.TextEdit").isEmpty)
+
+        // 3. Corrupted custom storage blocks applyImport before creating a backup
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: backupFailDir.path)
+        try FileManager.default.createDirectory(at: customSubdir, withIntermediateDirectories: true)
+        try Data("{ bad json".utf8).write(to: storage.fileURL)
+        await backupFailStore.reloadAll()
+        XCTAssertTrue(backupFailStore.customStorageCorrupted)
+
+        let backupCountBefore = backupFailStore.backups.count
+        backupFailStore.lastError = nil
+        let corruptOK = await backupFailStore.applyImport(profile)
+        XCTAssertFalse(corruptOK)
+        XCTAssertNotNil(backupFailStore.lastError)
+        XCTAssertEqual(backupFailStore.backups.count, backupCountBefore)
+    }
+
+    func testProfileImportSkipsInvalidKeyEquivalentAndEmptyTitleWhileImportingValidEntries() async {
+        let store = makeStore()
+        await store.reloadAll()
+
+        let profile = ShortcutProfile(
+            appMenus: [
+                .init(domain: "com.apple.TextEdit", menuTitle: "Bad Prefix", keyEquivalent: "?k"),
+                .init(domain: "com.apple.TextEdit", menuTitle: "Empty Key", keyEquivalent: ""),
+                .init(domain: "com.apple.TextEdit", menuTitle: "   ", keyEquivalent: "@a"),
+                .init(domain: "com.apple.universalaccess", menuTitle: "Protected", keyEquivalent: "@b"),
+                .init(domain: "com.apple.TextEdit", menuTitle: "Zoom", keyEquivalent: "@z")
+            ]
+        )
+
+        let preview = store.previewImport(profile)
+        XCTAssertEqual(preview.first(where: { $0.title == "Bad Prefix" })?.kind, .skipped)
+        XCTAssertEqual(preview.first(where: { $0.title == "Empty Key" })?.kind, .skipped)
+        XCTAssertEqual(preview.first(where: { $0.title == "   " })?.kind, .skipped)
+        XCTAssertEqual(preview.first(where: { $0.section == "com.apple.universalaccess" })?.kind, .skipped)
+        XCTAssertEqual(preview.first(where: { $0.title == "Zoom" })?.kind, .add)
+
+        let ok = await store.applyImport(profile)
+        XCTAssertTrue(ok)
+        XCTAssertEqual(store.lastImportWarnings.count, 4)
+        XCTAssertEqual(store.appMenus.shortcuts(in: "com.apple.TextEdit"), ["Zoom": "@z"])
+        XCTAssertNotNil(store.entry(id: "menu.com.apple.TextEdit.Zoom"))
+        XCTAssertNil(store.entry(id: "menu.com.apple.TextEdit.Bad Prefix"))
+        XCTAssertNil(store.entry(id: "menu.com.apple.TextEdit.Empty Key"))
     }
 }

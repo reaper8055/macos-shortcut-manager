@@ -193,4 +193,154 @@ final class KeyComboTests: XCTestCase {
             }
         }
     }
+
+    @MainActor
+    func testHotKeyCenterRegistrationUnregisterAndUnregisterAllLifecycle() throws {
+        defer { HotKeyCenter.shared.unregisterAll() }
+
+        let combo1 = KeyCombo(keyCode: UInt16(kVK_F18), modifiers: [.control, .option, .command])
+        let combo2 = KeyCombo(keyCode: UInt16(kVK_F19), modifiers: [.control, .option, .command])
+
+        let token1 = try HotKeyCenter.shared.register(combo1, handler: {})
+        let token2 = try HotKeyCenter.shared.register(combo2, handler: {})
+        XCTAssertNotEqual(token1, token2)
+
+        // NumericPad modifier is stripped before duplicate detection
+        let combo1NumPad = KeyCombo(keyCode: UInt16(kVK_F18), modifiers: [.control, .option, .command, .numericPad])
+        XCTAssertThrowsError(try HotKeyCenter.shared.register(combo1NumPad, handler: {})) { error in
+            guard case HotKeyCenter.RegistrationError.alreadyRegisteredInApp = error else {
+                return XCTFail("Expected alreadyRegisteredInApp, got \(error)")
+            }
+        }
+
+        // Unregistering token1 frees combo1 for re-registration while keeping combo2 registered
+        HotKeyCenter.shared.unregister(token1)
+        let reregisteredToken1 = try HotKeyCenter.shared.register(combo1, handler: {})
+        XCTAssertNotEqual(reregisteredToken1, token2)
+        XCTAssertThrowsError(try HotKeyCenter.shared.register(combo2, handler: {})) { error in
+            guard case HotKeyCenter.RegistrationError.alreadyRegisteredInApp = error else {
+                return XCTFail("Expected alreadyRegisteredInApp, got \(error)")
+            }
+        }
+
+        // unregisterAll clears all active registrations
+        HotKeyCenter.shared.unregisterAll()
+        let fresh1 = try HotKeyCenter.shared.register(combo1, handler: {})
+        let fresh2 = try HotKeyCenter.shared.register(combo2, handler: {})
+        XCTAssertNotEqual(fresh1, fresh2)
+    }
+
+    func testNonUSKeyboardLayoutsParsingDisplayAndRoundTrips() {
+        let azerty = KeyboardLayout(
+            charsByKeyCode: [
+                UInt16(kVK_ANSI_A): "q",
+                UInt16(kVK_ANSI_Q): "a",
+                UInt16(kVK_ANSI_W): "z",
+                UInt16(kVK_ANSI_Z): "w",
+                UInt16(kVK_ANSI_1): "&",
+                UInt16(kVK_ANSI_Slash): ":",
+            ],
+            shiftedCharsByKeyCode: [
+                UInt16(kVK_ANSI_1): "1",
+                UInt16(kVK_ANSI_Slash): "/",
+            ]
+        )
+
+        let azertyQ = KeyCombo(keyCode: UInt16(kVK_ANSI_A), modifiers: [.command])
+        XCTAssertEqual(azertyQ.keyName(layout: azerty), "Q")
+        XCTAssertEqual(azertyQ.display(layout: azerty), "⌘ Q")
+        XCTAssertEqual(azertyQ.symbolicParameters(layout: azerty), [Int(UnicodeScalar("q").value), kVK_ANSI_A, Modifiers.symbolicCommand])
+        XCTAssertEqual(azertyQ.userKeyEquivalent(layout: azerty), "@q")
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "@q", layout: azerty), azertyQ)
+        XCTAssertEqual(
+            KeyCombo(userKeyEquivalent: "@Q", layout: azerty),
+            KeyCombo(keyCode: UInt16(kVK_ANSI_A), modifiers: [.command, .shift])
+        )
+
+        let azertyShiftedOne = KeyCombo(keyCode: UInt16(kVK_ANSI_1), modifiers: [.command, .shift])
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "@1", layout: azerty), azertyShiftedOne)
+        XCTAssertEqual(azertyShiftedOne.userKeyEquivalent(layout: azerty), "$@&")
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "$@&", layout: azerty), azertyShiftedOne)
+
+        // German QWERTZ with non-ASCII unshifted key ('ß')
+        let qwertz = KeyboardLayout(
+            charsByKeyCode: [
+                UInt16(kVK_ANSI_Y): "z",
+                UInt16(kVK_ANSI_Z): "y",
+                UInt16(kVK_ANSI_Minus): "ß",
+            ],
+            shiftedCharsByKeyCode: [
+                UInt16(kVK_ANSI_Minus): "?",
+            ]
+        )
+        let qwertzZ = KeyCombo(keyCode: UInt16(kVK_ANSI_Y), modifiers: [.control, .command])
+        XCTAssertEqual(qwertzZ.keyName(layout: qwertz), "Z")
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "^@z", layout: qwertz), qwertzZ)
+
+        let eszettCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_Minus), modifiers: [.command])
+        XCTAssertEqual(eszettCombo.symbolicParameters(layout: qwertz), [KeyCombo.noKey, kVK_ANSI_Minus, Modifiers.symbolicCommand])
+        XCTAssertEqual(eszettCombo.userKeyEquivalent(layout: qwertz), "@ß")
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "@ß", layout: qwertz), eszettCombo)
+        XCTAssertEqual(
+            KeyCombo(userKeyEquivalent: "@?", layout: qwertz),
+            KeyCombo(keyCode: UInt16(kVK_ANSI_Minus), modifiers: [.command, .shift])
+        )
+    }
+
+    func testShiftedSymbolsNumpadAndJISEdgeCases() {
+        let layout = KeyboardLayout.usANSI
+
+        // Shifted symbols round-trip via userKeyEquivalent
+        let shiftedSlash = KeyCombo(userKeyEquivalent: "@?", layout: layout)
+        XCTAssertEqual(shiftedSlash, KeyCombo(keyCode: UInt16(kVK_ANSI_Slash), modifiers: [.command, .shift]))
+        XCTAssertEqual(shiftedSlash?.userKeyEquivalent(layout: layout), "$@/")
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "$@/", layout: layout), shiftedSlash)
+
+        XCTAssertEqual(
+            KeyCombo(userKeyEquivalent: "@~!", layout: layout),
+            KeyCombo(keyCode: UInt16(kVK_ANSI_1), modifiers: [.command, .option, .shift])
+        )
+        XCTAssertEqual(
+            KeyCombo(userKeyEquivalent: "^<", layout: layout),
+            KeyCombo(keyCode: UInt16(kVK_ANSI_Comma), modifiers: [.control, .shift])
+        )
+
+        // Numpad keys: KeypadPlus, KeypadEnter aliases, KeypadClear
+        let numPlus = KeyCombo(keyCode: UInt16(kVK_ANSI_KeypadPlus), modifiers: [.command, .numericPad])
+        XCTAssertFalse(numPlus.modifiers.contains(.numericPad))
+        XCTAssertEqual(numPlus.keyName(layout: layout), "Num+")
+        XCTAssertEqual(numPlus.userKeyEquivalent(layout: layout), "#@+")
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "#@+", layout: layout), numPlus)
+
+        let numEnter = KeyCombo(keyCode: UInt16(kVK_ANSI_KeypadEnter), modifiers: [.command])
+        XCTAssertEqual(numEnter.userKeyEquivalent(layout: layout), "@\u{03}")
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "@\u{03}", layout: layout), numEnter)
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "@⌤", layout: layout), numEnter)
+        let enterParams = numEnter.symbolicParameters(layout: layout)
+        XCTAssertNotEqual(enterParams[2] & Modifiers.symbolicNumPad, 0)
+        XCTAssertEqual(KeyCombo(symbolicParameters: enterParams), numEnter)
+
+        let numClear = KeyCombo(keyCode: UInt16(kVK_ANSI_KeypadClear), modifiers: [.option])
+        XCTAssertNil(numClear.userKeyEquivalent(layout: layout))
+        XCTAssertEqual(numClear.keyName(layout: layout), "⌧")
+        XCTAssertEqual(KeyCombo(symbolicParameters: numClear.symbolicParameters(layout: layout)), numClear)
+
+        // JIS Eisu & Kana aliases, AccessibilityMenuReader lookup, and symbolic round-trip
+        let eisu = KeyCombo(keyCode: UInt16(kVK_JIS_Eisu), modifiers: [.command])
+        let kana = KeyCombo(keyCode: UInt16(kVK_JIS_Kana), modifiers: [.command])
+        XCTAssertNil(eisu.userKeyEquivalent(layout: layout))
+        XCTAssertNil(kana.userKeyEquivalent(layout: layout))
+        XCTAssertEqual(SpecialKeys.byUserKeyEquivalent["英数"]?.keyCode, UInt16(kVK_JIS_Eisu))
+        XCTAssertEqual(SpecialKeys.byUserKeyEquivalent["かな"]?.keyCode, UInt16(kVK_JIS_Kana))
+        XCTAssertEqual(
+            AccessibilityMenuReader.combo(cmdVirtualKey: nil, cmdChar: "英数", cmdModifiers: 0, cmdGlyph: nil, layout: layout),
+            eisu
+        )
+        XCTAssertEqual(
+            AccessibilityMenuReader.combo(cmdVirtualKey: nil, cmdChar: "かな", cmdModifiers: 0, cmdGlyph: nil, layout: layout),
+            kana
+        )
+        XCTAssertEqual(KeyCombo(symbolicParameters: eisu.symbolicParameters(layout: layout)), eisu)
+        XCTAssertEqual(KeyCombo(symbolicParameters: kana.symbolicParameters(layout: layout)), kana)
+    }
 }

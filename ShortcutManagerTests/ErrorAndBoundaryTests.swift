@@ -61,22 +61,41 @@ final class ErrorAndBoundaryTests: XCTestCase {
     func testActivateSettingsFailureSetsNeedsLogoutBanner() async {
         let backend = InMemoryPreferencesBackend()
         let storage = CustomHotkeyStorage(fileURL: tempDir.appendingPathComponent("hotkeys.json"))
+        let (activatedStream, activatedContinuation) = AsyncStream<Void>.makeStream()
         let store = ShortcutStore(
             backend: backend,
             storage: storage,
             backupDirectory: tempDir.appendingPathComponent("Backups", isDirectory: true),
             candidateDomains: { [] },
             liveHotkeys: false,
-            activateSettings: { false } // Simulate activateSettings helper failing
+            activateSettings: {
+                activatedContinuation.yield()
+                activatedContinuation.finish()
+                return false // Simulate activateSettings helper failing
+            }
         )
 
         XCTAssertFalse(store.needsLogout)
-        store.setSystemEnabled(id: 64, enabled: false)
-
-        // Wait briefly for the async Task in applySystemChanges() to complete
-        for _ in 0..<20 where !store.needsLogout {
-            try? await Task.sleep(for: .milliseconds(10))
+        let done = expectation(description: "needsLogout transitions to true")
+        let observerTask = Task { @MainActor in
+            for await _ in activatedStream {}
+            while !store.needsLogout && !Task.isCancelled {
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    withObservationTracking {
+                        _ = store.needsLogout
+                    } onChange: {
+                        continuation.resume()
+                    }
+                }
+            }
+            if store.needsLogout {
+                done.fulfill()
+            }
         }
+        defer { observerTask.cancel() }
+
+        store.setSystemEnabled(id: 64, enabled: false)
+        await fulfillment(of: [done], timeout: 5.0)
         XCTAssertTrue(store.needsLogout)
     }
 
@@ -188,5 +207,85 @@ final class ErrorAndBoundaryTests: XCTestCase {
         )
         XCTAssertTrue(large.succeeded)
         XCTAssertEqual(large.output.count, 200 * 1024)
+    }
+
+    @MainActor
+    func testActionRunnerOpenURLEdgeCases() async throws {
+        // 1. Empty, whitespace, and control characters fail
+        for invalid in ["", "   \t ", "https://example.com\npath", "https://example.com\rpath"] {
+            if case .failure = ActionRunner.validateOpenURL(invalid) {
+                // expected
+            } else {
+                XCTFail("Expected invalid URL failure for \(invalid.debugDescription)")
+            }
+        }
+
+        // 2. HTTP(S) without host fails; trimmed HTTP(S) with host succeeds
+        for noHost in ["https://", "http:///path", "https://:8080"] {
+            if case .failure(let msg) = ActionRunner.validateOpenURL(noHost) {
+                XCTAssertEqual(msg, "Invalid HTTP(S) URL")
+            } else {
+                XCTFail("Expected Invalid HTTP(S) URL for \(noHost)")
+            }
+        }
+        if case .success(let trimmedHTTP) = ActionRunner.validateOpenURL("  http://example.com/docs?q=1  ") {
+            XCTAssertEqual(trimmedHTTP.absoluteString, "http://example.com/docs?q=1")
+        } else {
+            XCTFail("Expected trimmed http URL to succeed")
+        }
+
+        // 3. Disallowed schemes are blocked
+        for blockedScheme in ["ftp://example.com", "mailto:user@example.com", "tel:+15550100", "ssh://host"] {
+            if case .failure(let msg) = ActionRunner.validateOpenURL(blockedScheme) {
+                XCTAssertTrue(msg.contains("Blocked URL scheme"))
+            } else {
+                XCTFail("Expected blocked scheme for \(blockedScheme)")
+            }
+        }
+
+        // 4. Nested paths inside blocked bundle extensions and blocked script extensions fail
+        let appContentsFile = tempDir.appendingPathComponent("Inner.app/Contents/Info.plist")
+        let workflowFile = tempDir.appendingPathComponent("Auto.workflow/Contents/document.wflow")
+        let scptdFile = tempDir.appendingPathComponent("Script.scptd/Contents/Info.plist")
+        for blockedPath in [
+            appContentsFile.path,
+            workflowFile.path,
+            scptdFile.path,
+            tempDir.appendingPathComponent("script.py").path,
+            tempDir.appendingPathComponent("tool.js").path,
+            tempDir.appendingPathComponent("install.pkg").path,
+            tempDir.appendingPathComponent("disk.dmg").path
+        ] {
+            if case .failure = ActionRunner.validateOpenURL(blockedPath) {
+                // expected
+            } else {
+                XCTFail("Expected blocked local path for \(blockedPath)")
+            }
+        }
+
+        // 5. Safe non-executable document and tilde home path pass validation
+        let safeMarkdown = tempDir.appendingPathComponent("readme.md")
+        try Data("# Title\n".utf8).write(to: safeMarkdown)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: safeMarkdown.path)
+        if case .success(let localURL) = ActionRunner.validateOpenURL(safeMarkdown.path) {
+            XCTAssertTrue(localURL.isFileURL)
+        } else {
+            XCTFail("Expected safe markdown file to pass")
+        }
+        if case .success(let homeURL) = ActionRunner.validateOpenURL("~") {
+            XCTAssertTrue(homeURL.isFileURL)
+            XCTAssertEqual(homeURL.path, FileManager.default.homeDirectoryForCurrentUser.path)
+        } else {
+            XCTFail("Expected tilde home directory to pass")
+        }
+
+        // 6. ActionRunner.run surfaces validation messages for invalid openURL and runShortcut
+        let badURLRun = await ActionRunner.run(HotkeyAction(kind: .openURL, value: "https://"))
+        XCTAssertFalse(badURLRun.success)
+        XCTAssertEqual(badURLRun.output, "Invalid HTTP(S) URL")
+
+        let blankShortcut = await ActionRunner.run(HotkeyAction(kind: .runShortcut, value: "   "))
+        XCTAssertFalse(blankShortcut.success)
+        XCTAssertEqual(blankShortcut.output, "Invalid shortcut name")
     }
 }

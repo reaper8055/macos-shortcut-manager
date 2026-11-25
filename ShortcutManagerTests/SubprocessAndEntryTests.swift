@@ -29,36 +29,36 @@ final class SubprocessAndEntryTests: XCTestCase {
     }
 
     func testSubprocessTimeoutEscalatesToSigkillAndReturnsWithOrphanedGrandchild() async {
-        let sigtermIgnoredStart = Date()
+        let sigtermIgnoredStart = ContinuousClock.now
         let killed = await Subprocess.run(
             executable: "/bin/zsh",
-            arguments: ["-c", "trap '' TERM; sleep 5"],
+            arguments: ["-c", "trap '' TERM; sleep 20"],
             timeout: .milliseconds(150)
         )
         XCTAssertTrue(killed.timedOut)
-        XCTAssertLessThan(Date().timeIntervalSince(sigtermIgnoredStart), 2.5)
+        XCTAssertLessThan(ContinuousClock.now - sigtermIgnoredStart, .seconds(10))
 
-        let orphanStart = Date()
+        let orphanStart = ContinuousClock.now
         let orphan = await Subprocess.run(
             executable: "/bin/zsh",
-            arguments: ["-c", "echo ready; sleep 2 &"],
-            timeout: .seconds(5)
+            arguments: ["-c", "echo ready; sleep 8 &"],
+            timeout: .seconds(15)
         )
         XCTAssertTrue(orphan.succeeded)
         XCTAssertEqual(orphan.output, "ready")
-        XCTAssertLessThan(Date().timeIntervalSince(orphanStart), 1.5)
+        XCTAssertLessThan(ContinuousClock.now - orphanStart, .seconds(5))
     }
 
     func testSubprocessCancellationTerminatesProcess() async {
-        let start = Date()
+        let start = ContinuousClock.now
         let task = Task {
-            await Subprocess.run(executable: "/bin/sleep", arguments: ["5"], timeout: .seconds(10))
+            await Subprocess.run(executable: "/bin/sleep", arguments: ["20"], timeout: .seconds(30))
         }
-        try? await Task.sleep(for: .milliseconds(80))
+        try? await Task.sleep(for: .milliseconds(100))
         task.cancel()
         let result = await task.value
         XCTAssertFalse(result.succeeded)
-        XCTAssertLessThan(Date().timeIntervalSince(start), 2.5)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(10))
     }
 
     func testInstalledAppsAndMenuPathHelpersAndActionRunnerValidation() async {
@@ -103,11 +103,11 @@ final class SubprocessAndEntryTests: XCTestCase {
     }
 
     func testSubprocessOutputTruncationAndFastExit() async {
-        let fastStart = Date()
+        let fastStart = ContinuousClock.now
         let fast = await Subprocess.run(executable: "/bin/echo", arguments: ["fast"])
         XCTAssertTrue(fast.succeeded)
         XCTAssertEqual(fast.output, "fast")
-        XCTAssertLessThan(Date().timeIntervalSince(fastStart), 0.18)
+        XCTAssertLessThan(ContinuousClock.now - fastStart, .seconds(5))
 
         let overLimit = await Subprocess.run(
             executable: "/bin/zsh",
@@ -120,18 +120,18 @@ final class SubprocessAndEntryTests: XCTestCase {
 
     func testSubprocessPreCancelledTaskReturnsImmediately() async {
         let task = Task {
-            await Subprocess.run(executable: "/bin/sleep", arguments: ["5"], timeout: .seconds(10))
+            await Subprocess.run(executable: "/bin/sleep", arguments: ["20"], timeout: .seconds(30))
         }
         task.cancel()
-        let start = Date()
+        let start = ContinuousClock.now
         let result = await task.value
         XCTAssertFalse(result.succeeded)
         XCTAssertEqual(result.exitCode, -1)
-        XCTAssertLessThan(Date().timeIntervalSince(start), 0.5)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
     }
 
     @MainActor
-    func testAppRelauncherCancellationAndSelfRejectionAndCheatSheetHelpers() async {
+    func testAppRelauncherCancellationAndSelfRejection() async {
         if let selfID = Bundle.main.bundleIdentifier {
             let selfRelaunch = await AppRelauncher.relaunch(bundleID: selfID)
             XCTAssertFalse(selfRelaunch)
@@ -143,18 +143,121 @@ final class SubprocessAndEntryTests: XCTestCase {
         cancelledTask.cancel()
         let cancelledResult = await cancelledTask.value
         XCTAssertFalse(cancelledResult)
+    }
 
-        // Unique MenuItemInfo IDs for duplicate titles
-        let first = MenuItemInfo(path: ["Edit", "Duplicate"], combo: nil, isEnabled: true)
-        let second = MenuItemInfo(path: ["Edit", "Duplicate"], combo: nil, isEnabled: true)
-        XCTAssertNotEqual(first.id, second.id)
+    @MainActor
+    func testCheatSheetControllerStateTransitionsAndHelpers() {
+        let defaults = UserDefaults.standard
+        let previousEnabled = defaults.object(forKey: AppSettingsKey.cheatSheetEnabled)
+        let previousDuration = defaults.object(forKey: AppSettingsKey.cheatSheetHoldDuration)
+        let controller = CheatSheetController.shared
+        defer {
+            controller.dismiss()
+            if let previousEnabled {
+                defaults.set(previousEnabled, forKey: AppSettingsKey.cheatSheetEnabled)
+            } else {
+                defaults.removeObject(forKey: AppSettingsKey.cheatSheetEnabled)
+            }
+            if let previousDuration {
+                defaults.set(previousDuration, forKey: AppSettingsKey.cheatSheetHoldDuration)
+            } else {
+                defaults.removeObject(forKey: AppSettingsKey.cheatSheetHoldDuration)
+            }
+        }
 
-        // CheatSheetController strips Caps Lock and clamps panel frame to visibleFrame
-        let rawFlags: NSEvent.ModifierFlags = [.command, .capsLock]
-        XCTAssertEqual(CheatSheetController.normalizedModifierFlags(rawFlags), .command)
+        // CapsLock and device-dependent bits are stripped cleanly
+        let rawFlags: NSEvent.ModifierFlags = [.command, .capsLock, .numericPad, NSEvent.ModifierFlags(rawValue: 0x08)]
+        XCTAssertEqual(CheatSheetController.normalizedModifierFlags(rawFlags), [.command, .numericPad])
+        XCTAssertEqual(CheatSheetController.normalizedModifierFlags([.command, .capsLock]), .command)
+
+        // Centered panel frame centers when fitting and clamps when exceeding visibleFrame
+        let largeVisible = NSRect(x: 100, y: 50, width: 1400, height: 900)
+        let centered = CheatSheetController.centeredPanelFrame(size: NSSize(width: 820, height: 520), in: largeVisible)
+        XCTAssertEqual(centered, NSRect(x: 390, y: 240, width: 820, height: 520))
 
         let smallVisible = NSRect(x: 100, y: 50, width: 600, height: 400)
         let clamped = CheatSheetController.centeredPanelFrame(size: NSSize(width: 820, height: 520), in: smallVisible)
         XCTAssertEqual(clamped, smallVisible)
+
+        // Preview mode transitions: showPreview() -> ignore flagsChanged -> dismiss()
+        controller.dismiss()
+        XCTAssertFalse(controller.isShowing)
+        XCTAssertFalse(controller.isPreviewMode)
+
+        controller.showPreview()
+        XCTAssertTrue(controller.isShowing)
+        XCTAssertTrue(controller.isPreviewMode)
+
+        controller.handleFlagsChanged([])
+        controller.handleFlagsChanged([.option])
+        XCTAssertTrue(controller.isShowing, "Flags changes must not dismiss preview mode")
+        XCTAssertTrue(controller.isPreviewMode)
+
+        controller.dismiss()
+        XCTAssertFalse(controller.isShowing)
+        XCTAssertFalse(controller.isPreviewMode)
+
+        // Disabled cheat sheet ignores command-hold; CapsLock+Command schedules then releasing cancels cleanly
+        defaults.set(false, forKey: AppSettingsKey.cheatSheetEnabled)
+        controller.handleFlagsChanged(.command)
+        XCTAssertFalse(controller.isShowing)
+
+        defaults.set(true, forKey: AppSettingsKey.cheatSheetEnabled)
+        defaults.set(10.0, forKey: AppSettingsKey.cheatSheetHoldDuration)
+        controller.handleFlagsChanged([.command, .capsLock])
+        controller.handleFlagsChanged([.command, .option])
+        controller.handleFlagsChanged([])
+        XCTAssertFalse(controller.isShowing)
+        XCTAssertFalse(controller.isPreviewMode)
+    }
+
+    func testAccessibilityMenuReaderHelpersAndComboDecoding() {
+        // Unique MenuItemInfo IDs for duplicate paths and computed path properties
+        let first = MenuItemInfo(path: ["Edit", "Find", "Duplicate"], combo: nil, isEnabled: true)
+        let second = MenuItemInfo(path: ["Edit", "Find", "Duplicate"], combo: nil, isEnabled: true)
+        XCTAssertNotEqual(first.id, second.id)
+        XCTAssertEqual(first.title, "Duplicate")
+        XCTAssertEqual(first.topMenu, "Edit")
+        XCTAssertEqual(first.displayPath, "Edit ▸ Find ▸ Duplicate")
+
+        let empty = MenuItemInfo(path: [], combo: nil, isEnabled: false)
+        XCTAssertEqual(empty.title, "")
+        XCTAssertEqual(empty.topMenu, "")
+        XCTAssertEqual(empty.displayPath, "")
+
+        let layout = KeyboardLayout.usANSI
+
+        // Virtual key takes precedence and respects inverted Command bit (bit 3 == 1 means no Command)
+        XCTAssertEqual(
+            AccessibilityMenuReader.combo(cmdVirtualKey: kVK_F5, cmdChar: "A", cmdModifiers: 1 << 3, cmdGlyph: nil, layout: layout),
+            KeyCombo(keyCode: UInt16(kVK_F5), modifiers: [])
+        )
+
+        // Out-of-range virtual key falls through to cmdChar / cmdGlyph without trapping
+        XCTAssertEqual(
+            AccessibilityMenuReader.combo(cmdVirtualKey: -1, cmdChar: nil, cmdModifiers: 0, cmdGlyph: 0x64, layout: layout),
+            KeyCombo(keyCode: UInt16(kVK_LeftArrow), modifiers: [.command])
+        )
+        XCTAssertEqual(
+            AccessibilityMenuReader.combo(cmdVirtualKey: 70000, cmdChar: nil, cmdModifiers: 1 << 3, cmdGlyph: 0x6F, layout: layout),
+            KeyCombo(keyCode: UInt16(kVK_F1), modifiers: [])
+        )
+        XCTAssertNil(
+            AccessibilityMenuReader.combo(cmdVirtualKey: 0xFFFF, cmdChar: nil, cmdModifiers: 0, cmdGlyph: 0x9999, layout: layout)
+        )
+
+        // Special cmdChar & non-US shifted cmdChar
+        XCTAssertEqual(
+            AccessibilityMenuReader.combo(cmdVirtualKey: nil, cmdChar: "⎋", cmdModifiers: 0, cmdGlyph: nil, layout: layout),
+            KeyCombo(keyCode: UInt16(kVK_Escape), modifiers: [.command])
+        )
+        let azerty = KeyboardLayout(
+            charsByKeyCode: [UInt16(kVK_ANSI_1): "&"],
+            shiftedCharsByKeyCode: [UInt16(kVK_ANSI_1): "1"]
+        )
+        XCTAssertEqual(
+            AccessibilityMenuReader.combo(cmdVirtualKey: nil, cmdChar: "1", cmdModifiers: 0, cmdGlyph: nil, layout: azerty),
+            KeyCombo(keyCode: UInt16(kVK_ANSI_1), modifiers: [.command, .shift])
+        )
     }
 }

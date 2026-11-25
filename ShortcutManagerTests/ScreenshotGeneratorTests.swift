@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import ScreenCaptureKit
 import SwiftUI
 import XCTest
 @testable import ShortcutManager
@@ -30,8 +31,35 @@ final class ScreenshotGeneratorTests: XCTestCase {
         config.activates = true
         config.createsNewApplicationInstance = false
         _ = try? await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config)
-        NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
-        NSApp.activate(ignoringOtherApps: true)
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
+        NSApp.activate()
+    }
+
+    private func captureWindowImage(_ window: NSWindow) async -> NSBitmapImageRep? {
+        let winID = CGWindowID(window.windowNumber)
+        if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+           let scWindow = content.windows.first(where: { $0.windowID == winID }) {
+            let filter = SCContentFilter(desktopIndependentWindow: scWindow)
+            let config = SCStreamConfiguration()
+            let scale = max(1.0, window.backingScaleFactor)
+            config.width = max(1, Int(scWindow.frame.width * scale))
+            config.height = max(1, Int(scWindow.frame.height * scale))
+            config.showsCursor = false
+            if let cgImage = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) {
+                return NSBitmapImageRep(cgImage: cgImage)
+            }
+        }
+
+        // Fallback when headless or when Screen Recording permission is unavailable
+        if let targetView = window.contentView?.superview ?? window.contentView {
+            let bounds = targetView.bounds
+            if bounds.width > 0, bounds.height > 0,
+               let rep = targetView.bitmapImageRepForCachingDisplay(in: bounds) {
+                targetView.cacheDisplay(in: bounds, to: rep)
+                return rep
+            }
+        }
+        return nil
     }
 
     private func captureRealWindow(_ window: NSWindow, size: NSSize, to outURL: URL) async throws {
@@ -50,13 +78,10 @@ final class ScreenshotGeneratorTests: XCTestCase {
         window.displayIfNeeded()
         pumpRunLoop(seconds: 0.3)
 
-        let winID = CGWindowID(window.windowNumber)
-        if let cgImage = CGWindowListCreateImage(.null, .optionIncludingWindow, winID, [.boundsIgnoreFraming, .bestResolution]) {
-            let rep = NSBitmapImageRep(cgImage: cgImage)
-            if let png = rep.representation(using: .png, properties: [:]) {
-                try png.write(to: outURL)
-                return
-            }
+        if let rep = await captureWindowImage(window),
+           let png = rep.representation(using: .png, properties: [:]) {
+            try png.write(to: outURL)
+            return
         }
         throw NSError(domain: "ScreenshotGen", code: 10)
     }
