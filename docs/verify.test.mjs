@@ -197,3 +197,17 @@ test("6. PORT validation rejects invalid ports and CLI fails cleanly on bad PORT
   assert.notEqual(cliBad.status, 0);
   assert.match(cliBad.stderr, /Invalid PORT/);
 });
+
+test("7. Static HTTP server rejects NUL-byte paths with 400", async () => {
+  const server = createStaticServer(__dirname);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address();
+
+  try {
+    const resNull = await rawGet(port, "/index.html%00.png");
+    assert.equal(resNull.status, 400);
+    assert.equal(resNull.headers["x-content-type-options"], "nosniff");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

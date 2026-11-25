@@ -62,6 +62,11 @@ export function createStaticServer(rootDir = __dirname) {
       return;
     }
 
+    if (decodedPath.includes("\0")) {
+      sendText(res, 400, "Bad Request");
+      return;
+    }
+
     const relPath = decodedPath === "/" ? "index.html" : decodedPath.replace(/^\/+/, "");
     const safePath = path.resolve(resolvedRoot, relPath);
 

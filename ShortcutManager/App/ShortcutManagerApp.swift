@@ -172,11 +172,18 @@ private struct ShortcutCommands: Commands {
     let ui: UIState
 
     private func ensureMainWindow() {
-        AppDelegate.openMainWindowAction = { openWindow(id: "main") }
-        AppDelegate.showMainWindow(using: { openWindow(id: "main") })
+        let open = openWindow
+        AppDelegate.registerOpenMainWindowAction { open(id: "main") }
+        AppDelegate.showMainWindow(using: { open(id: "main") })
     }
 
     var body: some Commands {
+        let open = openWindow
+        let _ = Task { @MainActor in
+            if AppDelegate.openMainWindowAction == nil {
+                AppDelegate.registerOpenMainWindowAction { open(id: "main") }
+            }
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Custom Hotkey…") {
                 ensureMainWindow()

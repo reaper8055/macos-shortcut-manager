@@ -177,6 +177,7 @@ struct NewCustomHotkeySheet: View {
         action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")
     )
     @State private var shortcutsList: [String] = []
+    @State private var errorMessage: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -189,13 +190,28 @@ struct NewCustomHotkeySheet: View {
                 shortcutsList: shortcutsList
             )
 
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                Button("Create Hotkey") {
-                    store.addCustomHotkey(draft)
-                    ui.selectedEntryID = "custom.\(draft.id.uuidString)"
+                Button("Cancel", role: .cancel) {
+                    store.lastError = nil
                     dismiss()
+                }
+                Button("Create Hotkey") {
+                    errorMessage = nil
+                    if store.addCustomHotkey(draft) {
+                        store.lastError = nil
+                        ui.selectedEntryID = "custom.\(draft.id.uuidString)"
+                        dismiss()
+                    } else {
+                        errorMessage = store.lastError ?? "Couldn't create custom hotkey."
+                        store.lastError = nil
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)

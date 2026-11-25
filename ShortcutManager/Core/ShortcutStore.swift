@@ -488,13 +488,17 @@ final class ShortcutStore {
     func restore(_ backup: Backup) async {
         await enqueueAppMenuOperation {
             do {
-                try self.backupManager.createSnapshot(reason: "Before restoring \(backup.id)")
+                try self.backupManager.createSnapshot(
+                    reason: "Before restoring \(backup.id)",
+                    allowCorruptCustomStorage: self.customStorageCorrupted
+                )
                 try self.backupManager.restore(backup)
             } catch {
                 self.lastError = error.localizedDescription
                 self.refreshBackups()
                 return
             }
+            self.lastError = nil
             self.loadCustomHotkeys()
             self.registerHotkeys()
             self.refreshBackups()

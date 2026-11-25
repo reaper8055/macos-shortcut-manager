@@ -47,7 +47,7 @@ struct CustomHotkeyStorage: Sendable {
         }
     }
 
-    func load() throws -> [CustomHotkey] {
+    func load(quarantineOnCorruption: Bool = true) throws -> [CustomHotkey] {
         let data: Data
         do {
             data = try Self.readDataNoFollow(at: fileURL)
@@ -57,7 +57,7 @@ struct CustomHotkeyStorage: Sendable {
             if Self.isFileNotFoundError(error) {
                 return []
             }
-            let quarantineURL = quarantineCorruptedFile()
+            let quarantineURL = quarantineOnCorruption ? quarantineCorruptedFile() : nil
             if quarantineURL != nil {
                 throw StorageError.corrupted(fileURL, quarantineURL: quarantineURL, error)
             }
@@ -67,7 +67,7 @@ struct CustomHotkeyStorage: Sendable {
         do {
             return try JSONDecoder().decode([CustomHotkey].self, from: data)
         } catch {
-            let quarantineURL = quarantineCorruptedFile()
+            let quarantineURL = quarantineOnCorruption ? quarantineCorruptedFile() : nil
             throw StorageError.corrupted(fileURL, quarantineURL: quarantineURL, error)
         }
     }

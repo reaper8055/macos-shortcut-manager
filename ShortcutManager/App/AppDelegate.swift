@@ -5,12 +5,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var ui: UIState?
     @MainActor static var tempTestDirectory: URL?
     @MainActor static var openMainWindowAction: (@MainActor () -> Void)?
+    @MainActor private static var pendingShowMainWindow = false
+
+    @MainActor static func registerOpenMainWindowAction(_ action: @escaping @MainActor () -> Void) {
+        openMainWindowAction = action
+        if pendingShowMainWindow {
+            pendingShowMainWindow = false
+            showMainWindow(using: action)
+        }
+    }
 
     private var observers: [NSObjectProtocol] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !AppEnvironment.isRunningTests else { return }
         AppSettingsKey.registerDefaults()
+        NSApp.setActivationPolicy(.regular)
         Self.applyApplicationIcon()
         Self.store?.start()
         if !AppEnvironment.isUITesting {
@@ -42,6 +52,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         })
+
+        // Ensure the main window opens on launch even if window restoration or MenuBarExtra
+        // initialization leaves no visible window.
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                Self.showMainWindow()
+            }
+        }
     }
 
     private func removeObservers() {
@@ -102,16 +120,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static func showMainWindow(using openWindow: (() -> Void)? = nil) {
         NSApp.setActivationPolicy(.regular)
         applyApplicationIcon()
+        let action = openWindow ?? openMainWindowAction
         if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }) {
             if window.isMiniaturized {
                 window.deminiaturize(nil)
             } else if !window.isVisible {
-                (openWindow ?? openMainWindowAction)?()
+                action?()
             }
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
         } else {
-            (openWindow ?? openMainWindowAction)?()
+            if let action {
+                pendingShowMainWindow = false
+                action()
+            } else {
+                pendingShowMainWindow = true
+            }
             NSApp.activate()
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {

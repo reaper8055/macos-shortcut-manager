@@ -8,7 +8,7 @@ final class ShortcutManagerUITests: XCTestCase {
     @MainActor
     func testSidebarNavigationSearchFilteringAndCustomHotkeyCRUD() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing"]
+        app.launchArguments = ["--ui-testing", "-ApplePersistenceIgnoreState", "YES"]
         app.launch()
 
         let window = app.windows["Shortcut Manager"]
@@ -106,14 +106,16 @@ final class ShortcutManagerUITests: XCTestCase {
     @MainActor
     func testSettingsWindowNavigation() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing"]
+        app.launchArguments = ["--ui-testing", "-ApplePersistenceIgnoreState", "YES"]
         app.launch()
 
         let mainWindow = app.windows["Shortcut Manager"]
         XCTAssertTrue(mainWindow.waitForExistence(timeout: 5))
 
         mainWindow.typeKey(",", modifierFlags: .command)
-        let settingsPredicate = NSPredicate(format: "title CONTAINS[c] 'Settings'")
+        let settingsPredicate = NSPredicate(
+            format: "identifier == 'com_apple_SwiftUI_Settings_window' OR title CONTAINS[c] 'Settings'"
+        )
         let settingsWindow = app.windows.matching(settingsPredicate).firstMatch
         XCTAssertTrue(settingsWindow.waitForExistence(timeout: 5))
 
@@ -142,7 +144,8 @@ final class ShortcutManagerUITests: XCTestCase {
         let generalTab = settingsWindow.buttons["General"]
         if generalTab.exists {
             generalTab.click()
-            XCTAssertTrue(settingsWindow.checkBoxes["Show icon in menu bar"].waitForExistence(timeout: 3))
+            XCTAssertTrue(settingsWindow.staticTexts["Startup & Menu Bar"].waitForExistence(timeout: 3))
+            XCTAssertGreaterThanOrEqual(settingsWindow.switches.count, 3)
         }
 
         settingsWindow.typeKey("w", modifierFlags: .command)

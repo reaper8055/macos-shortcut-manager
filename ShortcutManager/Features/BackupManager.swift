@@ -77,7 +77,7 @@ struct BackupManager: Sendable {
     }
 
     @discardableResult
-    func createSnapshot(reason: String, date: Date = Date()) throws -> Backup {
+    func createSnapshot(reason: String, date: Date = Date(), allowCorruptCustomStorage: Bool = false) throws -> Backup {
         try CustomHotkeyStorage.ensureSecureDirectory(at: directory)
 
         var dict: [String: Any] = ["createdAt": date, "reason": reason, "version": 1]
@@ -86,8 +86,17 @@ struct BackupManager: Sendable {
         dict["appMenus"] = appMenus.allShortcuts()
         dict["customMenuApps"] = appMenus.registeredDomains()
         if let customStorage {
-            let customHotkeys = try customStorage.load()
-            dict["customHotkeysData"] = try JSONEncoder().encode(customHotkeys)
+            if allowCorruptCustomStorage {
+                do {
+                    let customHotkeys = try customStorage.load(quarantineOnCorruption: false)
+                    dict["customHotkeysData"] = try JSONEncoder().encode(customHotkeys)
+                } catch is CustomHotkeyStorage.StorageError {
+                    // Leave customHotkeysData omitted so a pre-restore snapshot of system & app-menu preferences succeeds.
+                }
+            } else {
+                let customHotkeys = try customStorage.load()
+                dict["customHotkeysData"] = try JSONEncoder().encode(customHotkeys)
+            }
         }
 
         let formatter = DateFormatter()

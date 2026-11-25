@@ -699,4 +699,46 @@ final class ShortcutStoreFlowTests: XCTestCase {
         XCTAssertNil(store.entry(id: "menu.com.apple.TextEdit.Bad Prefix"))
         XCTAssertNil(store.entry(id: "menu.com.apple.TextEdit.Empty Key"))
     }
+
+    func testRestoreBackupRecoversCorruptedCustomStorage() async throws {
+        let savedHotkey = CustomHotkey(
+            name: "Saved Terminal",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_T), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")
+        )
+        try storage.save([savedHotkey])
+
+        let store = makeStore()
+        await store.reloadAll()
+        XCTAssertFalse(store.customStorageCorrupted)
+        XCTAssertEqual(store.customHotkeys, [savedHotkey])
+
+        let validBackup = try store.backupManager.createSnapshot(reason: "Valid baseline")
+        store.refreshBackups()
+
+        // Corrupt hotkeys.json on disk and reload -> store enters corrupted state
+        try Data("{ bad json".utf8).write(to: storage.fileURL)
+        await store.reloadAll()
+        XCTAssertTrue(store.customStorageCorrupted)
+        XCTAssertNotNil(store.lastError)
+
+        let corruptedFilesBefore = try FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasSuffix(".corrupted") }
+            .count
+
+        // Restoring the valid backup must succeed (creating a pre-restore safety snapshot without re-quarantining),
+        // recover customHotkeys, and clear customStorageCorrupted + lastError.
+        await store.restore(validBackup)
+
+        XCTAssertFalse(store.customStorageCorrupted)
+        XCTAssertNil(store.lastError)
+        XCTAssertEqual(store.customHotkeys, [savedHotkey])
+        XCTAssertEqual(try storage.load(), [savedHotkey])
+        XCTAssertTrue(store.backups.contains { $0.reason == "Before restoring \(validBackup.id)" })
+
+        let corruptedFilesAfter = try FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasSuffix(".corrupted") }
+            .count
+        XCTAssertEqual(corruptedFilesAfter, corruptedFilesBefore)
+    }
 }
