@@ -173,6 +173,7 @@ struct CustomHotkeyStorage: Sendable {
 
     static func ensureSecureDirectory(at dirURL: URL) throws {
         try validateNoSymlinks(at: dirURL)
+        let existedBefore = pathExistsNoFollow(dirURL)
         try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try validateNoSymlinks(at: dirURL)
 
@@ -184,8 +185,19 @@ struct CustomHotkeyStorage: Sendable {
             throw POSIXError(POSIXErrorCode(rawValue: err) ?? .EIO)
         }
         defer { Darwin.close(fd) }
-        if Darwin.fchmod(fd, 0o700) != 0 {
+
+        var st = stat()
+        if Darwin.fstat(fd, &st) != 0 {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        if !existedBefore {
+            if (st.st_mode & 0o777) != 0o700, Darwin.fchmod(fd, 0o700) != 0 {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        } else if (st.st_mode & 0o077) != 0 {
+            if Darwin.fchmod(fd, (st.st_mode & 0o777) & ~0o077) != 0 {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
         }
     }
 
