@@ -485,6 +485,9 @@ final class ShortcutStoreFlowTests: XCTestCase {
 
     func testConcurrentAppMenuMutationsAreSerializedAndLatestApplySystemGenerationWins() async {
         var activateCallIndex = 0
+        var firstActivateStarted: CheckedContinuation<Void, Never>?
+        var releaseFirstActivate: CheckedContinuation<Void, Never>?
+        var secondActivateFinished: CheckedContinuation<Void, Never>?
         let store = ShortcutStore(
             backend: backend,
             storage: storage,
@@ -493,9 +496,21 @@ final class ShortcutStoreFlowTests: XCTestCase {
             liveHotkeys: false,
             activateSettings: {
                 activateCallIndex += 1
-                if activateCallIndex == 1 {
-                    try? await Task.sleep(for: .milliseconds(80))
+                let callIndex = activateCallIndex
+                if callIndex == 1 {
+                    firstActivateStarted?.resume()
+                    firstActivateStarted = nil
+                    await withCheckedContinuation { continuation in
+                        releaseFirstActivate = continuation
+                    }
                     return false
+                }
+                if callIndex == 2 {
+                    defer {
+                        secondActivateFinished?.resume()
+                        secondActivateFinished = nil
+                    }
+                    return true
                 }
                 return true
             }
@@ -519,10 +534,20 @@ final class ShortcutStoreFlowTests: XCTestCase {
         XCTAssertNotNil(store.entry(id: "menu.com.apple.TextEdit.Zoom"))
         XCTAssertNotNil(store.entry(id: "menu.com.apple.TextEdit.Export"))
 
-        // Rapid system changes: first call returns false if reached, second returns true -> needsLogout must end false
-        store.setSystemEnabled(id: 79, enabled: false)
+        // Overlapping system changes: generation 1 enters activateSettings() and returns false,
+        // generation 2 supersedes it while generation 1 is in flight and returns true -> needsLogout must end false.
+        await withCheckedContinuation { continuation in
+            firstActivateStarted = continuation
+            store.setSystemEnabled(id: 79, enabled: false)
+        }
+        store.needsLogout = true
         store.setSystemEnabled(id: 79, enabled: true)
-        await store.applySystemChangesAndWait()
+        await withCheckedContinuation { continuation in
+            secondActivateFinished = continuation
+            releaseFirstActivate?.resume()
+            releaseFirstActivate = nil
+        }
+        XCTAssertEqual(activateCallIndex, 2)
         XCTAssertFalse(store.needsLogout)
     }
 }
