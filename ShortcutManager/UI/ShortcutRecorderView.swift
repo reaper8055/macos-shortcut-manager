@@ -11,6 +11,7 @@ struct ShortcutRecorderView: View {
     var excludingEntryID: String? = nil
     var requireModifier: Bool = true
     var allowFunctionModifier: Bool = true
+    var showConflicts: Bool = true
     var onChange: ((KeyCombo?) -> Void)? = nil
     var isValidCombo: ((KeyCombo) -> String?)? = nil
 
@@ -19,11 +20,11 @@ struct ShortcutRecorderView: View {
     @State private var keyMonitor: Any?
     @State private var mouseMonitor: Any?
     @State private var resignObserver: NSObjectProtocol?
-    @State private var anchorView: NSView?
+    @State private var anchorBox = AnchorBox()
     @State private var validationMessage: String?
 
     private var conflicts: [ShortcutEntry] {
-        guard let combo else { return [] }
+        guard showConflicts, let combo else { return [] }
         return store.conflicts(for: combo, scope: conflictScope, excluding: excludingEntryID)
     }
 
@@ -53,6 +54,7 @@ struct ShortcutRecorderView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .background(RecorderAnchorView(anchorBox: anchorBox))
 
                 if combo != nil {
                     Button {
@@ -69,11 +71,6 @@ struct ShortcutRecorderView: View {
                     .accessibilityLabel("Clear shortcut")
                 }
             }
-            .background(RecorderAnchorView { view in
-                if anchorView !== view {
-                    anchorView = view
-                }
-            })
 
             if let validationMessage {
                 Label(validationMessage, systemImage: "info.circle")
@@ -122,11 +119,24 @@ struct ShortcutRecorderView: View {
             handleKeyEvent(event)
         }
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
-            if let anchorView, event.window === anchorView.window {
+            if let anchorView = anchorBox.view, event.window === anchorView.window {
                 let pt = anchorView.convert(event.locationInWindow, from: nil)
                 if anchorView.bounds.contains(pt) {
                     return event
                 }
+            }
+            if event.type == .leftMouseDown,
+               RecorderRegistry.shared.containsOtherRecorder(at: event.locationInWindow, in: event.window, excluding: anchorBox.view) {
+                // Hand off cleanly after button tracking finishes without re-enabling Carbon hotkeys in between.
+                let capturedID = recorderID
+                RunLoop.main.perform(inModes: [.default]) {
+                    MainActor.assumeIsolated {
+                        if store.activeRecorderID == capturedID {
+                            stopRecording()
+                        }
+                    }
+                }
+                return event
             }
             stopRecording()
             return event
@@ -160,6 +170,10 @@ struct ShortcutRecorderView: View {
     }
 
     private func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
+        guard store.activeRecorderID == recorderID else {
+            stopRecording()
+            return event
+        }
         guard !event.isARepeat else { return nil }
 
         var mods = Modifiers(eventFlags: event.modifierFlags)
@@ -208,16 +222,47 @@ struct ShortcutRecorderView: View {
     }
 }
 
+private final class AnchorBox {
+    weak var view: NSView?
+}
+
+@MainActor
+private final class RecorderRegistry {
+    static let shared = RecorderRegistry()
+    private let anchors = NSHashTable<NSView>.weakObjects()
+
+    func register(_ view: NSView) {
+        if !anchors.contains(view) {
+            anchors.add(view)
+        }
+    }
+
+    func containsOtherRecorder(at windowPoint: NSPoint, in window: NSWindow?, excluding current: NSView?) -> Bool {
+        guard let window else { return false }
+        for view in anchors.allObjects where view !== current && view.window === window && !view.isHiddenOrHasHiddenAncestor {
+            let pt = view.convert(windowPoint, from: nil)
+            if view.bounds.contains(pt) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
 private struct RecorderAnchorView: NSViewRepresentable {
-    let onResolve: (NSView) -> Void
+    let anchorBox: AnchorBox
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView(frame: .zero)
-        DispatchQueue.main.async { onResolve(view) }
+        anchorBox.view = view
+        RecorderRegistry.shared.register(view)
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async { onResolve(nsView) }
+        if anchorBox.view !== nsView {
+            anchorBox.view = nsView
+        }
+        RecorderRegistry.shared.register(nsView)
     }
 }

@@ -24,7 +24,13 @@ final class ShortcutStore {
     /// Set when activateSettings failed: changes apply after logout.
     var needsLogout = false
     /// Last result of "Test action" / hotkey run.
-    var lastActionMessage: String?
+    var lastActionMessage: String? {
+        didSet {
+            if lastActionMessage == nil { lastActionHotkeyID = nil }
+        }
+    }
+    /// ID of the custom hotkey that produced `lastActionMessage`, when triggered for a specific hotkey.
+    private(set) var lastActionHotkeyID: UUID?
 
     var customHotkeysPaused: Bool = UserDefaults.standard.bool(forKey: AppSettingsKey.customHotkeysPaused) {
         didSet {
@@ -119,10 +125,7 @@ final class ShortcutStore {
         registerHotkeys()
         refreshBackups()
         Task { await reloadAppMenus() }
-        Task.detached(priority: .utility) {
-            let apps = InstalledApps.scan()
-            await MainActor.run { self.installedApps = apps }
-        }
+        Task { await refreshInstalledApps() }
     }
 
     func reloadAll() async {
@@ -130,7 +133,16 @@ final class ShortcutStore {
         loadCustomHotkeys()
         registerHotkeys()
         refreshBackups()
-        await reloadAppMenus()
+        async let appMenusTask: Void = reloadAppMenus()
+        async let appsTask: Void = refreshInstalledApps()
+        _ = await (appMenusTask, appsTask)
+    }
+
+    func refreshInstalledApps() async {
+        let apps = await Task.detached(priority: .utility) {
+            InstalledApps.scan()
+        }.value
+        installedApps = apps
     }
 
     func loadCustomHotkeys() {
@@ -365,8 +377,9 @@ final class ShortcutStore {
         return commitCustomHotkeys(next)
     }
 
-    func run(_ action: HotkeyAction) async {
+    func run(_ action: HotkeyAction, hotkeyID: UUID? = nil) async {
         let result = await ActionRunner.run(action)
+        lastActionHotkeyID = hotkeyID
         lastActionMessage = result.success
             ? (result.output.isEmpty ? "✓ \(action.kind.label) succeeded" : "✓ \(result.output)")
             : "✗ \(result.output.isEmpty ? "Action failed" : result.output)"
@@ -402,9 +415,10 @@ final class ShortcutStore {
         for hotkey in customHotkeys where hotkey.isEnabled {
             guard let combo = hotkey.combo else { continue }
             let action = hotkey.action
+            let hotkeyID = hotkey.id
             do {
                 let token = try center.register(combo) { [weak self] in
-                    Task { await self?.run(action) }
+                    Task { await self?.run(action, hotkeyID: hotkeyID) }
                 }
                 hotkeyTokens.append(token)
             } catch {

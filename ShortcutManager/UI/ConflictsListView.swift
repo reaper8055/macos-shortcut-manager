@@ -21,7 +21,15 @@ struct ConflictsListView: View {
                 description: Text("Every enabled shortcut has a unique key combination within its scope.")
             )
         } else if filteredGroups.isEmpty {
-            ContentUnavailableView.search(text: ui.searchText)
+            if ui.searchText.trimmingCharacters(in: .whitespaces).isEmpty, let combo = ui.comboFilter {
+                ContentUnavailableView(
+                    "No Matching Conflicts",
+                    systemImage: "keyboard",
+                    description: Text("No conflicts match the key combination \(combo.displayString).")
+                )
+            } else {
+                ContentUnavailableView.search(text: ui.searchText)
+            }
         } else {
             List(selection: $ui.selectedEntryID) {
                 ForEach(filteredGroups) { group in

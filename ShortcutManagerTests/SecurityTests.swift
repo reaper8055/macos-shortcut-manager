@@ -1,4 +1,5 @@
 import Carbon.HIToolbox
+import Darwin
 import XCTest
 @testable import ShortcutManager
 
@@ -50,6 +51,77 @@ final class SecurityTests: XCTestCase {
         let backupFilePerms = try fm.attributesOfItem(atPath: plistPath)[.posixPermissions] as? Int
         XCTAssertEqual(backupDirPerms, 0o700)
         XCTAssertEqual(backupFilePerms, 0o600)
+
+        // 3. Re-saving leaves no leftover temp files and preserves 0o600 under permissive umask
+        let previousUmask = Darwin.umask(0o000)
+        defer { _ = Darwin.umask(previousUmask) }
+        try storage.save([])
+        let updatedPerms = try fm.attributesOfItem(atPath: hotkeysFile.path)[.posixPermissions] as? Int
+        XCTAssertEqual(updatedPerms, 0o600)
+        let supportEntries = try fm.contentsOfDirectory(atPath: hotkeysFile.deletingLastPathComponent().path)
+        XCTAssertEqual(supportEntries, ["hotkeys.json"])
+    }
+
+    func testCustomHotkeyStorageAndBackupManagerRejectSymlinks() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        // 1. Symlinked hotkeys.json -> real target must be rejected by both load() and save()
+        let realTarget = tempDir.appendingPathComponent("real-target.json")
+        try Data("[]".utf8).write(to: realTarget)
+        let symlinkFile = tempDir.appendingPathComponent("hotkeys.json")
+        try fm.createSymbolicLink(at: symlinkFile, withDestinationURL: realTarget)
+
+        let symlinkFileStorage = CustomHotkeyStorage(fileURL: symlinkFile)
+        XCTAssertThrowsError(try symlinkFileStorage.load())
+        XCTAssertThrowsError(try symlinkFileStorage.save([
+            CustomHotkey(
+                name: "Blocked",
+                combo: KeyCombo(keyCode: UInt16(kVK_ANSI_B), modifiers: [.control, .option]),
+                action: HotkeyAction(kind: .shellScript, value: "echo nope")
+            )
+        ]))
+        // Original target must remain untouched and symlink must not have been quarantined
+        XCTAssertEqual(try Data(contentsOf: realTarget), Data("[]".utf8))
+        let tempContents = try fm.contentsOfDirectory(atPath: tempDir.path)
+        XCTAssertFalse(tempContents.contains { $0.hasSuffix(".corrupted") })
+
+        // 2. Symlinked parent/ancestor directory must be rejected by load() and save()
+        let realDir = tempDir.appendingPathComponent("RealDir", isDirectory: true)
+        try fm.createDirectory(at: realDir, withIntermediateDirectories: true)
+        let symlinkDir = tempDir.appendingPathComponent("SymlinkDir", isDirectory: true)
+        try fm.createSymbolicLink(at: symlinkDir, withDestinationURL: realDir)
+
+        let dirSymlinkStorage = CustomHotkeyStorage(fileURL: symlinkDir.appendingPathComponent("nested/hotkeys.json"))
+        XCTAssertThrowsError(try dirSymlinkStorage.load())
+        XCTAssertThrowsError(try dirSymlinkStorage.save([]))
+        XCTAssertFalse(fm.fileExists(atPath: realDir.appendingPathComponent("nested").path))
+
+        // 3. Symlinked backup root directory must be rejected by createSnapshot / list / hasAnyBackup
+        let backend = InMemoryPreferencesBackend()
+        let symlinkBackupManager = BackupManager(
+            directory: symlinkDir.appendingPathComponent("Backups", isDirectory: true),
+            symbolic: SymbolicHotKeysProvider(backend: backend),
+            appMenus: AppMenuShortcutsProvider(backend: backend, candidateDomains: { [] })
+        )
+        XCTAssertFalse(symlinkBackupManager.hasAnyBackup)
+        XCTAssertTrue(symlinkBackupManager.list().isEmpty)
+        XCTAssertThrowsError(try symlinkBackupManager.createSnapshot(reason: "Symlink dir"))
+
+        // 4. Symlinked snapshot folder or backup.plist inside real backup root is ignored and rejected on restore
+        let realBackupRoot = tempDir.appendingPathComponent("RealBackups", isDirectory: true)
+        let realManager = BackupManager(
+            directory: realBackupRoot,
+            symbolic: SymbolicHotKeysProvider(backend: backend),
+            appMenus: AppMenuShortcutsProvider(backend: backend, candidateDomains: { [] })
+        )
+        let validBackup = try realManager.createSnapshot(reason: "Valid")
+        let symlinkSnapshotFolder = realBackupRoot.appendingPathComponent("2026-11-01T00-00-00", isDirectory: true)
+        try fm.createSymbolicLink(at: symlinkSnapshotFolder, withDestinationURL: validBackup.url)
+        XCTAssertEqual(realManager.list().count, 1)
+
+        let symlinkBackup = Backup(url: symlinkSnapshotFolder, createdAt: validBackup.createdAt, reason: "Symlink")
+        XCTAssertThrowsError(try realManager.restore(symlinkBackup))
     }
 
     @MainActor

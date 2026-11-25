@@ -145,7 +145,7 @@ struct MainView: View {
             Text("Filter by key:")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            ShortcutRecorderView(combo: $ui.comboFilter, requireModifier: false)
+            ShortcutRecorderView(combo: $ui.comboFilter, requireModifier: false, showConflicts: false)
             Spacer()
             Text("\(filteredEntries.count) shortcuts")
                 .font(.caption)

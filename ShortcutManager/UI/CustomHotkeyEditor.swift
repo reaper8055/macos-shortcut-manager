@@ -73,14 +73,15 @@ struct CustomHotkeyDetailView: View {
                             }
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty || draft.action.value.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.action.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                         Button {
                             cancelTestTask()
                             isTesting = true
                             let action = draft.action
+                            let targetID = hotkeyID
                             testTask = Task {
-                                await store.run(action)
+                                await store.run(action, hotkeyID: targetID)
                                 guard !Task.isCancelled else { return }
                                 isTesting = false
                                 testTask = nil
@@ -88,9 +89,10 @@ struct CustomHotkeyDetailView: View {
                         } label: {
                             Label(isTesting ? "Running…" : "Test Action", systemImage: "play.fill")
                         }
-                        .disabled(isTesting || draft.action.value.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(isTesting || draft.action.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                        if let msg = store.lastActionMessage {
+                        if let msg = store.lastActionMessage,
+                           store.lastActionHotkeyID == nil || store.lastActionHotkeyID == hotkeyID {
                             Text(msg)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -116,9 +118,11 @@ struct CustomHotkeyDetailView: View {
         }
         .onAppear { sync() }
         .onDisappear { cancelTestTask() }
-        .onChange(of: hotkeyID) { _, _ in
+        .onChange(of: hotkeyID) { oldID, _ in
             cancelTestTask()
-            store.lastActionMessage = nil
+            if store.lastActionHotkeyID == nil || store.lastActionHotkeyID == oldID {
+                store.lastActionMessage = nil
+            }
             confirmDelete = false
             sync()
         }
@@ -194,7 +198,7 @@ struct NewCustomHotkeySheet: View {
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty || draft.action.value.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.action.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(20)
@@ -210,6 +214,31 @@ struct CustomHotkeyFormFields: View {
     @Binding var hotkey: CustomHotkey
     let excludingEntryID: String?
     let shortcutsList: [String]
+    @State private var draftValuesByKind: [HotkeyAction.Kind: String] = [:]
+
+    private var actionKindBinding: Binding<HotkeyAction.Kind> {
+        Binding(
+            get: { hotkey.action.kind },
+            set: { newKind in
+                let oldKind = hotkey.action.kind
+                guard oldKind != newKind else { return }
+                draftValuesByKind[oldKind] = hotkey.action.value
+                hotkey.action.kind = newKind
+                hotkey.action.value = draftValuesByKind[newKind] ?? defaultValue(for: newKind)
+            }
+        )
+    }
+
+    private func defaultValue(for kind: HotkeyAction.Kind) -> String {
+        switch kind {
+        case .launchApp:
+            store.installedApps.first?.bundleID ?? "com.apple.finder"
+        case .openURL, .shellScript, .appleScript:
+            ""
+        case .runShortcut:
+            shortcutsList.first ?? ""
+        }
+    }
 
     var body: some View {
         Form {
@@ -218,45 +247,39 @@ struct CustomHotkeyFormFields: View {
             Toggle("Enabled", isOn: $hotkey.isEnabled)
 
             LabeledContent("Key Combination") {
-                ShortcutRecorderView(
-                    combo: $hotkey.combo,
-                    conflictScope: nil,
-                    excludingEntryID: excludingEntryID,
-                    requireModifier: true,
-                    allowFunctionModifier: false
-                )
-            }
-
-            Picker("Action Type", selection: $hotkey.action.kind) {
-                ForEach(HotkeyAction.Kind.allCases) { kind in
-                    Label(kind.label, systemImage: kind.systemImage).tag(kind)
+                VStack(alignment: .leading, spacing: 6) {
+                    ShortcutRecorderView(
+                        combo: $hotkey.combo,
+                        conflictScope: nil,
+                        excludingEntryID: excludingEntryID,
+                        requireModifier: true,
+                        allowFunctionModifier: false
+                    )
+                    if hotkey.isEnabled && hotkey.combo == nil {
+                        Label("This hotkey is enabled without a key combination and won't trigger globally.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
                 }
             }
-            .onChange(of: hotkey.action.kind) { oldKind, newKind in
-                guard oldKind != newKind else { return }
-                switch newKind {
-                case .launchApp:
-                    if !store.installedApps.contains(where: { $0.bundleID == hotkey.action.value }) {
-                        hotkey.action.value = store.installedApps.first?.bundleID ?? "com.apple.finder"
-                    }
-                case .openURL:
-                    if !hotkey.action.value.contains("://") && !hotkey.action.value.hasPrefix("/") && !hotkey.action.value.hasPrefix("~") {
-                        hotkey.action.value = ""
-                    }
-                case .runShortcut:
-                    if !shortcutsList.contains(hotkey.action.value) {
-                        hotkey.action.value = shortcutsList.first ?? ""
-                    }
-                case .shellScript, .appleScript:
-                    if oldKind != .shellScript && oldKind != .appleScript {
-                        hotkey.action.value = ""
-                    }
+
+            Picker("Action Type", selection: actionKindBinding) {
+                ForEach(HotkeyAction.Kind.allCases) { kind in
+                    Label(kind.label, systemImage: kind.systemImage).tag(kind)
                 }
             }
 
             switch hotkey.action.kind {
             case .launchApp:
                 Picker("Application", selection: $hotkey.action.value) {
+                    if hotkey.action.value.isEmpty {
+                        Text("Select Application…").tag("")
+                    } else if !store.installedApps.contains(where: { $0.bundleID == hotkey.action.value }) {
+                        let display = InstalledApps.displayName(for: hotkey.action.value)
+                        Text(display == hotkey.action.value ? hotkey.action.value : "\(display) (\(hotkey.action.value))")
+                            .tag(hotkey.action.value)
+                    }
                     ForEach(store.installedApps) { app in
                         Text("\(app.name) (\(app.bundleID))").tag(app.bundleID)
                     }
@@ -299,6 +322,11 @@ struct CustomHotkeyFormFields: View {
                     TextField("Shortcut Name", text: $hotkey.action.value)
                 } else {
                     Picker("Shortcut", selection: $hotkey.action.value) {
+                        if hotkey.action.value.isEmpty {
+                            Text("Select Shortcut…").tag("")
+                        } else if !shortcutsList.contains(hotkey.action.value) {
+                            Text("\(hotkey.action.value) (Not Installed)").tag(hotkey.action.value)
+                        }
                         ForEach(shortcutsList, id: \.self) { name in
                             Text(name).tag(name)
                         }
@@ -307,5 +335,11 @@ struct CustomHotkeyFormFields: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            draftValuesByKind[hotkey.action.kind] = hotkey.action.value
+        }
+        .onChange(of: hotkey.action.value) { _, newValue in
+            draftValuesByKind[hotkey.action.kind] = newValue
+        }
     }
 }

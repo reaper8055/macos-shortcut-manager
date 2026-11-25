@@ -18,6 +18,7 @@ struct SettingsView: View {
     @State private var confirmRestoreBackup: Backup?
     @State private var presentedProfileSheet: PresentedSheet?
     @State private var settingsWindow: NSWindow?
+    @State private var finderError: String?
 
     private var activeVariant: AppIconVariant {
         AppIconVariant(rawValue: iconVariantRaw) ?? .optionA
@@ -63,6 +64,10 @@ struct SettingsView: View {
         .onAppear {
             AppDelegate.openMainWindowAction = { openWindow(id: "main") }
             ui.isSettingsWindowKey = settingsWindow?.isKeyWindow ?? false
+            refreshSystemStatuses()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshSystemStatuses()
         }
         .onDisappear {
             ui.isSettingsWindowKey = false
@@ -98,21 +103,29 @@ struct SettingsView: View {
         }
     }
 
+    private func refreshSystemStatuses() {
+        launchAtLogin = LaunchAtLogin.isEnabled
+        accessibilityGranted = Permissions.accessibilityGranted
+    }
+
     // MARK: Tabs
 
     private var generalTab: some View {
         Form {
             Section("Startup & Menu Bar") {
-                Toggle("Launch at login", isOn: $launchAtLogin)
-                    .onChange(of: launchAtLogin) { _, newValue in
+                Toggle("Launch at login", isOn: Binding(
+                    get: { launchAtLogin },
+                    set: { newValue in
                         do {
                             try LaunchAtLogin.set(newValue)
                             launchAtLoginError = nil
+                            launchAtLogin = LaunchAtLogin.isEnabled
                         } catch {
                             launchAtLoginError = error.localizedDescription
                             launchAtLogin = LaunchAtLogin.isEnabled
                         }
                     }
+                ))
                 if let launchAtLoginError {
                     Text(launchAtLoginError)
                         .font(.caption)
@@ -221,8 +234,14 @@ struct SettingsView: View {
                     .font(.headline)
                 Spacer()
                 Button("Reveal in Finder") {
-                    try? FileManager.default.createDirectory(at: store.backupManager.directory, withIntermediateDirectories: true)
-                    NSWorkspace.shared.open(store.backupManager.directory)
+                    do {
+                        try CustomHotkeyStorage.ensureSecureDirectory(at: store.backupManager.directory)
+                        if !NSWorkspace.shared.open(store.backupManager.directory) {
+                            finderError = "Couldn't open \(store.backupManager.directory.path) in Finder."
+                        }
+                    } catch {
+                        finderError = "Couldn't open backups folder: \(error.localizedDescription)"
+                    }
                 }
                 Button("Create Snapshot Now") {
                     store.createBackup(reason: "Manual snapshot")
@@ -262,6 +281,14 @@ struct SettingsView: View {
             Button("Cancel", role: .cancel) { confirmRestoreBackup = nil }
         } message: { backup in
             Text("This will restore system and app menu shortcuts to the snapshot from \(backup.createdAt.formatted()). A new backup of your current state will be saved first.")
+        }
+        .alert("Backups Folder", isPresented: Binding(
+            get: { finderError != nil },
+            set: { if !$0 { finderError = nil } }
+        )) {
+            Button("OK", role: .cancel) { finderError = nil }
+        } message: {
+            Text(finderError ?? "")
         }
     }
 

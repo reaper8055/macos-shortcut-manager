@@ -74,5 +74,11 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .onChange(of: store.appMenuDomains.map(\.domain)) { _, domains in
+            if case .appMenuDomain(let selectedDomain) = ui.sidebar,
+               !domains.contains(selectedDomain) {
+                ui.sidebar = .appMenusAll
+            }
+        }
     }
 }
