@@ -63,7 +63,9 @@ final class ShortcutStore {
     private let liveHotkeys: Bool
     private let activateSettings: @MainActor () async -> Bool
     private var hotkeyTokens: [UInt32] = []
-    private var appMenuReloadGeneration: UInt64 = 0
+    private var appMenuOperationTask: Task<Void, Never>?
+    private var systemApplyGeneration: UInt64 = 0
+    private var systemApplyTask: Task<Void, Never>?
 
     init(backend: PreferencesBackend = CFPreferencesBackend.shared,
          storage: CustomHotkeyStorage = .default,
@@ -146,16 +148,29 @@ final class ShortcutStore {
         recomputeConflicts()
     }
 
+    func enqueueAppMenuOperation<T: Sendable>(_ operation: @MainActor @Sendable @escaping () async -> T) async -> T {
+        let previous = appMenuOperationTask
+        let task = Task { @MainActor in
+            await previous?.value
+            return await operation()
+        }
+        appMenuOperationTask = Task { _ = await task.value }
+        return await task.value
+    }
+
     func reloadAppMenus() async {
-        appMenuReloadGeneration &+= 1
-        let generation = appMenuReloadGeneration
+        await enqueueAppMenuOperation {
+            await self.performReloadAppMenus()
+        }
+    }
+
+    func performReloadAppMenus() async {
         isLoadingAppMenus = true
         let provider = appMenus
         let layout = KeyboardLayout.shared
         let entries = await Task.detached(priority: .userInitiated) {
             provider.loadEntries(layout: layout, appName: InstalledApps.displayName(for:))
         }.value
-        guard generation == appMenuReloadGeneration else { return }
         appMenuEntries = entries
         isLoadingAppMenus = false
         recomputeConflicts()
@@ -182,11 +197,28 @@ final class ShortcutStore {
     }
 
     func applySystemChanges() {
+        _ = startApplySystemChanges()
+    }
+
+    func applySystemChangesAndWait() async {
+        await startApplySystemChanges().value
+    }
+
+    private func startApplySystemChanges() -> Task<Void, Never> {
         reloadSystem()
-        Task {
-            let ok = await activateSettings()
-            if !ok { needsLogout = true }
+        systemApplyGeneration &+= 1
+        let generation = systemApplyGeneration
+        let previous = systemApplyTask
+        previous?.cancel()
+        let task = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            guard let self, self.systemApplyGeneration == generation, !Task.isCancelled else { return }
+            let ok = await self.activateSettings()
+            guard self.systemApplyGeneration == generation, !Task.isCancelled else { return }
+            self.needsLogout = !ok
         }
+        systemApplyTask = task
+        return task
     }
 
     // MARK: System shortcuts
@@ -235,34 +267,38 @@ final class ShortcutStore {
     /// Adds or updates an app menu shortcut. If `oldTitle` differs, the old entry is removed.
     @discardableResult
     func setAppMenuShortcut(domain: String, menuTitle: String, combo: KeyCombo, replacing oldTitle: String? = nil) async -> Bool {
-        let trimmedTitle = menuTitle.trimmingCharacters(in: .whitespaces)
-        guard prepareForWrite() else { return false }
-        do {
-            try appMenus.set(menuTitle: trimmedTitle, combo: combo, domain: domain, layout: KeyboardLayout.shared)
-            if let oldTitle, oldTitle != trimmedTitle {
-                try appMenus.remove(menuTitle: oldTitle, domain: domain)
+        await enqueueAppMenuOperation {
+            let trimmedTitle = menuTitle.trimmingCharacters(in: .whitespaces)
+            guard self.prepareForWrite() else { return false }
+            do {
+                try self.appMenus.set(menuTitle: trimmedTitle, combo: combo, domain: domain, layout: KeyboardLayout.shared)
+                if let oldTitle, oldTitle != trimmedTitle {
+                    try self.appMenus.remove(menuTitle: oldTitle, domain: domain)
+                }
+            } catch {
+                self.lastError = error.localizedDescription
+                await self.performReloadAppMenus()
+                return false
             }
-        } catch {
-            lastError = error.localizedDescription
-            await reloadAppMenus()
-            return false
+            await self.performReloadAppMenus()
+            return true
         }
-        await reloadAppMenus()
-        return true
     }
 
     @discardableResult
     func removeAppMenuShortcut(domain: String, menuTitle: String) async -> Bool {
-        guard prepareForWrite() else { return false }
-        do {
-            try appMenus.remove(menuTitle: menuTitle, domain: domain)
-        } catch {
-            lastError = error.localizedDescription
-            await reloadAppMenus()
-            return false
+        await enqueueAppMenuOperation {
+            guard self.prepareForWrite() else { return false }
+            do {
+                try self.appMenus.remove(menuTitle: menuTitle, domain: domain)
+            } catch {
+                self.lastError = error.localizedDescription
+                await self.performReloadAppMenus()
+                return false
+            }
+            await self.performReloadAppMenus()
+            return true
         }
-        await reloadAppMenus()
-        return true
     }
 
     // MARK: Custom hotkeys
@@ -270,6 +306,7 @@ final class ShortcutStore {
     func normalizedCustomHotkey(_ hotkey: CustomHotkey) -> CustomHotkey {
         var copy = hotkey
         copy.combo?.modifiers.remove(.function)
+        copy.combo?.modifiers.remove(.numericPad)
         return copy
     }
 
@@ -388,18 +425,20 @@ final class ShortcutStore {
     }
 
     func restore(_ backup: Backup) async {
-        do {
-            try backupManager.createSnapshot(reason: "Before restoring \(backup.id)")
-            try backupManager.restore(backup)
-        } catch {
-            lastError = error.localizedDescription
-            refreshBackups()
-            return
+        await enqueueAppMenuOperation {
+            do {
+                try self.backupManager.createSnapshot(reason: "Before restoring \(backup.id)")
+                try self.backupManager.restore(backup)
+            } catch {
+                self.lastError = error.localizedDescription
+                self.refreshBackups()
+                return
+            }
+            self.loadCustomHotkeys()
+            self.registerHotkeys()
+            self.refreshBackups()
+            await self.applySystemChangesAndWait()
+            await self.performReloadAppMenus()
         }
-        loadCustomHotkeys()
-        registerHotkeys()
-        refreshBackups()
-        applySystemChanges()
-        await reloadAppMenus()
     }
 }

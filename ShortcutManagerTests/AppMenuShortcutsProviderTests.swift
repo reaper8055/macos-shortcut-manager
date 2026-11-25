@@ -48,4 +48,25 @@ final class AppMenuShortcutsProviderTests: XCTestCase {
         XCTAssertThrowsError(try provider.replace(domain: "com.apple.Photos", with: ["Edit": "@e"]))
         XCTAssertThrowsError(try provider.set(menuTitle: "Hack", combo: combo, domain: PreferenceDomains.universalAccess, layout: layout))
     }
+
+    func testGlobalDomainSkipsUniversalAccessListEscapesAngleBracketsAndRejectsControlChars() throws {
+        let backend = InMemoryPreferencesBackend()
+        let provider = AppMenuShortcutsProvider(backend: backend, candidateDomains: { [] })
+        let layout = KeyboardLayout.usANSI
+        let combo = KeyCombo(keyCode: UInt16(kVK_ANSI_L), modifiers: [.command])
+
+        try provider.set(menuTitle: "Lock Screen", combo: combo, domain: PreferenceDomains.global, layout: layout)
+        XCTAssertFalse(provider.registeredDomains().contains(PreferenceDomains.global))
+        XCTAssertTrue(provider.domainsWithShortcuts().contains(PreferenceDomains.global))
+
+        XCTAssertEqual(AppMenuShortcutsProvider.parseUserInput("File>A\\>B", useFullPath: true), "\u{1b}File\u{1b}A>B")
+        let editable = AppMenuShortcutsProvider.editablePath("\u{1b}File\u{1b}A>B")
+        XCTAssertEqual(editable.text, "File>A\\>B")
+        XCTAssertTrue(editable.isNested)
+        XCTAssertEqual(AppMenuShortcutsProvider.parseUserInput("A\\>B", useFullPath: true), "A>B")
+
+        XCTAssertThrowsError(try provider.set(menuTitle: "Line1\nLine2", combo: combo, domain: PreferenceDomains.global, layout: layout))
+        XCTAssertThrowsError(try provider.set(menuTitle: "Bell\u{07}", combo: combo, domain: PreferenceDomains.global, layout: layout))
+        XCTAssertThrowsError(try provider.set(menuTitle: "Bad\u{1b}Path", combo: combo, domain: PreferenceDomains.global, layout: layout))
+    }
 }

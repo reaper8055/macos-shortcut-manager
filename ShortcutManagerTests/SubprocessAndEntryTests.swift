@@ -101,4 +101,60 @@ final class SubprocessAndEntryTests: XCTestCase {
         XCTAssertTrue(entry.matches(query: "", comboFilter: combo))
         XCTAssertFalse(entry.matches(query: "", comboFilter: otherCombo))
     }
+
+    func testSubprocessOutputTruncationAndFastExit() async {
+        let fastStart = Date()
+        let fast = await Subprocess.run(executable: "/bin/echo", arguments: ["fast"])
+        XCTAssertTrue(fast.succeeded)
+        XCTAssertEqual(fast.output, "fast")
+        XCTAssertLessThan(Date().timeIntervalSince(fastStart), 0.18)
+
+        let overLimit = await Subprocess.run(
+            executable: "/bin/zsh",
+            arguments: ["-c", "dd if=/dev/zero bs=1024 count=1200 2>/dev/null | tr '\\0' 'A'"]
+        )
+        XCTAssertTrue(overLimit.succeeded)
+        XCTAssertTrue(overLimit.output.hasSuffix("[output truncated]"))
+        XCTAssertLessThanOrEqual(overLimit.output.count, Subprocess.maxOutputBytes + Subprocess.truncationMarker.count)
+    }
+
+    func testSubprocessPreCancelledTaskReturnsImmediately() async {
+        let task = Task {
+            await Subprocess.run(executable: "/bin/sleep", arguments: ["5"], timeout: .seconds(10))
+        }
+        task.cancel()
+        let start = Date()
+        let result = await task.value
+        XCTAssertFalse(result.succeeded)
+        XCTAssertEqual(result.exitCode, -1)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.5)
+    }
+
+    @MainActor
+    func testAppRelauncherCancellationAndSelfRejectionAndCheatSheetHelpers() async {
+        if let selfID = Bundle.main.bundleIdentifier {
+            let selfRelaunch = await AppRelauncher.relaunch(bundleID: selfID)
+            XCTAssertFalse(selfRelaunch)
+        }
+
+        let cancelledTask = Task { @MainActor in
+            await AppRelauncher.relaunch(bundleID: "com.apple.Finder")
+        }
+        cancelledTask.cancel()
+        let cancelledResult = await cancelledTask.value
+        XCTAssertFalse(cancelledResult)
+
+        // Unique MenuItemInfo IDs for duplicate titles
+        let first = MenuItemInfo(path: ["Edit", "Duplicate"], combo: nil, isEnabled: true)
+        let second = MenuItemInfo(path: ["Edit", "Duplicate"], combo: nil, isEnabled: true)
+        XCTAssertNotEqual(first.id, second.id)
+
+        // CheatSheetController strips Caps Lock and clamps panel frame to visibleFrame
+        let rawFlags: NSEvent.ModifierFlags = [.command, .capsLock]
+        XCTAssertEqual(CheatSheetController.normalizedModifierFlags(rawFlags), .command)
+
+        let smallVisible = NSRect(x: 100, y: 50, width: 600, height: 400)
+        let clamped = CheatSheetController.centeredPanelFrame(size: NSSize(width: 820, height: 520), in: smallVisible)
+        XCTAssertEqual(clamped, smallVisible)
+    }
 }

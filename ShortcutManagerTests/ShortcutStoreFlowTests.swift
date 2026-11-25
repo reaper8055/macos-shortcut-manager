@@ -482,4 +482,47 @@ final class ShortcutStoreFlowTests: XCTestCase {
         // Symbolic #64 must have rolled back to uncustomized
         XCTAssertEqual(store.entry(id: "system.64")?.isCustomized, false)
     }
+
+    func testConcurrentAppMenuMutationsAreSerializedAndLatestApplySystemGenerationWins() async {
+        var activateCallIndex = 0
+        let store = ShortcutStore(
+            backend: backend,
+            storage: storage,
+            backupDirectory: backupDir,
+            candidateDomains: { ["com.apple.TextEdit"] },
+            liveHotkeys: false,
+            activateSettings: {
+                activateCallIndex += 1
+                if activateCallIndex == 1 {
+                    try? await Task.sleep(for: .milliseconds(80))
+                    return false
+                }
+                return true
+            }
+        )
+        await store.reloadAll()
+
+        // Concurrent app menu writes must serialize cleanly without losing any entry
+        async let r1 = store.setAppMenuShortcut(
+            domain: "com.apple.TextEdit",
+            menuTitle: "Zoom",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command])
+        )
+        async let r2 = store.setAppMenuShortcut(
+            domain: "com.apple.TextEdit",
+            menuTitle: "Export",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_E), modifiers: [.command])
+        )
+        let results = await [r1, r2]
+        XCTAssertEqual(results, [true, true])
+        XCTAssertFalse(store.isLoadingAppMenus)
+        XCTAssertNotNil(store.entry(id: "menu.com.apple.TextEdit.Zoom"))
+        XCTAssertNotNil(store.entry(id: "menu.com.apple.TextEdit.Export"))
+
+        // Rapid system changes: first call returns false if reached, second returns true -> needsLogout must end false
+        store.setSystemEnabled(id: 79, enabled: false)
+        store.setSystemEnabled(id: 79, enabled: true)
+        await store.applySystemChangesAndWait()
+        XCTAssertFalse(store.needsLogout)
+    }
 }

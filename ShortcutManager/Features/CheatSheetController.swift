@@ -9,13 +9,17 @@ final class CheatSheetController {
 
     private var flagsMonitor: Any?
     private var keyDownMonitor: Any?
+    private var mouseDownMonitor: Any?
     private var localFlagsMonitor: Any?
     private var localKeyDownMonitor: Any?
+    private var localMouseDownMonitor: Any?
+    private var panelCloseObserver: NSObjectProtocol?
     private var holdTask: Task<Void, Never>?
+    private var axScanTask: Task<[MenuItemInfo], Never>?
     private var holdGeneration: UInt64 = 0
     private var panel: NSPanel?
-    private var isShowing = false
-    private var isPreviewMode = false
+    private(set) var isShowing = false
+    private(set) var isPreviewMode = false
 
     private init() {}
 
@@ -28,24 +32,49 @@ final class CheatSheetController {
         return d > 0 ? d : 1.0
     }
 
+    static func normalizedModifierFlags(_ rawFlags: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {
+        rawFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+    }
+
+    static func centeredPanelFrame(size: NSSize, in visibleFrame: NSRect) -> NSRect {
+        let clampedSize = NSSize(
+            width: min(size.width, visibleFrame.width),
+            height: min(size.height, visibleFrame.height)
+        )
+        let origin = NSPoint(
+            x: max(visibleFrame.minX, min(visibleFrame.midX - clampedSize.width / 2, visibleFrame.maxX - clampedSize.width)),
+            y: max(visibleFrame.minY, min(visibleFrame.midY - clampedSize.height / 2, visibleFrame.maxY - clampedSize.height))
+        )
+        return NSRect(origin: origin, size: clampedSize)
+    }
+
     func start() {
         guard flagsMonitor == nil else { return }
         flagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            Task { @MainActor in self?.handleFlagsChanged(flags) }
+            let flags = Self.normalizedModifierFlags(event.modifierFlags)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.handleFlagsChanged(flags) }
+            }
         }
         keyDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let keyCode = event.keyCode
-            Task { @MainActor in
-                if self?.isPreviewMode == true && keyCode == 53 {
-                    self?.dismiss()
-                } else {
-                    self?.cancelOrDismiss()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if self?.isPreviewMode == true && keyCode == 53 {
+                        self?.dismiss()
+                    } else {
+                        self?.cancelOrDismiss()
+                    }
                 }
             }
         }
+        mouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.cancelOrDismiss() }
+            }
+        }
         localFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let flags = Self.normalizedModifierFlags(event.modifierFlags)
             self?.handleFlagsChanged(flags)
             return event
         }
@@ -60,9 +89,30 @@ final class CheatSheetController {
             self?.cancelOrDismiss()
             return event
         }
+        localMouseDownMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            self?.cancelOrDismiss()
+            return event
+        }
     }
 
-    private func handleFlagsChanged(_ flags: NSEvent.ModifierFlags) {
+    func stop() {
+        for monitor in [flagsMonitor, keyDownMonitor, mouseDownMonitor, localFlagsMonitor, localKeyDownMonitor, localMouseDownMonitor] {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+        }
+        flagsMonitor = nil
+        keyDownMonitor = nil
+        mouseDownMonitor = nil
+        localFlagsMonitor = nil
+        localKeyDownMonitor = nil
+        localMouseDownMonitor = nil
+        if let panelCloseObserver {
+            NotificationCenter.default.removeObserver(panelCloseObserver)
+            self.panelCloseObserver = nil
+        }
+        dismiss()
+    }
+
+    func handleFlagsChanged(_ flags: NSEvent.ModifierFlags) {
         if isPreviewMode { return }
         if AppDelegate.store?.isRecording == true {
             cancelOrDismiss()
@@ -72,7 +122,8 @@ final class CheatSheetController {
             cancelOrDismiss()
             return
         }
-        if flags == .command {
+        let normalized = Self.normalizedModifierFlags(flags)
+        if normalized == .command {
             guard holdTask == nil && !isShowing else { return }
             let duration = holdDuration
             holdGeneration &+= 1
@@ -95,6 +146,8 @@ final class CheatSheetController {
     private func cancelOrDismiss() {
         holdTask?.cancel()
         holdTask = nil
+        axScanTask?.cancel()
+        axScanTask = nil
         if isShowing && !isPreviewMode {
             dismiss()
         }
@@ -103,7 +156,10 @@ final class CheatSheetController {
     func dismiss() {
         holdTask?.cancel()
         holdTask = nil
+        axScanTask?.cancel()
+        axScanTask = nil
         panel?.orderOut(nil)
+        panel?.contentView = nil
         isShowing = false
         isPreviewMode = false
     }
@@ -112,6 +168,8 @@ final class CheatSheetController {
     func showPreview() {
         holdTask?.cancel()
         holdTask = nil
+        axScanTask?.cancel()
+        axScanTask = nil
         let items = Self.readInProcessMenuItems(layout: KeyboardLayout.shared)
         isPreviewMode = true
         presentPanel(
@@ -134,10 +192,20 @@ final class CheatSheetController {
             items = Self.readInProcessMenuItems(layout: layout)
         } else {
             guard Permissions.accessibilityGranted else { return }
-            items = await Task.detached(priority: .userInitiated) {
+            axScanTask?.cancel()
+            let scanTask = Task.detached(priority: .userInitiated) {
                 AccessibilityMenuReader.readMenuItems(pid: pid, layout: layout)
                     .filter { $0.combo != nil }
-            }.value
+            }
+            axScanTask = scanTask
+            items = await withTaskCancellationHandler {
+                await scanTask.value
+            } onCancel: {
+                scanTask.cancel()
+            }
+            if axScanTask == scanTask {
+                axScanTask = nil
+            }
         }
 
         guard !Task.isCancelled, !items.isEmpty else { return }
@@ -223,23 +291,37 @@ final class CheatSheetController {
             )
             p.isFloatingPanel = true
             p.level = .floating
+            p.hidesOnDeactivate = false
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
             p.titleVisibility = .hidden
             p.titlebarAppearsTransparent = true
             p.isMovableByWindowBackground = true
             p.backgroundColor = .clear
             p.isOpaque = false
             p.hasShadow = true
+            panelCloseObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification,
+                object: p,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.axScanTask?.cancel()
+                    self?.axScanTask = nil
+                    self?.panel?.contentView = nil
+                    self?.isShowing = false
+                    self?.isPreviewMode = false
+                }
+            }
             panel = p
         }
 
         p.contentView = hosting
-        if let screen = NSScreen.main {
-            let frame = screen.visibleFrame
-            let origin = NSPoint(
-                x: frame.midX - size.width / 2,
-                y: frame.midY - size.height / 2
-            )
-            p.setFrame(NSRect(origin: origin, size: size), display: true)
+        let mouseLocation = NSEvent.mouseLocation
+        let targetScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        if let screen = targetScreen {
+            p.setFrame(Self.centeredPanelFrame(size: size, in: screen.visibleFrame), display: true)
         }
         p.orderFrontRegardless()
         isShowing = true

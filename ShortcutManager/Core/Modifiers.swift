@@ -6,11 +6,12 @@ struct Modifiers: OptionSet, Hashable, Codable, Sendable {
     let rawValue: Int
     init(rawValue: Int) { self.rawValue = rawValue }
 
-    static let control  = Modifiers(rawValue: 1 << 0)
-    static let option   = Modifiers(rawValue: 1 << 1)
-    static let shift    = Modifiers(rawValue: 1 << 2)
-    static let command  = Modifiers(rawValue: 1 << 3)
-    static let function = Modifiers(rawValue: 1 << 4)
+    static let control    = Modifiers(rawValue: 1 << 0)
+    static let option     = Modifiers(rawValue: 1 << 1)
+    static let shift      = Modifiers(rawValue: 1 << 2)
+    static let command    = Modifiers(rawValue: 1 << 3)
+    static let function   = Modifiers(rawValue: 1 << 4)
+    static let numericPad = Modifiers(rawValue: 1 << 5)
 
     /// Apple's canonical display order: fn ⌃ ⌥ ⇧ ⌘
     var symbolList: [String] {
@@ -64,6 +65,7 @@ struct Modifiers: OptionSet, Hashable, Codable, Sendable {
         if mask & Self.symbolicControl != 0 { m.insert(.control) }
         if mask & Self.symbolicOption != 0 { m.insert(.option) }
         if mask & Self.symbolicCommand != 0 { m.insert(.command) }
+        if mask & Self.symbolicNumPad != 0 { m.insert(.numericPad) }
         if mask & Self.symbolicFunction != 0 { m.insert(.function) }
         self = m
     }
@@ -74,6 +76,7 @@ struct Modifiers: OptionSet, Hashable, Codable, Sendable {
         if contains(.control) { mask |= Self.symbolicControl }
         if contains(.option) { mask |= Self.symbolicOption }
         if contains(.command) { mask |= Self.symbolicCommand }
+        if contains(.numericPad) { mask |= Self.symbolicNumPad }
         if contains(.function) { mask |= Self.symbolicFunction }
         return mask
     }

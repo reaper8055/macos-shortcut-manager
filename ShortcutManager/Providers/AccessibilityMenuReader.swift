@@ -3,12 +3,12 @@ import ApplicationServices
 
 /// A menu item read from another app via the Accessibility API.
 struct MenuItemInfo: Identifiable, Hashable, Sendable {
+    let id: UUID = UUID()
     /// Menu path, e.g. ["File", "Export…"].
     let path: [String]
     let combo: KeyCombo?
     let isEnabled: Bool
 
-    var id: String { path.joined(separator: "\u{1b}") }
     var title: String { path.last ?? "" }
     var topMenu: String { path.first ?? "" }
     var displayPath: String { path.joined(separator: " ▸ ") }
@@ -19,37 +19,49 @@ enum AccessibilityMenuReader {
     static var isTrusted: Bool { AXIsProcessTrusted() }
 
     /// Reads the full menu tree of the app with `pid`. Blocking; call off the main thread.
-    static func readMenuItems(pid: pid_t, layout: KeyboardLayout, maxDepth: Int = 4) -> [MenuItemInfo] {
+    static func readMenuItems(
+        pid: pid_t,
+        layout: KeyboardLayout,
+        maxDepth: Int = 4,
+        timeout: Duration = .seconds(5)
+    ) -> [MenuItemInfo] {
+        guard !Task.isCancelled else { return [] }
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 1.0)
+        AXUIElementSetMessagingTimeout(app, 0.25)
         guard let menuBar = copyElement(app, kAXMenuBarAttribute) else { return [] }
+        let deadline = ContinuousClock.now + timeout
         var result: [MenuItemInfo] = []
         // Skip the Apple menu (first item); it's the same for every app.
         let topItems = copyElements(menuBar, kAXChildrenAttribute)
         for top in topItems.dropFirst() {
+            guard !Task.isCancelled, ContinuousClock.now < deadline else { break }
             guard let title = copyString(top, kAXTitleAttribute), !title.isEmpty else { continue }
-            collect(element: top, path: [title], depth: 1, maxDepth: maxDepth, layout: layout, into: &result)
+            let menus = copyElements(top, kAXChildrenAttribute)
+            collect(menus: menus, path: [title], depth: 1, maxDepth: maxDepth, layout: layout, deadline: deadline, into: &result)
         }
         return result
     }
 
     private static func collect(
-        element: AXUIElement,
+        menus: [AXUIElement],
         path: [String],
         depth: Int,
         maxDepth: Int,
         layout: KeyboardLayout,
+        deadline: ContinuousClock.Instant,
         into result: inout [MenuItemInfo]
     ) {
-        guard depth <= maxDepth else { return }
-        // A menu bar item / submenu item has a single AXMenu child holding the items.
-        for menu in copyElements(element, kAXChildrenAttribute) {
+        guard depth <= maxDepth, !Task.isCancelled, ContinuousClock.now < deadline else { return }
+        // A menu bar item / submenu item holds an AXMenu child containing its items.
+        for menu in menus {
+            guard !Task.isCancelled, ContinuousClock.now < deadline else { return }
             for item in copyElements(menu, kAXChildrenAttribute) {
+                guard !Task.isCancelled, ContinuousClock.now < deadline else { return }
                 guard let title = copyString(item, kAXTitleAttribute), !title.isEmpty else { continue }
                 let itemPath = path + [title]
                 let submenu = copyElements(item, kAXChildrenAttribute)
                 if !submenu.isEmpty {
-                    collect(element: item, path: itemPath, depth: depth + 1, maxDepth: maxDepth, layout: layout, into: &result)
+                    collect(menus: submenu, path: itemPath, depth: depth + 1, maxDepth: maxDepth, layout: layout, deadline: deadline, into: &result)
                 } else {
                     let enabled = copyBool(item, kAXEnabledAttribute) ?? true
                     result.append(MenuItemInfo(path: itemPath, combo: combo(of: item, layout: layout), isEnabled: enabled))
@@ -59,20 +71,42 @@ enum AccessibilityMenuReader {
     }
 
     private static func combo(of item: AXUIElement, layout: KeyboardLayout) -> KeyCombo? {
-        let modsValue = copyInt(item, kAXMenuItemCmdModifiersAttribute) ?? 0
-        let mods = Modifiers(axMenuModifiers: modsValue)
-        if let vk = copyInt(item, kAXMenuItemCmdVirtualKeyAttribute), vk >= 0, vk < 0xFFFF {
+        combo(
+            cmdVirtualKey: copyInt(item, kAXMenuItemCmdVirtualKeyAttribute),
+            cmdChar: copyString(item, kAXMenuItemCmdCharAttribute),
+            cmdModifiers: copyInt(item, kAXMenuItemCmdModifiersAttribute) ?? 0,
+            cmdGlyph: copyInt(item, kAXMenuItemCmdGlyphAttribute),
+            layout: layout
+        )
+    }
+
+    static func combo(
+        cmdVirtualKey: Int?,
+        cmdChar: String?,
+        cmdModifiers: Int,
+        cmdGlyph: Int?,
+        layout: KeyboardLayout
+    ) -> KeyCombo? {
+        var mods = Modifiers(axMenuModifiers: cmdModifiers)
+        if let vk = cmdVirtualKey, vk >= 0, vk < 0xFFFF {
             return KeyCombo(keyCode: UInt16(vk), modifiers: mods)
         }
-        if let char = copyString(item, kAXMenuItemCmdCharAttribute), !char.isEmpty {
+        if let char = cmdChar, !char.isEmpty {
             if let special = SpecialKeys.byUserKeyEquivalent[char] {
                 return KeyCombo(keyCode: special.keyCode, modifiers: mods)
+            }
+            if char != char.lowercased() && char.lowercased() != char.uppercased() {
+                mods.insert(.shift)
             }
             if let code = layout.keyCode(for: char) {
                 return KeyCombo(keyCode: code, modifiers: mods)
             }
+            if let shiftedCode = layout.shiftedKeyCode(for: char) {
+                mods.insert(.shift)
+                return KeyCombo(keyCode: shiftedCode, modifiers: mods)
+            }
         }
-        if let glyph = copyInt(item, kAXMenuItemCmdGlyphAttribute), let code = glyphKeyCodes[glyph] {
+        if let glyph = cmdGlyph, let code = glyphKeyCodes[glyph] {
             return KeyCombo(keyCode: code, modifiers: mods)
         }
         return nil

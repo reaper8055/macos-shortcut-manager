@@ -21,12 +21,14 @@ struct AppMenuShortcutsProvider: Sendable {
     enum ProviderError: LocalizedError {
         case unencodableCombo
         case emptyTitle
+        case invalidTitle
         case protectedDomain(String)
 
         var errorDescription: String? {
             switch self {
             case .unencodableCombo: "This key can't be used for an app menu shortcut."
             case .emptyTitle: "Enter the exact menu item title."
+            case .invalidTitle: "Menu item titles cannot contain line breaks or control characters."
             case .protectedDomain(let domain): "The preference domain '\(domain)' is protected and cannot be accessed."
             }
         }
@@ -100,28 +102,82 @@ struct AppMenuShortcutsProvider: Sendable {
     /// Converts raw stored title ("\u{1b}File\u{1b}Export…") into editable ">"-delimited form.
     static func editablePath(_ raw: String) -> (text: String, isNested: Bool) {
         guard raw.hasPrefix(pathSeparator) else { return (raw, false) }
-        let joined = raw.split(separator: Character(pathSeparator)).joined(separator: ">")
-        return (joined, true)
+        let escaped = raw.split(separator: Character(pathSeparator)).map { part in
+            part.replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: ">", with: "\\>")
+        }
+        return (escaped.joined(separator: ">"), true)
     }
 
     /// Parses user input from the editor into the raw NSUserKeyEquivalents key. Returns "" if empty/invalid.
     static func parseUserInput(_ input: String, useFullPath: Bool) -> String {
-        if useFullPath && input.contains(">") {
-            let parts = input.split(separator: ">")
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-            guard !parts.isEmpty else { return "" }
-            return storedTitle(path: parts)
+        guard useFullPath else {
+            return input.trimmingCharacters(in: .whitespaces)
         }
-        return input.trimmingCharacters(in: .whitespaces)
+        var parts: [String] = []
+        var current = ""
+        var iterator = input.makeIterator()
+        var sawUnescapedSeparator = false
+        while let ch = iterator.next() {
+            if ch == "\\" {
+                if let next = iterator.next() {
+                    if next == ">" || next == "\\" {
+                        current.append(next)
+                    } else {
+                        current.append(ch)
+                        current.append(next)
+                    }
+                } else {
+                    current.append(ch)
+                }
+            } else if ch == ">" {
+                sawUnescapedSeparator = true
+                let trimmed = current.trimmingCharacters(in: .whitespaces)
+                if !trimmed.isEmpty { parts.append(trimmed) }
+                current = ""
+            } else {
+                current.append(ch)
+            }
+        }
+        let trimmed = current.trimmingCharacters(in: .whitespaces)
+        if !trimmed.isEmpty { parts.append(trimmed) }
+        guard !parts.isEmpty else { return "" }
+        if !sawUnescapedSeparator {
+            return parts[0]
+        }
+        return storedTitle(path: parts)
+    }
+
+    private static func isValidMenuTitle(_ title: String) -> Bool {
+        let esc = UnicodeScalar(0x1B)!
+        let hasValidNestedEsc = title.hasPrefix(pathSeparator)
+        for scalar in title.unicodeScalars {
+            if CharacterSet.newlines.contains(scalar) {
+                return false
+            }
+            if CharacterSet.controlCharacters.contains(scalar) {
+                guard scalar == esc && hasValidNestedEsc else { return false }
+            }
+        }
+        if hasValidNestedEsc {
+            let parts = title.split(separator: Character(pathSeparator), omittingEmptySubsequences: false)
+            guard parts.count >= 2, parts.dropFirst().allSatisfy({ !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else {
+                return false
+            }
+        }
+        return true
     }
 
     // MARK: Write
 
     func set(menuTitle: String, combo: KeyCombo, domain: String, layout: KeyboardLayout) throws {
         guard !Self.isProtectedDomain(domain) else { throw ProviderError.protectedDomain(domain) }
+        guard domain.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0) }) else {
+            throw ProviderError.protectedDomain(domain)
+        }
         let title = menuTitle.trimmingCharacters(in: .whitespaces)
         guard !title.isEmpty else { throw ProviderError.emptyTitle }
+        guard Self.isValidMenuTitle(title) else { throw ProviderError.invalidTitle }
         guard let value = combo.userKeyEquivalent(layout: layout) else { throw ProviderError.unencodableCombo }
         var items = shortcuts(in: domain)
         items[title] = value
@@ -155,6 +211,7 @@ struct AppMenuShortcutsProvider: Sendable {
     }
 
     private func updateRegisteredDomains(domain: String, hasShortcuts: Bool) throws {
+        guard domain != PreferenceDomains.global else { return }
         var list = registeredDomains()
         let contains = list.contains(domain)
         if hasShortcuts && !contains {

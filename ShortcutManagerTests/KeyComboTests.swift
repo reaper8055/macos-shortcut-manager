@@ -104,5 +104,93 @@ final class KeyComboTests: XCTestCase {
                 return XCTFail("Expected invalidCombo, got \(error)")
             }
         }
+
+        let fnPlusCmdLetter = KeyCombo(keyCode: UInt16(kVK_ANSI_A), modifiers: [.command, .function])
+        XCTAssertThrowsError(try HotKeyCenter.shared.register(fnPlusCmdLetter, handler: {})) { error in
+            guard case HotKeyCenter.RegistrationError.unsupportedModifier = error else {
+                return XCTFail("Expected unsupportedModifier, got \(error)")
+            }
+        }
+    }
+
+    func testShiftedSymbolsAndNonUSLayoutUserKeyEquivalent() {
+        let layout = KeyboardLayout.usANSI
+        XCTAssertEqual(
+            KeyCombo(userKeyEquivalent: "@?", layout: layout),
+            KeyCombo(keyCode: UInt16(kVK_ANSI_Slash), modifiers: [.command, .shift])
+        )
+        XCTAssertEqual(
+            KeyCombo(userKeyEquivalent: "@+", layout: layout),
+            KeyCombo(keyCode: UInt16(kVK_ANSI_Equal), modifiers: [.command, .shift])
+        )
+
+        // AZERTY-style layout where unshifted top-row key is '&' and shifted is '1'
+        let azertyDigits = KeyboardLayout(
+            charsByKeyCode: [UInt16(kVK_ANSI_1): "&"],
+            shiftedCharsByKeyCode: [UInt16(kVK_ANSI_1): "1"]
+        )
+        XCTAssertEqual(
+            KeyCombo(userKeyEquivalent: "@1", layout: azertyDigits),
+            KeyCombo(keyCode: UInt16(kVK_ANSI_1), modifiers: [.command, .shift])
+        )
+    }
+
+    func testCodableNormalizesFunctionAndNumericPadModifiers() throws {
+        // Modifiers rawValue: .command (8) | .function (16) = 24
+        let json = """
+        {"keyCode": \(kVK_LeftArrow), "modifiers": 24}
+        """
+        let decoded = try JSONDecoder().decode(KeyCombo.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded, KeyCombo(keyCode: UInt16(kVK_LeftArrow), modifiers: [.command]))
+        XCTAssertFalse(decoded.modifiers.contains(.function))
+    }
+
+    func testKeypadUserKeyEquivalentAndSymbolicNumPadRoundTrip() {
+        let layout = KeyboardLayout.usANSI
+        let numPad1 = KeyCombo(keyCode: UInt16(kVK_ANSI_Keypad1), modifiers: [.command])
+        XCTAssertEqual(numPad1.userKeyEquivalent(layout: layout), "#@1")
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "#@1", layout: layout), numPad1)
+
+        // Symbolic parameters preserve 0x200000 (symbolicNumPad)
+        let mask = Modifiers.symbolicCommand | Modifiers.symbolicNumPad
+        let mods = Modifiers(symbolicMask: mask)
+        XCTAssertTrue(mods.contains(.numericPad))
+        XCTAssertEqual(mods.symbolicMask, mask)
+
+        let symbolicDecoded = KeyCombo(symbolicParameters: [65535, kVK_ANSI_Keypad1, mask])
+        XCTAssertEqual(symbolicDecoded, numPad1)
+        let roundTrippedParams = symbolicDecoded?.symbolicParameters(layout: layout)
+        XCTAssertEqual(roundTrippedParams?[2], mask)
+    }
+
+    func testJISEisuAndKanaSpecialKeys() {
+        let layout = KeyboardLayout.usANSI
+        XCTAssertEqual(KeyCombo(keyCode: UInt16(kVK_JIS_Eisu), modifiers: []).keyName(layout: layout), "Eisu")
+        XCTAssertEqual(KeyCombo(keyCode: UInt16(kVK_JIS_Kana), modifiers: []).keyName(layout: layout), "Kana")
+    }
+
+    func testAccessibilityMenuReaderInfersShiftAndShiftedSymbols() {
+        let layout = KeyboardLayout.usANSI
+        XCTAssertEqual(
+            AccessibilityMenuReader.combo(cmdVirtualKey: nil, cmdChar: "P", cmdModifiers: 0, cmdGlyph: nil, layout: layout),
+            KeyCombo(keyCode: UInt16(kVK_ANSI_P), modifiers: [.command, .shift])
+        )
+        XCTAssertEqual(
+            AccessibilityMenuReader.combo(cmdVirtualKey: nil, cmdChar: "?", cmdModifiers: 0, cmdGlyph: nil, layout: layout),
+            KeyCombo(keyCode: UInt16(kVK_ANSI_Slash), modifiers: [.command, .shift])
+        )
+    }
+
+    @MainActor
+    func testHotKeyCenterDetectsIntraAppDuplicateBeforeBlamingOtherApp() throws {
+        let combo = KeyCombo(keyCode: UInt16(kVK_F19), modifiers: [.control, .option, .command])
+        let token = try HotKeyCenter.shared.register(combo, handler: {})
+        defer { HotKeyCenter.shared.unregister(token) }
+
+        XCTAssertThrowsError(try HotKeyCenter.shared.register(combo, handler: {})) { error in
+            guard case HotKeyCenter.RegistrationError.alreadyRegisteredInApp = error else {
+                return XCTFail("Expected alreadyRegisteredInApp, got \(error)")
+            }
+        }
     }
 }

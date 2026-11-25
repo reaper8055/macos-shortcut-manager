@@ -77,9 +77,8 @@ struct SymbolicHotKeysProvider: Sendable {
         var all = rawHotKeys()
         var item = all[String(id)] as? [String: Any] ?? [:]
         item["enabled"] = enabled
-        if item["value"] == nil {
-            let params = SymbolicHotKeysCatalog.byID[id]?.defaultParameters ?? [KeyCombo.noKey, KeyCombo.noKey, 0]
-            item["value"] = ["type": "standard", "parameters": params] as [String: Any]
+        if item["value"] == nil, let defaultParams = SymbolicHotKeysCatalog.byID[id]?.defaultParameters {
+            item["value"] = ["type": "standard", "parameters": defaultParams] as [String: Any]
         }
         all[String(id)] = item
         try write(all)

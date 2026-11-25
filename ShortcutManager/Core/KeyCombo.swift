@@ -12,9 +12,22 @@ struct KeyCombo: Hashable, Codable, Sendable {
     init(keyCode: UInt16, modifiers: Modifiers) {
         self.keyCode = keyCode
         var mods = modifiers
-        // fn is implied for arrows / F-keys / navigation keys; normalize it away so combos compare equal.
-        if SpecialKeys.byKeyCode[keyCode]?.impliesFunction == true { mods.remove(.function) }
+        if let special = SpecialKeys.byKeyCode[keyCode] {
+            // fn is implied for arrows / F-keys / navigation keys; numericPad is implied for keypad keys.
+            if special.impliesFunction { mods.remove(.function) }
+            if special.impliesNumericPad { mods.remove(.numericPad) }
+        }
         self.modifiers = mods
+    }
+
+    init(from decoder: Decoder) throws {
+        enum CodingKeys: String, CodingKey {
+            case keyCode, modifiers
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let keyCode = try container.decode(UInt16.self, forKey: .keyCode)
+        let modifiers = try container.decode(Modifiers.self, forKey: .modifiers)
+        self.init(keyCode: keyCode, modifiers: modifiers)
     }
 
     // MARK: Display
@@ -34,7 +47,7 @@ struct KeyCombo: Hashable, Codable, Sendable {
     /// Whether this combo is reasonable as a global hotkey (needs a modifier, except for F-keys).
     var isValidHotkey: Bool {
         if SpecialKeys.isFunctionKey(keyCode) { return true }
-        return !modifiers.subtracting([.shift, .function]).isEmpty
+        return !modifiers.subtracting([.shift, .function, .numericPad]).isEmpty
     }
 
     // MARK: com.apple.symbolichotkeys  —  parameters = [ascii, keyCode, modifierMask]
@@ -50,6 +63,7 @@ struct KeyCombo: Hashable, Codable, Sendable {
         if let special = SpecialKeys.byKeyCode[keyCode] {
             ascii = special.ascii
             if special.impliesFunction { mask |= Modifiers.symbolicFunction }
+            if special.impliesNumericPad { mask |= Modifiers.symbolicNumPad }
         } else if let ch = layout.character(for: keyCode), let scalar = ch.unicodeScalars.first,
                   ch.unicodeScalars.count == 1, scalar.isASCII {
             ascii = Int(scalar.value)
@@ -62,17 +76,22 @@ struct KeyCombo: Hashable, Codable, Sendable {
     init?(userKeyEquivalent string: String, layout: KeyboardLayout) {
         guard let last = string.last else { return nil }
         var mods: Modifiers = []
+        var isNumericPad = false
         for ch in string.dropLast() {
             switch ch {
             case "@": mods.insert(.command)
             case "~": mods.insert(.option)
             case "^": mods.insert(.control)
             case "$": mods.insert(.shift)
-            case "#": break // "#" = numeric keypad flag; ignored
+            case "#": isNumericPad = true
             default: return nil
             }
         }
         let key = String(last)
+        if isNumericPad, let keypad = SpecialKeys.keypadByChar[key] {
+            self.init(keyCode: keypad.keyCode, modifiers: mods)
+            return
+        }
         if let special = SpecialKeys.byUserKeyEquivalent[key] {
             self.init(keyCode: special.keyCode, modifiers: mods)
             return
@@ -80,11 +99,23 @@ struct KeyCombo: Hashable, Codable, Sendable {
         if key != key.lowercased() && key.lowercased() != key.uppercased() {
             mods.insert(.shift) // an uppercase letter implies ⇧
         }
-        guard let code = layout.keyCode(for: key) else { return nil }
-        self.init(keyCode: code, modifiers: mods)
+        if let code = layout.keyCode(for: key) {
+            self.init(keyCode: code, modifiers: mods)
+            return
+        }
+        if let shiftedCode = layout.shiftedKeyCode(for: key) {
+            mods.insert(.shift)
+            self.init(keyCode: shiftedCode, modifiers: mods)
+            return
+        }
+        return nil
     }
 
     func userKeyEquivalent(layout: KeyboardLayout) -> String? {
+        let prefix = modifiers.subtracting([.function, .numericPad]).userKeyEquivalentPrefix
+        if let keypadChar = SpecialKeys.keypadCharByKeyCode[keyCode] {
+            return "#" + prefix + keypadChar
+        }
         let key: String
         if let special = SpecialKeys.byKeyCode[keyCode] {
             guard let v = special.userKeyEquivalent else { return nil }
@@ -94,6 +125,6 @@ struct KeyCombo: Hashable, Codable, Sendable {
         } else {
             return nil
         }
-        return modifiers.subtracting(.function).userKeyEquivalentPrefix + key
+        return prefix + key
     }
 }

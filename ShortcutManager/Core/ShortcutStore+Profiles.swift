@@ -131,6 +131,12 @@ extension ShortcutStore {
 
     @discardableResult
     func applyImport(_ profile: ShortcutProfile, disableExecutableScripts: Bool = false) async -> Bool {
+        await enqueueAppMenuOperation {
+            await self.performApplyImport(profile, disableExecutableScripts: disableExecutableScripts)
+        }
+    }
+
+    private func performApplyImport(_ profile: ShortcutProfile, disableExecutableScripts: Bool) async -> Bool {
         guard !customStorageCorrupted else {
             lastError = "Custom hotkeys file is corrupted. Resolve or restore it before importing."
             return false
@@ -227,16 +233,16 @@ extension ShortcutStore {
             }
             registerHotkeys()
             reloadSystem()
-            await reloadAppMenus()
+            await performReloadAppMenus()
             lastError = "Profile import failed and was rolled back: \(error.localizedDescription)"
             return false
         }
 
         lastImportWarnings = skippedMessages
         if profile.system?.isEmpty == false {
-            applySystemChanges()
+            await applySystemChangesAndWait()
         }
-        await reloadAppMenus()
+        await performReloadAppMenus()
         return true
     }
 }

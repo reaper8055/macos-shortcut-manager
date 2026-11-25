@@ -58,14 +58,18 @@ enum AppRelauncher {
 
     @discardableResult
     static func relaunch(bundleID: String) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        if let selfID = Bundle.main.bundleIdentifier, bundleID == selfID {
+            return false
+        }
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
         guard let url = running.first?.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
         else { return false }
         for app in running { app.terminate() }
-        for _ in 0..<100 where running.contains(where: { !$0.isTerminated }) {
+        for _ in 0..<100 where !Task.isCancelled && running.contains(where: { !$0.isTerminated }) {
             try? await Task.sleep(for: .milliseconds(100))
         }
-        guard running.allSatisfy(\.isTerminated) else { return false }
+        guard !Task.isCancelled, running.allSatisfy(\.isTerminated) else { return false }
         do {
             _ = try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
             return true

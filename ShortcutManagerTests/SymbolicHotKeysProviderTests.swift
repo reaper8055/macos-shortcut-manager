@@ -69,4 +69,15 @@ final class SymbolicHotKeysProviderTests: XCTestCase {
         XCTAssertFalse(entry.isCustomized)
         XCTAssertEqual(entry.combo, entry.defaultCombo)
     }
+
+    func testSetEnabledPreservesMissingValueForUncataloguedID() throws {
+        let backend = InMemoryPreferencesBackend()
+        let provider = SymbolicHotKeysProvider(backend: backend)
+
+        try provider.setEnabled(id: 99999, enabled: true)
+
+        let rawItem = try XCTUnwrap(provider.rawHotKeys()["99999"] as? [String: Any])
+        XCTAssertEqual(rawItem["enabled"] as? Bool, true)
+        XCTAssertNil(rawItem["value"])
+    }
 }
