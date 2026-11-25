@@ -11,6 +11,7 @@ struct RunningAppMenuPickerSheet: View {
     @State private var isLoading = true
     @State private var search = ""
     @State private var includeFullPath = false
+    @State private var accessibilityGranted = Permissions.accessibilityGranted
 
     private var filtered: [MenuItemInfo] {
         guard !search.isEmpty else { return items }
@@ -27,12 +28,17 @@ struct RunningAppMenuPickerSheet: View {
                     .font(.caption)
             }
 
-            if !Permissions.accessibilityGranted {
+            if !accessibilityGranted {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Accessibility permission is required to read another app's menu bar.",
                           systemImage: "hand.raised.fill")
-                    Button("Grant Accessibility Permission") {
-                        Permissions.requestAccessibility()
+                    HStack {
+                        Button("Grant Accessibility Permission") {
+                            Permissions.requestAccessibility()
+                        }
+                        Button("Refresh") {
+                            Task { await loadMenuItems() }
+                        }
                     }
                 }
                 .padding()
@@ -79,18 +85,31 @@ struct RunningAppMenuPickerSheet: View {
         .padding(16)
         .frame(width: 520, height: 420)
         .task {
-            guard Permissions.accessibilityGranted,
-                  let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
-                isLoading = false
-                return
-            }
-            let pid = app.processIdentifier
-            let layout = KeyboardLayout.shared
-            let loaded = await Task.detached(priority: .userInitiated) {
-                AccessibilityMenuReader.readMenuItems(pid: pid, layout: layout)
-            }.value
-            items = loaded
-            isLoading = false
+            await loadMenuItems()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if Permissions.accessibilityGranted && (!accessibilityGranted || items.isEmpty) {
+                Task { await loadMenuItems() }
+            } else {
+                accessibilityGranted = Permissions.accessibilityGranted
+            }
+        }
+    }
+
+    private func loadMenuItems() async {
+        accessibilityGranted = Permissions.accessibilityGranted
+        guard accessibilityGranted,
+              let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
+            isLoading = false
+            return
+        }
+        isLoading = true
+        let pid = app.processIdentifier
+        let layout = KeyboardLayout.shared
+        let loaded = await Task.detached(priority: .userInitiated) {
+            AccessibilityMenuReader.readMenuItems(pid: pid, layout: layout)
+        }.value
+        items = loaded
+        isLoading = false
     }
 }

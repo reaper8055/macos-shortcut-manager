@@ -35,15 +35,18 @@ struct SidebarView: View {
                     Label("All Shortcuts", systemImage: "command")
                         .badge(store.allEntries.count)
                 }
+                .accessibilityIdentifier("sidebar.all")
                 NavigationLink(value: SidebarItem.conflicts) {
                     Label("Conflicts", systemImage: "exclamationmark.triangle")
                         .badge(store.conflictGroups.count)
                         .foregroundStyle(store.conflictGroups.isEmpty ? Color.primary : Color.orange)
                 }
+                .accessibilityIdentifier("sidebar.conflicts")
                 NavigationLink(value: SidebarItem.custom) {
                     Label("Custom Hotkeys", systemImage: "bolt.fill")
                         .badge(store.customHotkeys.count)
                 }
+                .accessibilityIdentifier("sidebar.custom")
             }
 
             Section("System Shortcuts") {

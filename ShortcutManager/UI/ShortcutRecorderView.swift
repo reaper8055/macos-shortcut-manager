@@ -10,10 +10,15 @@ struct ShortcutRecorderView: View {
     var conflictScope: String? = nil
     var excludingEntryID: String? = nil
     var requireModifier: Bool = true
+    var allowFunctionModifier: Bool = true
     var onChange: ((KeyCombo?) -> Void)? = nil
 
+    @State private var recorderID = UUID()
     @State private var isRecording = false
-    @State private var monitor: Any?
+    @State private var keyMonitor: Any?
+    @State private var mouseMonitor: Any?
+    @State private var resignObserver: NSObjectProtocol?
+    @State private var anchorView: NSView?
     @State private var validationMessage: String?
 
     private var conflicts: [ShortcutEntry] {
@@ -60,8 +65,14 @@ struct ShortcutRecorderView: View {
                     }
                     .buttonStyle(.plain)
                     .help("Clear shortcut")
+                    .accessibilityLabel("Clear shortcut")
                 }
             }
+            .background(RecorderAnchorView { view in
+                if anchorView !== view {
+                    anchorView = view
+                }
+            })
 
             if let validationMessage {
                 Label(validationMessage, systemImage: "info.circle")
@@ -80,6 +91,15 @@ struct ShortcutRecorderView: View {
                 }
             }
         }
+        .onChange(of: store.activeRecorderID) { _, activeID in
+            if isRecording && activeID != recorderID {
+                stopRecording()
+            }
+        }
+        .onChange(of: excludingEntryID) { _, _ in
+            stopRecording()
+            validationMessage = nil
+        }
         .onDisappear { stopRecording() }
     }
 
@@ -96,26 +116,54 @@ struct ShortcutRecorderView: View {
         guard !isRecording else { return }
         validationMessage = nil
         isRecording = true
-        store.isRecording = true
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
+        store.beginRecording(recorderID)
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
             handleKeyEvent(event)
             return nil
+        }
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
+            if let anchorView, event.window === anchorView.window {
+                let pt = anchorView.convert(event.locationInWindow, from: nil)
+                if anchorView.bounds.contains(pt) {
+                    return event
+                }
+            }
+            stopRecording()
+            return event
+        }
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { stopRecording() }
         }
     }
 
     private func stopRecording() {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        if let mouseMonitor {
+            NSEvent.removeMonitor(mouseMonitor)
+            self.mouseMonitor = nil
+        }
+        if let resignObserver {
+            NotificationCenter.default.removeObserver(resignObserver)
+            self.resignObserver = nil
         }
         if isRecording {
             isRecording = false
-            store.isRecording = false
+            store.endRecording(recorderID)
         }
     }
 
     private func handleKeyEvent(_ event: NSEvent) {
-        let mods = Modifiers(eventFlags: event.modifierFlags)
+        var mods = Modifiers(eventFlags: event.modifierFlags)
+        if !allowFunctionModifier {
+            mods.remove(.function)
+        }
         let keyCode = event.keyCode
 
         // Bare Escape cancels recording; bare Delete/Backspace clears the shortcut.
@@ -141,5 +189,19 @@ struct ShortcutRecorderView: View {
         stopRecording()
         combo = candidate
         onChange?(candidate)
+    }
+}
+
+private struct RecorderAnchorView: NSViewRepresentable {
+    let onResolve: (NSView) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        DispatchQueue.main.async { onResolve(view) }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async { onResolve(nsView) }
     }
 }

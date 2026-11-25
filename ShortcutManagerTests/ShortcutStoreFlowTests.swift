@@ -237,4 +237,120 @@ final class ShortcutStoreFlowTests: XCTestCase {
         XCTAssertNil(store.entry(id: "menu.com.apple.Safari.Show Favorites Bar"))
         XCTAssertNotNil(store.entry(id: "menu.NSGlobalDomain.Lock Screen"))
     }
+
+    func testAppMenuRenameWithTrailingWhitespacePreservesShortcut() async {
+        let store = makeStore()
+        await store.reloadAll()
+
+        let zoomCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.control, .command])
+        let added = await store.setAppMenuShortcut(domain: "com.apple.TextEdit", menuTitle: "Zoom", combo: zoomCombo)
+        XCTAssertTrue(added)
+
+        let updatedCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.control, .option, .command])
+        let updated = await store.setAppMenuShortcut(
+            domain: "com.apple.TextEdit",
+            menuTitle: "Zoom ",
+            combo: updatedCombo,
+            replacing: "Zoom"
+        )
+        XCTAssertTrue(updated)
+        let entry = store.entry(id: "menu.com.apple.TextEdit.Zoom")
+        XCTAssertNotNil(entry)
+        XCTAssertEqual(entry?.combo, updatedCombo)
+    }
+
+    func testDamagedBackupRestoreSetsErrorWithoutApplyingAndSameSecondCollisionSuffix() async throws {
+        let store = makeStore()
+        await store.reloadAll()
+
+        // Same-second collision creates "-2" suffix
+        let fixedDate = Date(timeIntervalSince1970: 1_760_000_000)
+        let first = try store.backupManager.createSnapshot(reason: "First", date: fixedDate)
+        let second = try store.backupManager.createSnapshot(reason: "Second", date: fixedDate)
+        XCTAssertEqual(second.id, "\(first.id)-2")
+
+        // Corrupt schema (missing version & wrong types)
+        let badFolder = backupDir.appendingPathComponent("bad-schema", isDirectory: true)
+        try FileManager.default.createDirectory(at: badFolder, withIntermediateDirectories: true)
+        let badData = try PropertyListSerialization.data(fromPropertyList: ["createdAt": Date()], format: .xml, options: 0)
+        try badData.write(to: badFolder.appendingPathComponent(BackupManager.fileName))
+
+        let callsBefore = activateCount
+        await store.restore(Backup(url: badFolder, createdAt: Date(), reason: "Bad"))
+        XCTAssertNotNil(store.lastError)
+        XCTAssertEqual(activateCount, callsBefore, "Damaged backup restore must return before applySystemChanges")
+        XCTAssertNotNil(store.entry(id: "menu.NSGlobalDomain.Lock Screen"), "Existing shortcuts must not be wiped")
+    }
+
+    func testBackupRestoresCustomHotkeysAndProfileImportBatchesAndSanitizes() async {
+        let store = makeStore()
+        await store.reloadAll()
+
+        // Add a custom hotkey with .function modifier -> normalized away for Carbon consistency
+        let fnHotkey = CustomHotkey(
+            name: "Open Terminal",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_T), modifiers: [.control, .function]),
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")
+        )
+        store.addCustomHotkey(fnHotkey)
+        XCTAssertEqual(store.customHotkey(id: fnHotkey.id)?.combo?.modifiers, [.control])
+
+        let shortcutActionHotkey = CustomHotkey(
+            name: "Run My Workflow",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_Y), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .runShortcut, value: "My Workflow"),
+            isEnabled: true
+        )
+        let profile = ShortcutProfile(
+            system: [
+                .init(id: 64, enabled: true, combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option])),
+                .init(id: 65, enabled: true, combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option, .command]))
+            ],
+            appMenus: [
+                .init(domain: "com.apple.Safari", menuTitle: "   ", keyEquivalent: "@k"),
+                .init(domain: "com.apple.Safari", menuTitle: "Show Sidebar", keyEquivalent: "@$s")
+            ],
+            custom: [shortcutActionHotkey]
+        )
+        XCTAssertTrue(profile.containsExecutableScripts)
+
+        let syncBefore = backend.synchronizeCount
+        await store.applyImport(profile, disableExecutableScripts: true)
+        let syncAfter = backend.synchronizeCount
+
+        // Batch symbolic updates synchronize only once for com.apple.symbolichotkeys (+1 for com.apple.Safari, +1 for universalaccess)
+        XCTAssertLessThanOrEqual(syncAfter - syncBefore, 3)
+        XCTAssertNil(store.appMenus.shortcuts(in: "com.apple.Safari")[""])
+        XCTAssertEqual(store.appMenus.shortcuts(in: "com.apple.Safari")["Show Sidebar"], "@$s")
+        XCTAssertEqual(store.customHotkey(id: shortcutActionHotkey.id)?.isEnabled, false)
+
+        // Restoring pre-import backup removes imported custom hotkey
+        let preImportBackup = try! XCTUnwrap(store.backups.first { $0.reason == "Before profile import" })
+        await store.restore(preImportBackup)
+        XCTAssertNil(store.customHotkey(id: shortcutActionHotkey.id))
+        XCTAssertNotNil(store.customHotkey(id: fnHotkey.id))
+    }
+
+    func testMultiRecorderOwnershipHandoff() {
+        let store = makeStore()
+        let first = UUID()
+        let second = UUID()
+
+        store.beginRecording(first)
+        XCTAssertTrue(store.isRecording)
+        XCTAssertEqual(store.activeRecorderID, first)
+
+        store.beginRecording(second)
+        XCTAssertTrue(store.isRecording)
+        XCTAssertEqual(store.activeRecorderID, second)
+
+        // Ending the displaced recorder does not clear the active one
+        store.endRecording(first)
+        XCTAssertTrue(store.isRecording)
+        XCTAssertEqual(store.activeRecorderID, second)
+
+        store.endRecording(second)
+        XCTAssertFalse(store.isRecording)
+        XCTAssertNil(store.activeRecorderID)
+    }
 }

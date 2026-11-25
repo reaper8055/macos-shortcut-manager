@@ -51,30 +51,72 @@ struct ShortcutManagerApp: App {
 
     init() {
         let store: ShortcutStore
-        if AppEnvironment.isUITesting {
+        #if DEBUG
+        let isScreenshots = ProcessInfo.processInfo.environment["EXPORT_SCREENSHOTS"] == "1"
+        if AppEnvironment.isUITesting || AppEnvironment.isRunningTests || isScreenshots {
             let tempRoot = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ShortcutManager-UITest-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
-            let backend = InMemoryPreferencesBackend([
+                .appendingPathComponent("ShortcutManager-Test-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+            AppDelegate.tempTestDirectory = tempRoot
+            let initialDomains: [String: [String: Any]] = isScreenshots ? [
+                PreferenceDomains.symbolicHotKeys: [
+                    SymbolicHotKeysProvider.key: [
+                        "184": [
+                            "enabled": true,
+                            "value": ["type": "standard", "parameters": [53, 23, 0x1A0000]] as [String: Any]
+                        ] as [String: Any],
+                        "64": [
+                            "enabled": true,
+                            "value": ["type": "standard", "parameters": [32, 49, 0x100000]] as [String: Any]
+                        ] as [String: Any]
+                    ]
+                ],
+                PreferenceDomains.global: [
+                    AppMenuShortcutsProvider.key: ["Tile Window to Left of Screen": "^~\u{f702}"]
+                ],
+                "com.apple.Safari": [
+                    AppMenuShortcutsProvider.key: [
+                        "\u{1b}File\u{1b}Export as PDF…": "@$e",
+                        "Show Web Inspector": "~@i"
+                    ]
+                ],
+                "com.apple.finder": [
+                    AppMenuShortcutsProvider.key: ["Show Path Bar": "~@p"]
+                ],
+                PreferenceDomains.universalAccess: [
+                    AppMenuShortcutsProvider.customMenuAppsKey: [
+                        PreferenceDomains.global,
+                        "com.apple.Safari",
+                        "com.apple.finder"
+                    ]
+                ]
+            ] : (AppEnvironment.isUITesting ? [
                 PreferenceDomains.global: [
                     AppMenuShortcutsProvider.key: ["Lock Screen": "@\u{238b}"]
                 ],
                 PreferenceDomains.universalAccess: [
                     AppMenuShortcutsProvider.customMenuAppsKey: [PreferenceDomains.global]
                 ]
-            ])
+            ] : [:])
+            let backend = InMemoryPreferencesBackend(initialDomains)
             store = ShortcutStore(
                 backend: backend,
                 storage: CustomHotkeyStorage(fileURL: tempRoot.appendingPathComponent("hotkeys.json")),
                 backupDirectory: tempRoot.appendingPathComponent("Backups", isDirectory: true),
-                candidateDomains: { [] },
+                candidateDomains: { isScreenshots ? ["com.apple.Safari", "com.apple.finder"] : [] },
                 liveHotkeys: false,
                 activateSettings: { true }
             )
         } else {
-            store = ShortcutStore(liveHotkeys: !AppEnvironment.isRunningTests)
+            store = ShortcutStore(liveHotkeys: true)
         }
+        #else
+        store = ShortcutStore(liveHotkeys: !AppEnvironment.isRunningTests)
+        #endif
+        let ui = UIState()
         _store = State(initialValue: store)
+        _ui = State(initialValue: ui)
         AppDelegate.store = store
+        AppDelegate.ui = ui
     }
 
     var body: some Scene {
@@ -85,23 +127,7 @@ struct ShortcutManagerApp: App {
         }
         .defaultSize(width: 1150, height: 720)
         .commands {
-            CommandGroup(replacing: .newItem) {
-                Button("New Custom Hotkey…") { ui.presentedSheet = .newCustomHotkey }
-                    .keyboardShortcut("n")
-                Button("New App Menu Shortcut…") { ui.presentedSheet = .newAppMenuShortcut(domain: nil) }
-                    .keyboardShortcut("n", modifiers: [.command, .shift])
-            }
-            CommandGroup(after: .newItem) {
-                Divider()
-                Button("Import Profile…") { ProfileFilePanels.importProfile(ui: ui) }
-                    .keyboardShortcut("o")
-                Button("Export Profile…") { ui.presentedSheet = .exportProfile }
-                    .keyboardShortcut("e", modifiers: [.command, .shift])
-            }
-            CommandGroup(after: .toolbar) {
-                Button("Reload Shortcuts") { Task { await store.reloadAll() } }
-                    .keyboardShortcut("r")
-            }
+            ShortcutCommands(store: store, ui: ui)
         }
 
         MenuBarExtra("Shortcut Manager", image: activeIconVariant.menuBarImageName, isInserted: $showMenuBarIcon) {
@@ -115,6 +141,49 @@ struct ShortcutManagerApp: App {
             SettingsView()
                 .environment(store)
                 .environment(ui)
+        }
+    }
+}
+
+private struct ShortcutCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
+    let store: ShortcutStore
+    let ui: UIState
+
+    private func ensureMainWindow() {
+        openWindow(id: "main")
+        AppDelegate.showMainWindow()
+    }
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Custom Hotkey…") {
+                ensureMainWindow()
+                ui.presentedSheet = .newCustomHotkey
+            }
+            .keyboardShortcut("n")
+            Button("New App Menu Shortcut…") {
+                ensureMainWindow()
+                ui.presentedSheet = .newAppMenuShortcut(domain: nil)
+            }
+            .keyboardShortcut("n", modifiers: [.command, .shift])
+        }
+        CommandGroup(after: .newItem) {
+            Divider()
+            Button("Import Profile…") {
+                ensureMainWindow()
+                ProfileFilePanels.importProfile(ui: ui)
+            }
+            .keyboardShortcut("o")
+            Button("Export Profile…") {
+                ensureMainWindow()
+                ui.presentedSheet = .exportProfile
+            }
+            .keyboardShortcut("e", modifiers: [.command, .shift])
+        }
+        CommandGroup(after: .toolbar) {
+            Button("Reload Shortcuts") { Task { await store.reloadAll() } }
+                .keyboardShortcut("r")
         }
     }
 }

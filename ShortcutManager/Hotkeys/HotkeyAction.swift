@@ -32,7 +32,7 @@ struct HotkeyAction: Codable, Hashable, Sendable {
     var value: String
 
     var isExecutableScript: Bool {
-        kind == .shellScript || kind == .appleScript
+        kind == .shellScript || kind == .appleScript || kind == .runShortcut
     }
 
     var summary: String {

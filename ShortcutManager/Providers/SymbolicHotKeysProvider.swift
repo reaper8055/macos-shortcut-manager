@@ -33,7 +33,9 @@ struct SymbolicHotKeysProvider: Sendable {
                 title: SymbolicHotKeysCatalog.name(for: id),
                 category: SymbolicHotKeysCatalog.category(for: id),
                 combo: info?.defaultCombo,
-                isEnabled: (stored?["enabled"] as? Bool) ?? (info?.defaultEnabled ?? false),
+                isEnabled: (stored?["enabled"] as? Bool)
+                    ?? (stored?["enabled"] as? NSNumber)?.boolValue
+                    ?? (info?.defaultEnabled ?? false),
                 isCustomized: stored != nil,
                 defaultCombo: info?.defaultCombo
             )
@@ -53,12 +55,20 @@ struct SymbolicHotKeysProvider: Sendable {
 
     /// Sets the key combo (nil = no key) and enabled state for `id`.
     func setShortcut(id: Int, combo: KeyCombo?, enabled: Bool, layout: KeyboardLayout) {
+        setShortcuts([(id: id, combo: combo, enabled: enabled)], layout: layout)
+    }
+
+    /// Sets key combos and enabled states in a single batched write & synchronize.
+    func setShortcuts(_ updates: [(id: Int, combo: KeyCombo?, enabled: Bool)], layout: KeyboardLayout) {
+        guard !updates.isEmpty else { return }
         var all = rawHotKeys()
-        var item = all[String(id)] as? [String: Any] ?? [:]
-        item["enabled"] = enabled
-        let params = combo?.symbolicParameters(layout: layout) ?? [KeyCombo.noKey, KeyCombo.noKey, 0]
-        item["value"] = ["type": "standard", "parameters": params] as [String: Any]
-        all[String(id)] = item
+        for update in updates {
+            var item = all[String(update.id)] as? [String: Any] ?? [:]
+            item["enabled"] = update.enabled
+            let params = update.combo?.symbolicParameters(layout: layout) ?? [KeyCombo.noKey, KeyCombo.noKey, 0]
+            item["value"] = ["type": "standard", "parameters": params] as [String: Any]
+            all[String(update.id)] = item
+        }
         write(all)
     }
 
@@ -67,7 +77,8 @@ struct SymbolicHotKeysProvider: Sendable {
         var all = rawHotKeys()
         var item = all[String(id)] as? [String: Any] ?? [:]
         item["enabled"] = enabled
-        if item["value"] == nil, let params = SymbolicHotKeysCatalog.byID[id]?.defaultParameters {
+        if item["value"] == nil {
+            let params = SymbolicHotKeysCatalog.byID[id]?.defaultParameters ?? [KeyCombo.noKey, KeyCombo.noKey, 0]
             item["value"] = ["type": "standard", "parameters": params] as [String: Any]
         }
         all[String(id)] = item

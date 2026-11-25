@@ -16,6 +16,19 @@ struct BackupManager: Sendable {
     let directory: URL
     let symbolic: SymbolicHotKeysProvider
     let appMenus: AppMenuShortcutsProvider
+    let customStorage: CustomHotkeyStorage?
+
+    init(
+        directory: URL,
+        symbolic: SymbolicHotKeysProvider,
+        appMenus: AppMenuShortcutsProvider,
+        customStorage: CustomHotkeyStorage? = nil
+    ) {
+        self.directory = directory
+        self.symbolic = symbolic
+        self.appMenus = appMenus
+        self.customStorage = customStorage
+    }
 
     static var defaultDirectory: URL { CustomHotkeyStorage.defaultDirectory.appendingPathComponent("Backups", isDirectory: true) }
     static let fileName = "backup.plist"
@@ -41,7 +54,10 @@ struct BackupManager: Sendable {
         .sorted { $0.createdAt > $1.createdAt }
     }
 
-    var hasAnyBackup: Bool { !list().isEmpty }
+    var hasAnyBackup: Bool {
+        guard let dirs = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return false }
+        return dirs.contains { Self.readPlist($0.appendingPathComponent(Self.fileName)) != nil }
+    }
 
     // MARK: Snapshot
 
@@ -59,6 +75,9 @@ struct BackupManager: Sendable {
         if !hotkeys.isEmpty { dict["symbolicHotKeys"] = hotkeys }
         dict["appMenus"] = appMenus.allShortcuts()
         dict["customMenuApps"] = appMenus.registeredDomains()
+        if let customStorage, let customData = try? JSONEncoder().encode(customStorage.load()) {
+            dict["customHotkeysData"] = customData
+        }
 
         let fm = FileManager.default
         let formatter = DateFormatter()
@@ -84,12 +103,25 @@ struct BackupManager: Sendable {
 
     /// Writes the snapshot back exactly: keys added since are removed. Caller must re-activate settings.
     func restore(_ backup: Backup) throws {
-        guard let dict = Self.readPlist(backup.url.appendingPathComponent(Self.fileName)) else {
+        guard let dict = Self.readPlist(backup.url.appendingPathComponent(Self.fileName)),
+              let version = dict["version"] as? Int, version == 1,
+              let saved = dict["appMenus"] as? [String: [String: String]] else {
             throw BackupError.unreadable(backup.id)
         }
+        if let rawSym = dict["symbolicHotKeys"], !(rawSym is [String: Any]) {
+            throw BackupError.unreadable(backup.id)
+        }
+        var decodedCustom: [CustomHotkey]?
+        if let rawCustom = dict["customHotkeysData"] {
+            guard let data = rawCustom as? Data,
+                  let decoded = try? JSONDecoder().decode([CustomHotkey].self, from: data) else {
+                throw BackupError.unreadable(backup.id)
+            }
+            decodedCustom = decoded
+        }
+
         symbolic.replaceAll(dict["symbolicHotKeys"] as? [String: Any])
 
-        let saved = dict["appMenus"] as? [String: [String: String]] ?? [:]
         let current = appMenus.allShortcuts()
         for domain in Set(saved.keys).union(current.keys) {
             appMenus.replace(domain: domain, with: saved[domain])
@@ -98,6 +130,9 @@ struct BackupManager: Sendable {
             appMenus.backend.setValue(list.isEmpty ? nil : list, forKey: AppMenuShortcutsProvider.customMenuAppsKey,
                                       domain: PreferenceDomains.universalAccess)
             appMenus.backend.synchronize(domain: PreferenceDomains.universalAccess)
+        }
+        if let customStorage, let decodedCustom {
+            try customStorage.save(decodedCustom)
         }
     }
 

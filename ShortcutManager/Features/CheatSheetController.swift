@@ -12,6 +12,7 @@ final class CheatSheetController {
     private var localFlagsMonitor: Any?
     private var localKeyDownMonitor: Any?
     private var holdTask: Task<Void, Never>?
+    private var holdGeneration: UInt64 = 0
     private var panel: NSPanel?
     private var isShowing = false
     private var isPreviewMode = false
@@ -33,8 +34,15 @@ final class CheatSheetController {
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             Task { @MainActor in self?.handleFlagsChanged(flags) }
         }
-        keyDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] _ in
-            Task { @MainActor in self?.cancelOrDismiss() }
+        keyDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let keyCode = event.keyCode
+            Task { @MainActor in
+                if self?.isPreviewMode == true && keyCode == 53 {
+                    self?.dismiss()
+                } else {
+                    self?.cancelOrDismiss()
+                }
+            }
         }
         localFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -56,6 +64,10 @@ final class CheatSheetController {
 
     private func handleFlagsChanged(_ flags: NSEvent.ModifierFlags) {
         if isPreviewMode { return }
+        if AppDelegate.store?.isRecording == true {
+            cancelOrDismiss()
+            return
+        }
         guard isEnabled else {
             cancelOrDismiss()
             return
@@ -63,7 +75,14 @@ final class CheatSheetController {
         if flags == .command {
             guard holdTask == nil && !isShowing else { return }
             let duration = holdDuration
+            holdGeneration &+= 1
+            let generation = holdGeneration
             holdTask = Task { @MainActor [weak self] in
+                defer {
+                    if self?.holdGeneration == generation {
+                        self?.holdTask = nil
+                    }
+                }
                 try? await Task.sleep(for: .seconds(duration))
                 guard !Task.isCancelled else { return }
                 await self?.showForFrontmostApp()
@@ -227,7 +246,7 @@ final class CheatSheetController {
     }
 }
 
-private struct CheatSheetView: View {
+struct CheatSheetView: View {
     let appName: String
     let appIcon: NSImage?
     let items: [MenuItemInfo]
@@ -271,6 +290,7 @@ private struct CheatSheetView: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Close cheat sheet")
             }
             .padding(.bottom, 4)
 

@@ -77,7 +77,15 @@ struct CustomHotkeyDetailView: View {
             }
         }
         .onAppear { sync() }
-        .onChange(of: hotkeyID) { _, _ in sync() }
+        .onChange(of: hotkeyID) { _, _ in
+            store.lastActionMessage = nil
+            sync()
+        }
+        .onChange(of: current?.isEnabled) { _, newValue in
+            if let newValue, draft.isEnabled != newValue {
+                draft.isEnabled = newValue
+            }
+        }
         .task {
             shortcutsList = await ActionRunner.listShortcuts()
         }
@@ -148,7 +156,8 @@ struct CustomHotkeyFormFields: View {
                     combo: $hotkey.combo,
                     conflictScope: nil,
                     excludingEntryID: excludingEntryID,
-                    requireModifier: true
+                    requireModifier: true,
+                    allowFunctionModifier: false
                 )
             }
 
@@ -157,20 +166,25 @@ struct CustomHotkeyFormFields: View {
                     Label(kind.label, systemImage: kind.systemImage).tag(kind)
                 }
             }
-            .onChange(of: hotkey.action.kind) { _, newKind in
+            .onChange(of: hotkey.action.kind) { oldKind, newKind in
+                guard oldKind != newKind else { return }
                 switch newKind {
                 case .launchApp:
-                    if hotkey.action.value.isEmpty { hotkey.action.value = store.installedApps.first?.bundleID ?? "com.apple.Finder" }
+                    if !store.installedApps.contains(where: { $0.bundleID == hotkey.action.value }) {
+                        hotkey.action.value = store.installedApps.first?.bundleID ?? "com.apple.finder"
+                    }
                 case .openURL:
-                    if !hotkey.action.value.contains("://") && !hotkey.action.value.hasPrefix("/") {
-                        hotkey.action.value = "https://"
+                    if !hotkey.action.value.contains("://") && !hotkey.action.value.hasPrefix("/") && !hotkey.action.value.hasPrefix("~") {
+                        hotkey.action.value = ""
                     }
                 case .runShortcut:
-                    if let first = shortcutsList.first, hotkey.action.value.isEmpty {
-                        hotkey.action.value = first
+                    if !shortcutsList.contains(hotkey.action.value) {
+                        hotkey.action.value = shortcutsList.first ?? ""
                     }
                 case .shellScript, .appleScript:
-                    break
+                    if oldKind != .shellScript && oldKind != .appleScript {
+                        hotkey.action.value = ""
+                    }
                 }
             }
 

@@ -3,16 +3,22 @@ import SwiftUI
 
 struct AppMenuShortcutDetailView: View {
     @Environment(ShortcutStore.self) private var store
+    @Environment(UIState.self) private var ui
     let entry: ShortcutEntry
 
     @State private var menuTitle: String = ""
     @State private var combo: KeyCombo?
+    @State private var useFullPath = false
     @State private var isRelaunching = false
     @State private var showMenuPicker = false
 
     private var domainAndTitle: (domain: String, title: String)? {
         if case .appMenu(let d, let t) = entry.source { return (d, t) }
         return nil
+    }
+
+    private var parsedMenuTitle: String {
+        AppMenuShortcutsProvider.parseUserInput(menuTitle, useFullPath: useFullPath)
     }
 
     var body: some View {
@@ -47,15 +53,19 @@ struct AppMenuShortcutDetailView: View {
                         }
 
                         LabeledContent("Menu Title") {
-                            HStack {
-                                TextField("Exact menu item title", text: $menuTitle)
-                                    .textFieldStyle(.roundedBorder)
-                                if info.domain != PreferenceDomains.global,
-                                   AppRelauncher.isRunning(info.domain) {
-                                    Button("Pick from Running App…") {
-                                        showMenuPicker = true
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    TextField(useFullPath ? "File>Export>PDF…" : "Exact menu item title", text: $menuTitle)
+                                        .textFieldStyle(.roundedBorder)
+                                    if info.domain != PreferenceDomains.global,
+                                       AppRelauncher.isRunning(info.domain) {
+                                        Button("Pick from Running App…") {
+                                            showMenuPicker = true
+                                        }
                                     }
                                 }
+                                Toggle("Use nested path separated by '>' (e.g. File>Export…)", isOn: $useFullPath)
+                                    .font(.caption)
                             }
                         }
 
@@ -64,24 +74,29 @@ struct AppMenuShortcutDetailView: View {
                                 combo: $combo,
                                 conflictScope: info.domain == PreferenceDomains.global ? nil : info.domain,
                                 excludingEntryID: entry.id,
-                                requireModifier: false
+                                requireModifier: false,
+                                allowFunctionModifier: false
                             )
                         }
 
                         HStack {
                             Button("Save Changes") {
                                 guard let combo else { return }
+                                let storedTitle = parsedMenuTitle
+                                guard !storedTitle.isEmpty else { return }
                                 Task {
-                                    _ = await store.setAppMenuShortcut(
+                                    if await store.setAppMenuShortcut(
                                         domain: info.domain,
-                                        menuTitle: menuTitle,
+                                        menuTitle: storedTitle,
                                         combo: combo,
                                         replacing: info.title
-                                    )
+                                    ) {
+                                        ui.selectedEntryID = "menu.\(info.domain).\(storedTitle)"
+                                    }
                                 }
                             }
                             .buttonStyle(.borderedProminent)
-                            .disabled(combo == nil || menuTitle.trimmingCharacters(in: .whitespaces).isEmpty)
+                            .disabled(combo == nil || parsedMenuTitle.isEmpty)
 
                             if info.domain != PreferenceDomains.global && AppRelauncher.isRunning(info.domain) {
                                 Button {
@@ -103,7 +118,7 @@ struct AppMenuShortcutDetailView: View {
                 .padding(20)
                 .sheet(isPresented: $showMenuPicker) {
                     RunningAppMenuPickerSheet(bundleID: info.domain) { pickedTitle in
-                        menuTitle = pickedTitle
+                        (menuTitle, useFullPath) = AppMenuShortcutsProvider.editablePath(pickedTitle)
                     }
                 }
             }
@@ -114,7 +129,7 @@ struct AppMenuShortcutDetailView: View {
 
     private func sync() {
         if case .appMenu(_, let rawTitle) = entry.source {
-            menuTitle = rawTitle
+            (menuTitle, useFullPath) = AppMenuShortcutsProvider.editablePath(rawTitle)
         }
         combo = entry.combo
     }
@@ -132,6 +147,11 @@ struct NewAppMenuShortcutSheet: View {
     @State private var combo: KeyCombo?
     @State private var useFullPath = false
     @State private var showMenuPicker = false
+    @State private var errorMessage: String?
+
+    private var parsedMenuTitle: String {
+        AppMenuShortcutsProvider.parseUserInput(menuTitle, useFullPath: useFullPath)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -169,32 +189,42 @@ struct NewAppMenuShortcutSheet: View {
                         combo: $combo,
                         conflictScope: selectedDomain == PreferenceDomains.global ? nil : selectedDomain,
                         excludingEntryID: nil,
-                        requireModifier: false
+                        requireModifier: false,
+                        allowFunctionModifier: false
                     )
                 }
             }
             .formStyle(.grouped)
 
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
+                Button("Cancel", role: .cancel) {
+                    store.lastError = nil
+                    dismiss()
+                }
                 Button("Add Shortcut") {
                     guard let combo else { return }
-                    let storedTitle: String
-                    if useFullPath && menuTitle.contains(">") {
-                        let parts = menuTitle.split(separator: ">").map { $0.trimmingCharacters(in: .whitespaces) }
-                        storedTitle = AppMenuShortcutsProvider.storedTitle(path: parts)
-                    } else {
-                        storedTitle = menuTitle.trimmingCharacters(in: .whitespaces)
-                    }
+                    let storedTitle = parsedMenuTitle
+                    guard !storedTitle.isEmpty else { return }
+                    errorMessage = nil
                     Task {
                         if await store.setAppMenuShortcut(domain: selectedDomain, menuTitle: storedTitle, combo: combo) {
+                            store.lastError = nil
                             dismiss()
+                        } else {
+                            errorMessage = store.lastError
+                            store.lastError = nil
                         }
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(combo == nil || menuTitle.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(combo == nil || parsedMenuTitle.isEmpty)
             }
         }
         .padding(20)
@@ -204,8 +234,7 @@ struct NewAppMenuShortcutSheet: View {
         }
         .sheet(isPresented: $showMenuPicker) {
             RunningAppMenuPickerSheet(bundleID: selectedDomain) { pickedTitle in
-                useFullPath = false
-                menuTitle = pickedTitle
+                (menuTitle, useFullPath) = AppMenuShortcutsProvider.editablePath(pickedTitle)
             }
         }
     }

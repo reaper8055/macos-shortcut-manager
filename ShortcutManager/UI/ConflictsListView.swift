@@ -4,6 +4,14 @@ struct ConflictsListView: View {
     @Environment(ShortcutStore.self) private var store
     @Environment(UIState.self) private var ui
 
+    private var filteredGroups: [ConflictGroup] {
+        let q = ui.searchText.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty || ui.comboFilter != nil else { return store.conflictGroups }
+        return store.conflictGroups.filter { group in
+            group.entries.contains { $0.matches(query: q, comboFilter: ui.comboFilter) }
+        }
+    }
+
     var body: some View {
         @Bindable var ui = ui
         if store.conflictGroups.isEmpty {
@@ -12,9 +20,11 @@ struct ConflictsListView: View {
                 systemImage: "checkmark.seal.fill",
                 description: Text("Every enabled shortcut has a unique key combination within its scope.")
             )
+        } else if filteredGroups.isEmpty {
+            ContentUnavailableView.search(text: ui.searchText)
         } else {
             List(selection: $ui.selectedEntryID) {
-                ForEach(store.conflictGroups) { group in
+                ForEach(filteredGroups) { group in
                     Section {
                         ForEach(group.entries) { entry in
                             HStack {

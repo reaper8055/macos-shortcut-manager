@@ -5,6 +5,7 @@ struct MenuBarView: View {
     @Environment(ShortcutStore.self) private var store
     @Environment(UIState.self) private var ui
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     @AppStorage(AppSettingsKey.iconVariant) private var iconVariantRaw = AppIconVariant.optionA.rawValue
     @State private var query = ""
@@ -111,8 +112,11 @@ struct MenuBarView: View {
                     openMainWindow(selecting: nil)
                 }
                 Spacer()
-                SettingsLink {
-                    Text("Settings…")
+                Button("Settings…") {
+                    NSApp.setActivationPolicy(.regular)
+                    AppDelegate.applyApplicationIcon(variant: activeVariant)
+                    openSettings()
+                    NSApp.activate()
                 }
                 Button("Quit") {
                     NSApplication.shared.terminate(nil)
@@ -124,7 +128,12 @@ struct MenuBarView: View {
     }
 
     private func openMainWindow(selecting id: String?) {
-        if let id { ui.selectedEntryID = id }
+        if let id {
+            ui.sidebar = .all
+            ui.searchText = ""
+            ui.comboFilter = nil
+            ui.selectedEntryID = id
+        }
         NSApp.setActivationPolicy(.regular)
         AppDelegate.applyApplicationIcon(variant: activeVariant)
         openWindow(id: "main")

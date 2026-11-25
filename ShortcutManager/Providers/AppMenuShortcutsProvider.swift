@@ -78,6 +78,25 @@ struct AppMenuShortcutsProvider: Sendable {
         path.count <= 1 ? (path.first ?? "") : pathSeparator + path.joined(separator: pathSeparator)
     }
 
+    /// Converts raw stored title ("\u{1b}File\u{1b}Export…") into editable ">"-delimited form.
+    static func editablePath(_ raw: String) -> (text: String, isNested: Bool) {
+        guard raw.hasPrefix(pathSeparator) else { return (raw, false) }
+        let joined = raw.split(separator: Character(pathSeparator)).joined(separator: ">")
+        return (joined, true)
+    }
+
+    /// Parses user input from the editor into the raw NSUserKeyEquivalents key. Returns "" if empty/invalid.
+    static func parseUserInput(_ input: String, useFullPath: Bool) -> String {
+        if useFullPath && input.contains(">") {
+            let parts = input.split(separator: ">")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            guard !parts.isEmpty else { return "" }
+            return storedTitle(path: parts)
+        }
+        return input.trimmingCharacters(in: .whitespaces)
+    }
+
     // MARK: Write
 
     func set(menuTitle: String, combo: KeyCombo, domain: String, layout: KeyboardLayout) throws {

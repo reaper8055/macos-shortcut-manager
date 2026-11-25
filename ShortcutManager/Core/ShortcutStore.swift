@@ -31,9 +31,24 @@ final class ShortcutStore {
         }
     }
 
-    /// While the shortcut recorder is active, custom hotkeys are suspended so they can be re-recorded.
+    /// While any shortcut recorder is active, custom hotkeys are suspended so they can be re-recorded.
+    private(set) var activeRecorderID: UUID?
     var isRecording = false {
-        didSet { if oldValue != isRecording { registerHotkeys() } }
+        didSet {
+            if !isRecording { activeRecorderID = nil }
+            if oldValue != isRecording { registerHotkeys() }
+        }
+    }
+
+    func beginRecording(_ id: UUID) {
+        activeRecorderID = id
+        if !isRecording { isRecording = true }
+    }
+
+    func endRecording(_ id: UUID) {
+        guard activeRecorderID == id else { return }
+        activeRecorderID = nil
+        if isRecording { isRecording = false }
     }
 
     // MARK: Dependencies
@@ -46,6 +61,7 @@ final class ShortcutStore {
     private let liveHotkeys: Bool
     private let activateSettings: @MainActor () async -> Bool
     private var hotkeyTokens: [UInt32] = []
+    private var appMenuReloadGeneration: UInt64 = 0
 
     init(backend: PreferencesBackend = CFPreferencesBackend.shared,
          storage: CustomHotkeyStorage = .default,
@@ -57,7 +73,12 @@ final class ShortcutStore {
         self.symbolic = SymbolicHotKeysProvider(backend: backend)
         self.appMenus = AppMenuShortcutsProvider(backend: backend, candidateDomains: candidateDomains)
         self.storage = storage
-        self.backupManager = BackupManager(directory: backupDirectory, symbolic: symbolic, appMenus: appMenus)
+        self.backupManager = BackupManager(
+            directory: backupDirectory,
+            symbolic: symbolic,
+            appMenus: appMenus,
+            customStorage: storage
+        )
         self.liveHotkeys = liveHotkeys
         self.activateSettings = activateSettings
     }
@@ -114,12 +135,15 @@ final class ShortcutStore {
     }
 
     func reloadAppMenus() async {
+        appMenuReloadGeneration &+= 1
+        let generation = appMenuReloadGeneration
         isLoadingAppMenus = true
         let provider = appMenus
         let layout = KeyboardLayout.shared
         let entries = await Task.detached(priority: .userInitiated) {
             provider.loadEntries(layout: layout, appName: InstalledApps.displayName(for:))
         }.value
+        guard generation == appMenuReloadGeneration else { return }
         appMenuEntries = entries
         isLoadingAppMenus = false
         recomputeConflicts()
@@ -177,10 +201,11 @@ final class ShortcutStore {
 
     /// Adds or updates an app menu shortcut. If `oldTitle` differs, the old entry is removed.
     func setAppMenuShortcut(domain: String, menuTitle: String, combo: KeyCombo, replacing oldTitle: String? = nil) async -> Bool {
+        let trimmedTitle = menuTitle.trimmingCharacters(in: .whitespaces)
         guard prepareForWrite() else { return false }
         do {
-            try appMenus.set(menuTitle: menuTitle, combo: combo, domain: domain, layout: KeyboardLayout.shared)
-            if let oldTitle, oldTitle != menuTitle { appMenus.remove(menuTitle: oldTitle, domain: domain) }
+            try appMenus.set(menuTitle: trimmedTitle, combo: combo, domain: domain, layout: KeyboardLayout.shared)
+            if let oldTitle, oldTitle != trimmedTitle { appMenus.remove(menuTitle: oldTitle, domain: domain) }
         } catch {
             lastError = error.localizedDescription
             return false
@@ -197,14 +222,20 @@ final class ShortcutStore {
 
     // MARK: Custom hotkeys
 
+    private func normalizedCustomHotkey(_ hotkey: CustomHotkey) -> CustomHotkey {
+        var copy = hotkey
+        copy.combo?.modifiers.remove(.function)
+        return copy
+    }
+
     func addCustomHotkey(_ hotkey: CustomHotkey) {
-        customHotkeys.append(hotkey)
+        customHotkeys.append(normalizedCustomHotkey(hotkey))
         persistCustomHotkeys()
     }
 
     func updateCustomHotkey(_ hotkey: CustomHotkey) {
         guard let i = customHotkeys.firstIndex(where: { $0.id == hotkey.id }) else { return }
-        customHotkeys[i] = hotkey
+        customHotkeys[i] = normalizedCustomHotkey(hotkey)
         persistCustomHotkeys()
     }
 
@@ -214,7 +245,8 @@ final class ShortcutStore {
     }
 
     func upsertCustomHotkeys(_ items: [CustomHotkey]) {
-        for item in items {
+        for rawItem in items {
+            let item = normalizedCustomHotkey(rawItem)
             if let i = customHotkeys.firstIndex(where: { $0.id == item.id }) {
                 customHotkeys[i] = item
             } else {
@@ -277,7 +309,11 @@ final class ShortcutStore {
             try backupManager.restore(backup)
         } catch {
             lastError = error.localizedDescription
+            refreshBackups()
+            return
         }
+        customHotkeys = storage.load()
+        registerHotkeys()
         refreshBackups()
         applySystemChanges()
         await reloadAppMenus()

@@ -83,13 +83,23 @@ extension ShortcutStore {
         refreshBackups()
 
         let layout = KeyboardLayout.shared
-        for item in profile.system ?? [] {
-            symbolic.setShortcut(id: item.id, combo: item.combo, enabled: item.enabled, layout: layout)
+        if let sys = profile.system, !sys.isEmpty {
+            symbolic.setShortcuts(sys.map { ($0.id, $0.combo, $0.enabled) }, layout: layout)
         }
         for (domain, items) in Dictionary(grouping: profile.appMenus ?? [], by: \.domain) {
             var dict = appMenus.shortcuts(in: domain)
-            for item in items { dict[item.menuTitle] = item.keyEquivalent }
-            appMenus.replace(domain: domain, with: dict)
+            var didChange = false
+            for item in items {
+                let title = item.menuTitle.trimmingCharacters(in: .whitespaces)
+                guard !title.isEmpty, KeyCombo(userKeyEquivalent: item.keyEquivalent, layout: layout) != nil else {
+                    continue
+                }
+                dict[title] = item.keyEquivalent
+                didChange = true
+            }
+            if didChange {
+                appMenus.replace(domain: domain, with: dict)
+            }
         }
         if let custom = profile.custom {
             let sanitized = custom.map { item -> CustomHotkey in

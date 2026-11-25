@@ -2,6 +2,8 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var store: ShortcutStore?
+    @MainActor static var ui: UIState?
+    @MainActor static var tempTestDirectory: URL?
 
     private var observers: [NSObjectProtocol] = []
 
@@ -22,11 +24,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         observers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { AppDelegate.updateActivationPolicy() }
         })
-        // Keep key names correct when the user switches keyboard layout.
+        observers.append(center.addObserver(forName: NSWindow.didMiniaturizeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { AppDelegate.updateActivationPolicy() }
+        })
+        observers.append(center.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { AppDelegate.updateActivationPolicy() }
+        })
+        // Keep key names and parsed app menu shortcuts updated when the keyboard layout changes.
         observers.append(center.addObserver(forName: NSTextInputContext.keyboardSelectionDidChangeNotification,
                                             object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { KeyboardLayout.refreshShared() }
+            MainActor.assumeIsolated {
+                KeyboardLayout.refreshShared()
+                AppDelegate.store?.reloadSystem()
+                if let store = AppDelegate.store {
+                    Task { await store.reloadAppMenus() }
+                }
+            }
         })
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let dir = Self.tempTestDirectory {
+            try? FileManager.default.removeItem(at: dir)
+            Self.tempTestDirectory = nil
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -36,13 +57,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// Shows a Dock icon only while a regular window is open (if the user enabled that behaviour).
+    /// Shows a Dock icon only while a regular window is open (if the user enabled that behaviour and the menu bar icon is visible).
     @MainActor static func updateActivationPolicy() {
         let hasWindow = NSApp.windows.contains { w in
-            w.isVisible && !(w is NSPanel) && w.styleMask.contains(.titled) && w.level == .normal
+            (w.isVisible || w.isMiniaturized) && !(w is NSPanel) && w.styleMask.contains(.titled) && w.level == .normal
         }
         let hide = UserDefaults.standard.bool(forKey: AppSettingsKey.hideDockIconWhenClosed)
-        let policy: NSApplication.ActivationPolicy = (hasWindow || !hide) ? .regular : .accessory
+        let showMenuBar = UserDefaults.standard.object(forKey: AppSettingsKey.showMenuBarIcon) as? Bool ?? true
+        let policy: NSApplication.ActivationPolicy = (hasWindow || !hide || !showMenuBar) ? .regular : .accessory
         if NSApp.activationPolicy() != policy {
             NSApp.setActivationPolicy(policy)
             if policy == .regular { applyApplicationIcon() }

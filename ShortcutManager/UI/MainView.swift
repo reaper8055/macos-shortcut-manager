@@ -3,6 +3,7 @@ import SwiftUI
 struct MainView: View {
     @Environment(ShortcutStore.self) private var store
     @Environment(UIState.self) private var ui
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     private var filteredEntries: [ShortcutEntry] {
         let base: [ShortcutEntry]
@@ -33,7 +34,7 @@ struct MainView: View {
         @Bindable var ui = ui
         @Bindable var store = store
 
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 210, ideal: 240)
         } content: {
@@ -104,7 +105,7 @@ struct MainView: View {
             }
         }
         .alert("Shortcut Manager", isPresented: Binding(
-            get: { store.lastError != nil },
+            get: { store.lastError != nil && ui.presentedSheet == nil },
             set: { if !$0 { store.lastError = nil } }
         )) {
             Button("OK", role: .cancel) { store.lastError = nil }
@@ -197,6 +198,7 @@ struct MainView: View {
                     set: { newValue in toggleEnabled(entry, to: newValue) }
                 ))
                 .labelsHidden()
+                .accessibilityLabel("Enable \(entry.title)")
                 .disabled(isToggleDisabled(for: entry))
             }
             .width(48)

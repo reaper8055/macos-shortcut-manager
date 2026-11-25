@@ -5,7 +5,6 @@ struct SystemShortcutDetailView: View {
     let entry: ShortcutEntry
 
     @State private var combo: KeyCombo?
-    @State private var isEnabled: Bool = true
 
     private var systemID: Int? {
         if case .system(let id) = entry.source { return id }
@@ -44,10 +43,13 @@ struct SystemShortcutDetailView: View {
                         .foregroundStyle(.secondary)
                 } else if let id = systemID {
                     Form {
-                        Toggle("Enabled", isOn: $isEnabled)
-                            .onChange(of: isEnabled) { _, newValue in
+                        Toggle("Enabled", isOn: Binding(
+                            get: { entry.isEnabled },
+                            set: { newValue in
+                                guard newValue != entry.isEnabled else { return }
                                 store.setSystemEnabled(id: id, enabled: newValue)
                             }
+                        ))
 
                         LabeledContent("Key Combination") {
                             ShortcutRecorderView(
@@ -56,7 +58,7 @@ struct SystemShortcutDetailView: View {
                                 excludingEntryID: entry.id,
                                 requireModifier: false
                             ) { newCombo in
-                                store.setSystemShortcut(id: id, combo: newCombo, enabled: isEnabled)
+                                store.setSystemShortcut(id: id, combo: newCombo, enabled: entry.isEnabled)
                             }
                         }
 
@@ -90,6 +92,5 @@ struct SystemShortcutDetailView: View {
 
     private func syncFromEntry() {
         combo = entry.combo
-        isEnabled = entry.isEnabled
     }
 }

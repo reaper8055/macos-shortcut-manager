@@ -8,10 +8,12 @@ final class HotKeyCenter {
     static let shared = HotKeyCenter()
 
     enum RegistrationError: LocalizedError {
+        case invalidCombo
         case alreadyTaken
         case failed(OSStatus)
         var errorDescription: String? {
             switch self {
+            case .invalidCombo: "Global hotkeys must include ⌘, ⌥, or ⌃ (or use F1–F20)."
             case .alreadyTaken: "Another app has already registered this hotkey."
             case .failed(let status): "macOS refused to register this hotkey (error \(status))."
             }
@@ -34,6 +36,9 @@ final class HotKeyCenter {
             let status = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
                                            nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID)
             guard status == noErr else { return status }
+            guard hotKeyID.signature == HotKeyCenter.signature else {
+                return OSStatus(eventNotHandledErr)
+            }
             let id = hotKeyID.id
             // Carbon delivers application events on the main thread.
             MainActor.assumeIsolated { HotKeyCenter.shared.fire(id) }
@@ -43,11 +48,16 @@ final class HotKeyCenter {
 
     /// Registers `combo` and returns a token used to unregister it.
     func register(_ combo: KeyCombo, handler: @escaping () -> Void) throws -> UInt32 {
+        var normalized = combo
+        normalized.modifiers.remove(.function)
+        guard normalized.isValidHotkey else {
+            throw RegistrationError.invalidCombo
+        }
         installHandlerIfNeeded()
         let id = nextID
         nextID += 1
         var ref: EventHotKeyRef?
-        let status = RegisterEventHotKey(UInt32(combo.keyCode), combo.modifiers.carbonFlags,
+        let status = RegisterEventHotKey(UInt32(normalized.keyCode), normalized.modifiers.carbonFlags,
                                          EventHotKeyID(signature: Self.signature, id: id),
                                          GetApplicationEventTarget(), 0, &ref)
         guard status == noErr, let ref else {

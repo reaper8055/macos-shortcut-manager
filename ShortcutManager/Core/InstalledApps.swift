@@ -36,10 +36,14 @@ enum InstalledApps {
         return result.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
+    static func stripAppSuffix(_ name: String) -> String {
+        name.hasSuffix(".app") ? String(name.dropLast(4)) : name
+    }
+
     static func displayName(for bundleID: String) -> String {
         if bundleID == PreferenceDomains.global { return "All Applications" }
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+            return stripAppSuffix(FileManager.default.displayName(atPath: url.path))
         }
         return bundleID
     }

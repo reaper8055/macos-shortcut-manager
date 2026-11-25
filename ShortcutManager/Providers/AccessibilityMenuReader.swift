@@ -61,7 +61,7 @@ enum AccessibilityMenuReader {
     private static func combo(of item: AXUIElement, layout: KeyboardLayout) -> KeyCombo? {
         let modsValue = copyInt(item, kAXMenuItemCmdModifiersAttribute) ?? 0
         let mods = Modifiers(axMenuModifiers: modsValue)
-        if let vk = copyInt(item, kAXMenuItemCmdVirtualKeyAttribute), vk > 0, vk < 0xFFFF {
+        if let vk = copyInt(item, kAXMenuItemCmdVirtualKeyAttribute), vk >= 0, vk < 0xFFFF {
             return KeyCombo(keyCode: UInt16(vk), modifiers: mods)
         }
         if let char = copyString(item, kAXMenuItemCmdCharAttribute), !char.isEmpty {

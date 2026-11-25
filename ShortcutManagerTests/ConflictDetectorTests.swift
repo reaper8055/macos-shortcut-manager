@@ -37,4 +37,52 @@ final class ConflictDetectorTests: XCTestCase {
         XCTAssertNil(groups.first?.scope)
         XCTAssertEqual(groups.first?.entries.count, 3)
     }
+
+    func testSameAppScopeCollisionsIgnoreDisabledAndRespectExcludingID() {
+        let combo = KeyCombo(keyCode: UInt16(kVK_ANSI_B), modifiers: [.command, .shift])
+
+        let safariOne = ShortcutEntry(
+            source: .appMenu(domain: "com.apple.Safari", menuTitle: "Show Bookmarks"),
+            title: "Show Bookmarks",
+            category: "Safari",
+            combo: combo,
+            isEnabled: true
+        )
+        let safariTwo = ShortcutEntry(
+            source: .appMenu(domain: "com.apple.Safari", menuTitle: "Show Favorites Bar"),
+            title: "Show Favorites Bar",
+            category: "Safari",
+            combo: combo,
+            isEnabled: true
+        )
+        let finderSameCombo = ShortcutEntry(
+            source: .appMenu(domain: "com.apple.finder", menuTitle: "Show Path Bar"),
+            title: "Show Path Bar",
+            category: "Finder",
+            combo: combo,
+            isEnabled: true
+        )
+        let disabledSystem = ShortcutEntry(
+            source: .system(id: 999),
+            title: "Disabled Action",
+            category: "System",
+            combo: combo,
+            isEnabled: false
+        )
+
+        let entries = [safariOne, safariTwo, finderSameCombo, disabledSystem]
+        let groups = ConflictDetector.detect(entries)
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups.first?.scope, "com.apple.Safari")
+        XCTAssertEqual(groups.first?.entries.map(\.id).sorted(), [safariOne.id, safariTwo.id].sorted())
+
+        // Excluding the entry being edited avoids self-conflict, while Finder in another scope does not clash
+        let liveConflicts = ConflictDetector.conflicts(
+            for: combo,
+            scope: "com.apple.Safari",
+            excluding: safariOne.id,
+            in: entries
+        )
+        XCTAssertEqual(liveConflicts.map(\.id), [safariTwo.id])
+    }
 }

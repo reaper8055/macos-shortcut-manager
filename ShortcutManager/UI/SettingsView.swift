@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var launchAtLoginError: String?
     @State private var accessibilityGranted = Permissions.accessibilityGranted
     @State private var confirmRestoreBackup: Backup?
+    @State private var presentedProfileSheet: PresentedSheet?
 
     private var activeVariant: AppIconVariant {
         AppIconVariant(rawValue: iconVariantRaw) ?? .optionA
@@ -39,6 +40,29 @@ struct SettingsView: View {
         }
         .padding(20)
         .frame(width: 540, height: 420)
+        .sheet(item: $presentedProfileSheet) { sheet in
+            switch sheet {
+            case .exportProfile:
+                ExportProfileSheet()
+                    .environment(store)
+            case .importProfile(let url):
+                ImportProfileSheet(fileURL: url)
+                    .environment(store)
+            case .newCustomHotkey, .newAppMenuShortcut:
+                EmptyView()
+            }
+        }
+        .alert("Shortcut Manager", isPresented: Binding(
+            get: {
+                let mainVisible = NSApp.windows.contains { $0.identifier?.rawValue.hasPrefix("main") == true && $0.isVisible }
+                return store.lastError != nil && presentedProfileSheet == nil && !mainVisible
+            },
+            set: { if !$0 { store.lastError = nil } }
+        )) {
+            Button("OK", role: .cancel) { store.lastError = nil }
+        } message: {
+            Text(store.lastError ?? "")
+        }
     }
 
     // MARK: Tabs
@@ -63,7 +87,12 @@ struct SettingsView: View {
                 }
 
                 Toggle("Show icon in menu bar", isOn: $showMenuBarIcon)
+                    .onChange(of: showMenuBarIcon) { _, newValue in
+                        if !newValue { hideDockIconWhenClosed = false }
+                        AppDelegate.updateActivationPolicy()
+                    }
                 Toggle("Hide Dock icon when main window is closed", isOn: $hideDockIconWhenClosed)
+                    .disabled(!showMenuBarIcon)
                     .onChange(of: hideDockIconWhenClosed) { _, _ in
                         AppDelegate.updateActivationPolicy()
                     }
@@ -109,6 +138,8 @@ struct SettingsView: View {
                             )
                         }
                         .buttonStyle(.plain)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
                 .padding(.vertical, 4)
@@ -157,8 +188,8 @@ struct SettingsView: View {
                     .font(.headline)
                 Spacer()
                 Button("Reveal in Finder") {
-                    try? FileManager.default.createDirectory(at: BackupManager.defaultDirectory, withIntermediateDirectories: true)
-                    NSWorkspace.shared.open(BackupManager.defaultDirectory)
+                    try? FileManager.default.createDirectory(at: store.backupManager.directory, withIntermediateDirectories: true)
+                    NSWorkspace.shared.open(store.backupManager.directory)
                 }
                 Button("Create Snapshot Now") {
                     store.createBackup(reason: "Manual snapshot")
@@ -221,6 +252,7 @@ struct SettingsView: View {
                         Image(systemName: "arrow.clockwise")
                     }
                     .help("Refresh status")
+                    .accessibilityLabel("Refresh Accessibility status")
                 }
             }
 
@@ -237,10 +269,12 @@ struct SettingsView: View {
             Section("Portable JSON Profiles") {
                 HStack {
                     Button("Export Profile…") {
-                        ui.presentedSheet = .exportProfile
+                        presentedProfileSheet = .exportProfile
                     }
                     Button("Import Profile…") {
-                        ProfileFilePanels.importProfile(ui: ui)
+                        if let url = ProfileFilePanels.chooseProfileURL() {
+                            presentedProfileSheet = .importProfile(url)
+                        }
                     }
                 }
                 Text("Profiles let you share or version-control your system shortcuts, app menu shortcuts, and custom hotkeys as a single JSON file.")

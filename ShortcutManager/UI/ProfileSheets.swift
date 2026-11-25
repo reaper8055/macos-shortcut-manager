@@ -4,12 +4,16 @@ import UniformTypeIdentifiers
 
 @MainActor
 enum ProfileFilePanels {
-    static func importProfile(ui: UIState) {
+    static func chooseProfileURL() -> URL? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         panel.message = "Select a Shortcut Manager profile (.json) to preview and import."
-        if panel.runModal() == .OK, let url = panel.url {
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    static func importProfile(ui: UIState) {
+        if let url = chooseProfileURL() {
             ui.presentedSheet = .importProfile(url)
         }
     }
@@ -111,11 +115,11 @@ struct ImportProfileSheet: View {
             } else {
                 if profile?.containsExecutableScripts == true {
                     VStack(alignment: .leading, spacing: 6) {
-                        Label("This profile contains custom hotkeys that run shell scripts or AppleScripts. Review the Details column carefully before importing.",
+                        Label("This profile contains custom hotkeys that run shell scripts, AppleScripts, or Shortcuts. Review the Details column carefully before importing.",
                               systemImage: "exclamationmark.shield.fill")
                             .font(.caption)
                             .foregroundStyle(.orange)
-                        Toggle("Import shell & AppleScript hotkeys as disabled (recommended)", isOn: $disableExecutableScripts)
+                        Toggle("Import script & Shortcut hotkeys as disabled (recommended)", isOn: $disableExecutableScripts)
                             .font(.caption)
                     }
                     .padding(10)
