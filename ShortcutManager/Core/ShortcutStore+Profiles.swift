@@ -43,76 +43,200 @@ extension ShortcutStore {
         }
 
         for item in profile.appMenus ?? [] {
-            let existing = appMenus.shortcuts(in: item.domain)[item.menuTitle]
-            let to = KeyCombo(userKeyEquivalent: item.keyEquivalent, layout: layout)?.display(layout: layout) ?? item.keyEquivalent
+            let trimmedDomain = item.domain.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedTitle = item.menuTitle.trimmingCharacters(in: .whitespaces)
+            let parsedCombo = KeyCombo(userKeyEquivalent: item.keyEquivalent, layout: layout)
+
+            if AppMenuShortcutsProvider.isProtectedDomain(trimmedDomain) {
+                changes.append(ProfileChange(
+                    kind: .skipped,
+                    section: trimmedDomain.isEmpty ? "App Menu" : trimmedDomain,
+                    title: AppMenuShortcutsProvider.displayTitle(item.menuTitle),
+                    from: nil,
+                    to: item.keyEquivalent,
+                    details: "Protected or invalid domain",
+                    warning: "Protected or invalid domain '\(trimmedDomain)' will be skipped."
+                ))
+                continue
+            }
+            if trimmedTitle.isEmpty || parsedCombo == nil {
+                let reason = trimmedTitle.isEmpty ? "Empty menu title" : "Unsupported key equivalent '\(item.keyEquivalent)'"
+                changes.append(ProfileChange(
+                    kind: .skipped,
+                    section: InstalledApps.displayName(for: trimmedDomain),
+                    title: item.menuTitle.isEmpty ? "(empty)" : AppMenuShortcutsProvider.displayTitle(item.menuTitle),
+                    from: nil,
+                    to: item.keyEquivalent,
+                    details: reason,
+                    warning: "\(reason) — entry will be skipped."
+                ))
+                continue
+            }
+
+            let existing = appMenus.shortcuts(in: trimmedDomain)[trimmedTitle]
+            let to = parsedCombo?.display(layout: layout) ?? item.keyEquivalent
             let from = existing.map { KeyCombo(userKeyEquivalent: $0, layout: layout)?.display(layout: layout) ?? $0 }
             let kind: ProfileChange.Kind = existing == nil ? .add : (existing == item.keyEquivalent ? .unchanged : .change)
             changes.append(ProfileChange(
                 kind: kind,
-                section: InstalledApps.displayName(for: item.domain),
-                title: AppMenuShortcutsProvider.displayTitle(item.menuTitle),
+                section: InstalledApps.displayName(for: trimmedDomain),
+                title: AppMenuShortcutsProvider.displayTitle(trimmedTitle),
                 from: from,
                 to: to
             ))
         }
 
-        for item in profile.custom ?? [] {
+        for rawItem in profile.custom ?? [] {
+            let item = normalizedCustomHotkey(rawItem)
             let existing = customHotkeys.first { $0.id == item.id }
-            let kind: ProfileChange.Kind = existing == nil ? .add : (existing == item ? .unchanged : .change)
+            let isCollision = existing.map { $0.name != item.name || $0.action != item.action } ?? false
+
+            let kind: ProfileChange.Kind
+            let from: String?
+            if isCollision {
+                kind = .add
+                from = nil
+            } else {
+                kind = existing == nil ? .add : (existing == item ? .unchanged : .change)
+                from = existing.map { format($0.combo, $0.isEnabled) }
+            }
+
+            var warnings: [String] = []
+            if let existing, isCollision {
+                warnings.append("UUID collision with existing hotkey \"\(existing.name)\" — will import with a new ID instead of overwriting.")
+            }
+            if item.action.isMultiLine {
+                warnings.append("Contains multi-line script/action text.")
+            }
+            if item.action.kind == .openURL && !HotkeyAction.isWebURL(item.action.value) {
+                warnings.append("Opens a local file or non-HTTP(S) URL.")
+            } else if item.action.isExecutableScript {
+                warnings.append("Executes \(item.action.kind.label).")
+            }
+
             changes.append(ProfileChange(
                 kind: kind,
                 section: "Custom",
                 title: item.name,
-                from: existing.map { format($0.combo, $0.isEnabled) },
+                from: from,
                 to: format(item.combo, item.isEnabled),
-                details: item.action.summary
+                details: item.action.summary,
+                fullDetails: item.action.fullDetails,
+                warning: warnings.isEmpty ? nil : warnings.joined(separator: " ")
             ))
         }
 
         return changes
     }
 
-    func applyImport(_ profile: ShortcutProfile, disableExecutableScripts: Bool = false) async {
-        guard prepareForWrite() else { return }
+    @discardableResult
+    func applyImport(_ profile: ShortcutProfile, disableExecutableScripts: Bool = false) async -> Bool {
+        guard !customStorageCorrupted else {
+            lastError = "Custom hotkeys file is corrupted. Resolve or restore it before importing."
+            return false
+        }
+        guard prepareForWrite() else { return false }
+
         do {
-            try backupManager.createSnapshot(reason: "Before profile import")
+            _ = try backupManager.createSnapshot(reason: "Before profile import")
         } catch {
             lastError = "Couldn't create a safety backup, import cancelled."
-            return
+            return false
         }
         refreshBackups()
 
         let layout = KeyboardLayout.shared
-        if let sys = profile.system, !sys.isEmpty {
-            symbolic.setShortcuts(sys.map { ($0.id, $0.combo, $0.enabled) }, layout: layout)
-        }
-        for (domain, items) in Dictionary(grouping: profile.appMenus ?? [], by: \.domain) {
-            var dict = appMenus.shortcuts(in: domain)
-            var didChange = false
-            for item in items {
-                let title = item.menuTitle.trimmingCharacters(in: .whitespaces)
-                guard !title.isEmpty, KeyCombo(userKeyEquivalent: item.keyEquivalent, layout: layout) != nil else {
+        var skippedMessages: [String] = []
+
+        let previousSymbolic = symbolic.backend.value(forKey: SymbolicHotKeysProvider.key, domain: symbolic.domain) as? [String: Any]
+        let previousAppMenus = appMenus.allShortcuts()
+        let previousRegisteredDomains = appMenus.backend.value(
+            forKey: AppMenuShortcutsProvider.customMenuAppsKey,
+            domain: PreferenceDomains.universalAccess
+        ) as? [String]
+        let previousCustomHotkeys = customHotkeys
+
+        do {
+            if let sys = profile.system, !sys.isEmpty {
+                try symbolic.setShortcuts(sys.map { ($0.id, $0.combo, $0.enabled) }, layout: layout)
+            }
+
+            for (domain, items) in Dictionary(grouping: profile.appMenus ?? [], by: \.domain) {
+                let trimmedDomain = domain.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !AppMenuShortcutsProvider.isProtectedDomain(trimmedDomain) else {
+                    skippedMessages.append("Skipped protected or invalid domain '\(domain)'.")
                     continue
                 }
-                dict[title] = item.keyEquivalent
-                didChange = true
+                var dict = appMenus.shortcuts(in: trimmedDomain)
+                var didChange = false
+                for item in items {
+                    let title = item.menuTitle.trimmingCharacters(in: .whitespaces)
+                    guard !title.isEmpty, KeyCombo(userKeyEquivalent: item.keyEquivalent, layout: layout) != nil else {
+                        skippedMessages.append("Skipped invalid menu shortcut '\(item.menuTitle)' in \(trimmedDomain).")
+                        continue
+                    }
+                    dict[title] = item.keyEquivalent
+                    didChange = true
+                }
+                if didChange {
+                    try appMenus.replace(domain: trimmedDomain, with: dict)
+                }
             }
-            if didChange {
-                appMenus.replace(domain: domain, with: dict)
+
+            if let custom = profile.custom {
+                var usedIDs = Set(customHotkeys.map(\.id))
+                var nextCustom = customHotkeys
+
+                for rawItem in custom {
+                    var item = normalizedCustomHotkey(rawItem)
+                    if disableExecutableScripts && item.action.isExecutableScript {
+                        item.isEnabled = false
+                    }
+                    if let idx = nextCustom.firstIndex(where: { $0.id == item.id }) {
+                        let existing = nextCustom[idx]
+                        if existing.name == item.name && existing.action == item.action {
+                            nextCustom[idx] = item
+                        } else {
+                            var newID = UUID()
+                            while usedIDs.contains(newID) { newID = UUID() }
+                            item.id = newID
+                            usedIDs.insert(newID)
+                            nextCustom.append(item)
+                        }
+                    } else {
+                        usedIDs.insert(item.id)
+                        nextCustom.append(item)
+                    }
+                }
+                try applyCommittedCustomHotkeys(nextCustom)
             }
+        } catch {
+            try? symbolic.replaceAll(previousSymbolic)
+            let affectedDomains = Set(previousAppMenus.keys)
+                .union((profile.appMenus ?? []).map { $0.domain.trimmingCharacters(in: .whitespacesAndNewlines) })
+                .filter { !AppMenuShortcutsProvider.isProtectedDomain($0) }
+            for domain in affectedDomains {
+                try? appMenus.replace(domain: domain, with: previousAppMenus[domain], syncRegisteredDomains: false)
+            }
+            appMenus.backend.setValue(previousRegisteredDomains,
+                                      forKey: AppMenuShortcutsProvider.customMenuAppsKey,
+                                      domain: PreferenceDomains.universalAccess)
+            try? appMenus.backend.synchronize(domain: PreferenceDomains.universalAccess)
+            if customHotkeys != previousCustomHotkeys {
+                try? applyCommittedCustomHotkeys(previousCustomHotkeys)
+            }
+            registerHotkeys()
+            reloadSystem()
+            await reloadAppMenus()
+            lastError = "Profile import failed and was rolled back: \(error.localizedDescription)"
+            return false
         }
-        if let custom = profile.custom {
-            let sanitized = custom.map { item -> CustomHotkey in
-                guard disableExecutableScripts && item.action.isExecutableScript else { return item }
-                var copy = item
-                copy.isEnabled = false
-                return copy
-            }
-            upsertCustomHotkeys(sanitized)
-        }
+
+        lastImportWarnings = skippedMessages
         if profile.system?.isEmpty == false {
             applySystemChanges()
         }
         await reloadAppMenus()
+        return true
     }
 }

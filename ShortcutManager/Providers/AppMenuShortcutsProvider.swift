@@ -21,22 +21,39 @@ struct AppMenuShortcutsProvider: Sendable {
     enum ProviderError: LocalizedError {
         case unencodableCombo
         case emptyTitle
+        case protectedDomain(String)
+
         var errorDescription: String? {
             switch self {
             case .unencodableCombo: "This key can't be used for an app menu shortcut."
             case .emptyTitle: "Enter the exact menu item title."
+            case .protectedDomain(let domain): "The preference domain '\(domain)' is protected and cannot be accessed."
             }
         }
+    }
+
+    static func isTCCProtectedDomain(_ domain: String) -> Bool {
+        let trimmed = domain.trimmingCharacters(in: .whitespacesAndNewlines)
+        return tccProtectedDomains.contains { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
+    }
+
+    static func isProtectedDomain(_ domain: String) -> Bool {
+        let trimmed = domain.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        if trimmed.caseInsensitiveCompare(PreferenceDomains.universalAccess) == .orderedSame { return true }
+        return isTCCProtectedDomain(trimmed)
     }
 
     // MARK: Read
 
     func shortcuts(in domain: String) -> [String: String] {
-        backend.value(forKey: Self.key, domain: domain) as? [String: String] ?? [:]
+        guard !Self.isProtectedDomain(domain) else { return [:] }
+        return backend.value(forKey: Self.key, domain: domain) as? [String: String] ?? [:]
     }
 
     func registeredDomains() -> [String] {
-        backend.value(forKey: Self.customMenuAppsKey, domain: PreferenceDomains.universalAccess) as? [String] ?? []
+        let raw = backend.value(forKey: Self.customMenuAppsKey, domain: PreferenceDomains.universalAccess) as? [String] ?? []
+        return raw.filter { !Self.isProtectedDomain($0) }
     }
 
     /// Every domain that currently has at least one NSUserKeyEquivalents entry.
@@ -44,7 +61,9 @@ struct AppMenuShortcutsProvider: Sendable {
         var candidates = Set(candidateDomains())
         candidates.formUnion(registeredDomains())
         candidates.insert(PreferenceDomains.global)
-        return candidates.filter { !shortcuts(in: $0).isEmpty }.sorted()
+        return candidates
+            .filter { !Self.isProtectedDomain($0) && !shortcuts(in: $0).isEmpty }
+            .sorted()
     }
 
     /// Snapshot of all domains → their NSUserKeyEquivalents dictionaries.
@@ -100,29 +119,42 @@ struct AppMenuShortcutsProvider: Sendable {
     // MARK: Write
 
     func set(menuTitle: String, combo: KeyCombo, domain: String, layout: KeyboardLayout) throws {
+        guard !Self.isProtectedDomain(domain) else { throw ProviderError.protectedDomain(domain) }
         let title = menuTitle.trimmingCharacters(in: .whitespaces)
         guard !title.isEmpty else { throw ProviderError.emptyTitle }
         guard let value = combo.userKeyEquivalent(layout: layout) else { throw ProviderError.unencodableCombo }
         var items = shortcuts(in: domain)
         items[title] = value
-        replace(domain: domain, with: items)
+        try replace(domain: domain, with: items)
     }
 
-    func remove(menuTitle: String, domain: String) {
+    func remove(menuTitle: String, domain: String) throws {
+        guard !Self.isProtectedDomain(domain) else { throw ProviderError.protectedDomain(domain) }
         var items = shortcuts(in: domain)
         items.removeValue(forKey: menuTitle)
-        replace(domain: domain, with: items)
+        try replace(domain: domain, with: items)
     }
 
     /// Replaces a domain's whole dictionary. Empty/nil removes the key.
-    func replace(domain: String, with items: [String: String]?) {
+    func replace(domain: String, with items: [String: String]?, syncRegisteredDomains: Bool = true) throws {
+        guard !Self.isProtectedDomain(domain) else { throw ProviderError.protectedDomain(domain) }
         let value: [String: String]? = (items?.isEmpty ?? true) ? nil : items
         backend.setValue(value, forKey: Self.key, domain: domain)
-        backend.synchronize(domain: domain)
-        updateRegisteredDomains(domain: domain, hasShortcuts: value != nil)
+        try backend.synchronize(domain: domain)
+        if syncRegisteredDomains {
+            try updateRegisteredDomains(domain: domain, hasShortcuts: value != nil)
+        }
     }
 
-    private func updateRegisteredDomains(domain: String, hasShortcuts: Bool) {
+    func setRegisteredDomains(_ domains: [String]) throws {
+        let filtered = domains.filter { !Self.isProtectedDomain($0) }
+        backend.setValue(filtered.isEmpty ? nil : filtered,
+                         forKey: Self.customMenuAppsKey,
+                         domain: PreferenceDomains.universalAccess)
+        try backend.synchronize(domain: PreferenceDomains.universalAccess)
+    }
+
+    private func updateRegisteredDomains(domain: String, hasShortcuts: Bool) throws {
         var list = registeredDomains()
         let contains = list.contains(domain)
         if hasShortcuts && !contains {
@@ -133,7 +165,7 @@ struct AppMenuShortcutsProvider: Sendable {
             return
         }
         backend.setValue(list, forKey: Self.customMenuAppsKey, domain: PreferenceDomains.universalAccess)
-        backend.synchronize(domain: PreferenceDomains.universalAccess)
+        try backend.synchronize(domain: PreferenceDomains.universalAccess)
     }
 
     // MARK: Default candidate domains

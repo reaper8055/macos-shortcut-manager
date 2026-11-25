@@ -54,12 +54,12 @@ struct SymbolicHotKeysProvider: Sendable {
     // MARK: Write
 
     /// Sets the key combo (nil = no key) and enabled state for `id`.
-    func setShortcut(id: Int, combo: KeyCombo?, enabled: Bool, layout: KeyboardLayout) {
-        setShortcuts([(id: id, combo: combo, enabled: enabled)], layout: layout)
+    func setShortcut(id: Int, combo: KeyCombo?, enabled: Bool, layout: KeyboardLayout) throws {
+        try setShortcuts([(id: id, combo: combo, enabled: enabled)], layout: layout)
     }
 
     /// Sets key combos and enabled states in a single batched write & synchronize.
-    func setShortcuts(_ updates: [(id: Int, combo: KeyCombo?, enabled: Bool)], layout: KeyboardLayout) {
+    func setShortcuts(_ updates: [(id: Int, combo: KeyCombo?, enabled: Bool)], layout: KeyboardLayout) throws {
         guard !updates.isEmpty else { return }
         var all = rawHotKeys()
         for update in updates {
@@ -69,11 +69,11 @@ struct SymbolicHotKeysProvider: Sendable {
             item["value"] = ["type": "standard", "parameters": params] as [String: Any]
             all[String(update.id)] = item
         }
-        write(all)
+        try write(all)
     }
 
     /// Toggles enabled without touching the key (keeps unknown value types intact).
-    func setEnabled(id: Int, enabled: Bool) {
+    func setEnabled(id: Int, enabled: Bool) throws {
         var all = rawHotKeys()
         var item = all[String(id)] as? [String: Any] ?? [:]
         item["enabled"] = enabled
@@ -82,25 +82,25 @@ struct SymbolicHotKeysProvider: Sendable {
             item["value"] = ["type": "standard", "parameters": params] as [String: Any]
         }
         all[String(id)] = item
-        write(all)
+        try write(all)
     }
 
     /// Removes the override so macOS uses its default.
-    func resetToDefault(id: Int) {
+    func resetToDefault(id: Int) throws {
         var all = rawHotKeys()
         all.removeValue(forKey: String(id))
-        write(all)
+        try write(all)
     }
 
     /// Replaces the whole dictionary (used by backup restore / profile import). nil removes the key entirely.
-    func replaceAll(_ dict: [String: Any]?) {
+    func replaceAll(_ dict: [String: Any]?) throws {
         backend.setValue(dict, forKey: Self.key, domain: domain)
-        backend.synchronize(domain: domain)
+        try backend.synchronize(domain: domain)
     }
 
-    private func write(_ all: [String: Any]) {
+    private func write(_ all: [String: Any]) throws {
         backend.setValue(all, forKey: Self.key, domain: domain)
-        backend.synchronize(domain: domain)
+        try backend.synchronize(domain: domain)
     }
 
     static func intArray(_ value: Any?) -> [Int]? {

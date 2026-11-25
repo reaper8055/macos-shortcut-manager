@@ -81,16 +81,28 @@ final class ErrorAndBoundaryTests: XCTestCase {
     }
 
     func testCorruptedFilesAndUnsupportedProfileVersionHandledGracefully() throws {
-        // 1. Corrupted hotkeys.json falls back to empty array
+        // 1. Missing hotkeys.json returns [], corrupted hotkeys.json throws and quarantines a .corrupted copy
+        let missingStorage = CustomHotkeyStorage(fileURL: tempDir.appendingPathComponent("does-not-exist.json"))
+        XCTAssertTrue(try missingStorage.load().isEmpty)
+
         let badHotkeysURL = tempDir.appendingPathComponent("corrupt-hotkeys.json")
         try Data("{ not valid json".utf8).write(to: badHotkeysURL)
         let storage = CustomHotkeyStorage(fileURL: badHotkeysURL)
-        XCTAssertTrue(storage.load().isEmpty)
+        XCTAssertThrowsError(try storage.load()) { error in
+            XCTAssertTrue(error is CustomHotkeyStorage.StorageError)
+        }
+        let dirContents = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+        XCTAssertTrue(dirContents.contains { $0.hasPrefix("corrupt-hotkeys.json.") && $0.hasSuffix(".corrupted") })
 
-        // 2. Corrupted backup.plist throws BackupError.unreadable
+        // 2. Corrupted backup.plist throws BackupError.unreadable and is ignored by hasAnyBackup / list
         let backupFolder = tempDir.appendingPathComponent("Backups/2026-11-01", isDirectory: true)
         try FileManager.default.createDirectory(at: backupFolder, withIntermediateDirectories: true)
         try Data("not a plist".utf8).write(to: backupFolder.appendingPathComponent(BackupManager.fileName))
+
+        let badSchemaFolder = tempDir.appendingPathComponent("Backups/2026-11-02", isDirectory: true)
+        try FileManager.default.createDirectory(at: badSchemaFolder, withIntermediateDirectories: true)
+        let badSchemaData = try PropertyListSerialization.data(fromPropertyList: ["createdAt": Date()], format: .xml, options: 0)
+        try badSchemaData.write(to: badSchemaFolder.appendingPathComponent(BackupManager.fileName))
 
         let backend = InMemoryPreferencesBackend()
         let manager = BackupManager(
@@ -98,6 +110,9 @@ final class ErrorAndBoundaryTests: XCTestCase {
             symbolic: SymbolicHotKeysProvider(backend: backend),
             appMenus: AppMenuShortcutsProvider(backend: backend, candidateDomains: { [] })
         )
+        XCTAssertFalse(manager.hasAnyBackup)
+        XCTAssertTrue(manager.list().isEmpty)
+
         let fakeBackup = Backup(url: backupFolder, createdAt: Date(), reason: "Corrupted")
         XCTAssertThrowsError(try manager.restore(fakeBackup)) { error in
             XCTAssertTrue(error is BackupManager.BackupError)

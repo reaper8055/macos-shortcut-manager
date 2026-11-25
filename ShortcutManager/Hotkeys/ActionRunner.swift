@@ -25,22 +25,13 @@ enum ActionRunner {
             }
 
         case .openURL:
-            let trimmed = action.value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty,
-                  trimmed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
-                return Result(success: false, output: "Invalid URL")
+            switch validateOpenURL(action.value) {
+            case .success(let url):
+                let ok = NSWorkspace.shared.open(url)
+                return Result(success: ok, output: ok ? "" : "Could not open \(action.value.trimmingCharacters(in: .whitespacesAndNewlines))")
+            case .failure(let message):
+                return Result(success: false, output: message)
             }
-            let url: URL? = trimmed.hasPrefix("/") || trimmed.hasPrefix("~")
-                ? URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath)
-                : URL(string: trimmed)
-            guard let url,
-                  let scheme = url.scheme?.lowercased(),
-                  scheme != "javascript",
-                  scheme != "data" else {
-                return Result(success: false, output: "Invalid or blocked URL scheme")
-            }
-            let ok = NSWorkspace.shared.open(url)
-            return Result(success: ok, output: ok ? "" : "Could not open \(trimmed)")
 
         case .shellScript:
             return await runProcess("/bin/zsh", ["-c", action.value])
@@ -56,6 +47,83 @@ enum ActionRunner {
             }
             return await runProcess("/usr/bin/shortcuts", ["run", "--", name])
         }
+    }
+
+    private static let blockedLocalExtensions: Set<String> = [
+        "app", "command", "sh", "zsh", "bash", "scpt", "scptd", "applescript",
+        "workflow", "pkg", "dmg", "osa", "tool", "py", "rb", "pl", "js", "mjs", "jar"
+    ]
+
+    private static let blockedBundlePathExtensions: Set<String> = [
+        "app", "scptd", "workflow"
+    ]
+
+    enum URLValidationResult {
+        case success(URL)
+        case failure(String)
+    }
+
+    static func validateOpenURL(_ rawValue: String) -> URLValidationResult {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
+            return .failure("Invalid URL")
+        }
+
+        let url: URL? = trimmed.hasPrefix("/") || trimmed.hasPrefix("~")
+            ? URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath)
+            : URL(string: trimmed)
+
+        guard let url, let scheme = url.scheme?.lowercased() else {
+            return .failure("Invalid or unsupported URL")
+        }
+
+        if scheme == "http" || scheme == "https" {
+            guard let host = url.host, !host.isEmpty else {
+                return .failure("Invalid HTTP(S) URL")
+            }
+            return .success(url)
+        }
+
+        if url.isFileURL {
+            guard isSafeLocalFileURL(url) else {
+                return .failure("Blocked executable, script, or application target")
+            }
+            return .success(url)
+        }
+
+        return .failure("Blocked URL scheme '\(scheme)': only http, https, and safe local files are allowed")
+    }
+
+    private static func isSafeLocalFileURL(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        let standardized = url.standardizedFileURL
+        let resolved = standardized.resolvingSymlinksInPath().standardizedFileURL
+
+        for candidate in [standardized, resolved] {
+            if blockedLocalExtensions.contains(candidate.pathExtension.lowercased()) {
+                return false
+            }
+            if candidate.pathComponents.contains(where: { component in
+                let ext = (component as NSString).pathExtension.lowercased()
+                return blockedBundlePathExtensions.contains(ext)
+            }) {
+                return false
+            }
+        }
+
+        var isDir: ObjCBool = false
+        if fm.fileExists(atPath: resolved.path, isDirectory: &isDir), !isDir.boolValue {
+            if let perms = (try? fm.attributesOfItem(atPath: resolved.path)[.posixPermissions] as? NSNumber)?.intValue,
+               (perms & 0o111) != 0 {
+                return false
+            }
+            if fm.isExecutableFile(atPath: resolved.path) {
+                return false
+            }
+        }
+
+        return true
     }
 
     /// Names of the user's Shortcuts (via the built-in `shortcuts` CLI).

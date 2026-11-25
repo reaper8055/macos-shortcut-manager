@@ -17,7 +17,7 @@ final class AppMenuShortcutsProviderTests: XCTestCase {
         XCTAssertEqual(entries.first?.title, "File ▸ Export as PDF…")
         XCTAssertEqual(entries.first?.combo, combo)
 
-        provider.remove(menuTitle: "\u{1b}File\u{1b}Export as PDF…", domain: "com.apple.TextEdit")
+        try provider.remove(menuTitle: "\u{1b}File\u{1b}Export as PDF…", domain: "com.apple.TextEdit")
         XCTAssertTrue(provider.registeredDomains().isEmpty)
         XCTAssertTrue(provider.loadEntries(layout: layout, appName: { $0 }).isEmpty)
     }
@@ -25,5 +25,27 @@ final class AppMenuShortcutsProviderTests: XCTestCase {
     func testDefaultCandidateDomainsDoesNotIncludeTCCProtectedMediaApps() {
         let candidates = Set(AppMenuShortcutsProvider.defaultCandidateDomains())
         XCTAssertTrue(candidates.isDisjoint(with: AppMenuShortcutsProvider.tccProtectedDomains))
+    }
+
+    func testTCCProtectedDomainsAreIgnoredOnReadAndRejectedOnWrite() throws {
+        let backend = InMemoryPreferencesBackend([
+            "com.apple.Music": [AppMenuShortcutsProvider.key: ["Play": "@p"]],
+            PreferenceDomains.universalAccess: [
+                AppMenuShortcutsProvider.customMenuAppsKey: ["com.apple.Music", "com.apple.TextEdit"]
+            ],
+            "com.apple.TextEdit": [AppMenuShortcutsProvider.key: ["Zoom": "@z"]]
+        ])
+        let provider = AppMenuShortcutsProvider(backend: backend, candidateDomains: { ["com.apple.Music", "com.apple.Photos"] })
+        let layout = KeyboardLayout.usANSI
+
+        XCTAssertTrue(provider.shortcuts(in: "com.apple.Music").isEmpty)
+        XCTAssertEqual(provider.domainsWithShortcuts(), ["com.apple.TextEdit"])
+        XCTAssertEqual(provider.registeredDomains(), ["com.apple.TextEdit"])
+
+        let combo = KeyCombo(keyCode: UInt16(kVK_ANSI_P), modifiers: [.command])
+        XCTAssertThrowsError(try provider.set(menuTitle: "Play", combo: combo, domain: "com.apple.Music", layout: layout))
+        XCTAssertThrowsError(try provider.remove(menuTitle: "Play", domain: "com.apple.Music"))
+        XCTAssertThrowsError(try provider.replace(domain: "com.apple.Photos", with: ["Edit": "@e"]))
+        XCTAssertThrowsError(try provider.set(menuTitle: "Hack", combo: combo, domain: PreferenceDomains.universalAccess, layout: layout))
     }
 }

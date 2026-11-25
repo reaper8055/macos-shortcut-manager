@@ -1,11 +1,22 @@
 import Foundation
 import os
 
+enum PreferencesIOError: LocalizedError, Equatable {
+    case synchronizeFailed(domain: String)
+
+    var errorDescription: String? {
+        switch self {
+        case .synchronizeFailed(let domain):
+            "Failed to synchronize preferences for \(domain)."
+        }
+    }
+}
+
 /// Abstraction over CFPreferences so providers can be unit-tested against an in-memory store.
 protocol PreferencesBackend: AnyObject, Sendable {
     func value(forKey key: String, domain: String) -> Any?
     func setValue(_ value: Any?, forKey key: String, domain: String)
-    @discardableResult func synchronize(domain: String) -> Bool
+    func synchronize(domain: String) throws
 }
 
 enum PreferenceDomains {
@@ -24,7 +35,8 @@ final class CFPreferencesBackend: PreferencesBackend {
     }
 
     func value(forKey key: String, domain: String) -> Any? {
-        CFPreferencesCopyValue(key as CFString, cfDomain(domain), kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        _ = CFPreferencesSynchronize(cfDomain(domain), kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        return CFPreferencesCopyValue(key as CFString, cfDomain(domain), kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
     }
 
     func setValue(_ value: Any?, forKey key: String, domain: String) {
@@ -32,9 +44,10 @@ final class CFPreferencesBackend: PreferencesBackend {
                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
     }
 
-    @discardableResult
-    func synchronize(domain: String) -> Bool {
-        CFPreferencesSynchronize(cfDomain(domain), kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+    func synchronize(domain: String) throws {
+        guard CFPreferencesSynchronize(cfDomain(domain), kCFPreferencesCurrentUser, kCFPreferencesAnyHost) else {
+            throw PreferencesIOError.synchronizeFailed(domain: domain)
+        }
     }
 }
 
@@ -43,12 +56,13 @@ final class InMemoryPreferencesBackend: PreferencesBackend {
     private struct State {
         var storage: [String: [String: Any]]
         var synchronizeCount = 0
+        var failingSynchronizeDomains: Set<String> = []
     }
 
     private let state: OSAllocatedUnfairLock<State>
 
-    init(_ initial: [String: [String: Any]] = [:]) {
-        state = OSAllocatedUnfairLock(uncheckedState: State(storage: initial))
+    init(_ initial: [String: [String: Any]] = [:], failingSynchronizeDomains: Set<String> = []) {
+        state = OSAllocatedUnfairLock(uncheckedState: State(storage: initial, failingSynchronizeDomains: failingSynchronizeDomains))
     }
 
     func value(forKey key: String, domain: String) -> Any? {
@@ -63,10 +77,18 @@ final class InMemoryPreferencesBackend: PreferencesBackend {
         }
     }
 
-    @discardableResult
-    func synchronize(domain: String) -> Bool {
-        state.withLockUnchecked { $0.synchronizeCount += 1 }
-        return true
+    func synchronize(domain: String) throws {
+        let shouldFail = state.withLockUnchecked { state -> Bool in
+            state.synchronizeCount += 1
+            return state.failingSynchronizeDomains.contains(domain)
+        }
+        if shouldFail {
+            throw PreferencesIOError.synchronizeFailed(domain: domain)
+        }
+    }
+
+    func setFailingSynchronizeDomains(_ domains: Set<String>) {
+        state.withLockUnchecked { $0.failingSynchronizeDomains = domains }
     }
 
     var synchronizeCount: Int { state.withLockUnchecked { $0.synchronizeCount } }

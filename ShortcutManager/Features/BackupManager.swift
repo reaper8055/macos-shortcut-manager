@@ -47,16 +47,16 @@ struct BackupManager: Sendable {
         guard let dirs = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
         return dirs.compactMap { dir -> Backup? in
             let file = dir.appendingPathComponent(Self.fileName)
-            guard let dict = Self.readPlist(file) else { return nil }
-            return Backup(url: dir, createdAt: dict["createdAt"] as? Date ?? .distantPast,
-                          reason: dict["reason"] as? String ?? "")
+            guard let dict = Self.readValidatedPlist(file),
+                  let createdAt = dict["createdAt"] as? Date else { return nil }
+            return Backup(url: dir, createdAt: createdAt, reason: dict["reason"] as? String ?? "")
         }
         .sorted { $0.createdAt > $1.createdAt }
     }
 
     var hasAnyBackup: Bool {
         guard let dirs = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return false }
-        return dirs.contains { Self.readPlist($0.appendingPathComponent(Self.fileName)) != nil }
+        return dirs.contains { Self.readValidatedPlist($0.appendingPathComponent(Self.fileName)) != nil }
     }
 
     // MARK: Snapshot
@@ -75,8 +75,9 @@ struct BackupManager: Sendable {
         if !hotkeys.isEmpty { dict["symbolicHotKeys"] = hotkeys }
         dict["appMenus"] = appMenus.allShortcuts()
         dict["customMenuApps"] = appMenus.registeredDomains()
-        if let customStorage, let customData = try? JSONEncoder().encode(customStorage.load()) {
-            dict["customHotkeysData"] = customData
+        if let customStorage {
+            let customHotkeys = try customStorage.load()
+            dict["customHotkeysData"] = try JSONEncoder().encode(customHotkeys)
         }
 
         let fm = FileManager.default
@@ -103,41 +104,83 @@ struct BackupManager: Sendable {
 
     /// Writes the snapshot back exactly: keys added since are removed. Caller must re-activate settings.
     func restore(_ backup: Backup) throws {
-        guard let dict = Self.readPlist(backup.url.appendingPathComponent(Self.fileName)),
-              let version = dict["version"] as? Int, version == 1,
+        guard let dict = Self.readValidatedPlist(backup.url.appendingPathComponent(Self.fileName)),
               let saved = dict["appMenus"] as? [String: [String: String]] else {
             throw BackupError.unreadable(backup.id)
         }
-        if let rawSym = dict["symbolicHotKeys"], !(rawSym is [String: Any]) {
-            throw BackupError.unreadable(backup.id)
-        }
         var decodedCustom: [CustomHotkey]?
-        if let rawCustom = dict["customHotkeysData"] {
-            guard let data = rawCustom as? Data,
-                  let decoded = try? JSONDecoder().decode([CustomHotkey].self, from: data) else {
-                throw BackupError.unreadable(backup.id)
+        if let rawCustom = dict["customHotkeysData"] as? Data {
+            decodedCustom = try JSONDecoder().decode([CustomHotkey].self, from: rawCustom)
+        }
+
+        // Snapshot live state before mutating so partial failures can roll back cleanly.
+        let previousSymbolic = symbolic.backend.value(forKey: SymbolicHotKeysProvider.key, domain: symbolic.domain) as? [String: Any]
+        let previousAppMenus = appMenus.allShortcuts()
+        let previousRegisteredDomains = appMenus.backend.value(
+            forKey: AppMenuShortcutsProvider.customMenuAppsKey,
+            domain: PreferenceDomains.universalAccess
+        ) as? [String]
+        let customExistedBefore = customStorage.map { FileManager.default.fileExists(atPath: $0.fileURL.path) } ?? false
+        let previousCustomData = customStorage.flatMap { try? Data(contentsOf: $0.fileURL) }
+
+        let allDomains = Set(saved.keys).union(previousAppMenus.keys).filter { !AppMenuShortcutsProvider.isProtectedDomain($0) }
+
+        do {
+            try symbolic.replaceAll(dict["symbolicHotKeys"] as? [String: Any])
+
+            for domain in allDomains {
+                try appMenus.replace(domain: domain, with: saved[domain], syncRegisteredDomains: false)
             }
-            decodedCustom = decoded
-        }
 
-        symbolic.replaceAll(dict["symbolicHotKeys"] as? [String: Any])
+            let targetDomains = (dict["customMenuApps"] as? [String]) ?? Array(saved.keys).sorted()
+            try appMenus.setRegisteredDomains(targetDomains)
 
-        let current = appMenus.allShortcuts()
-        for domain in Set(saved.keys).union(current.keys) {
-            appMenus.replace(domain: domain, with: saved[domain])
-        }
-        if let list = dict["customMenuApps"] as? [String] {
-            appMenus.backend.setValue(list.isEmpty ? nil : list, forKey: AppMenuShortcutsProvider.customMenuAppsKey,
+            if let customStorage, let decodedCustom {
+                try customStorage.save(decodedCustom)
+            }
+        } catch {
+            // Roll back all stores to pre-restore state.
+            try? symbolic.replaceAll(previousSymbolic)
+            for domain in allDomains {
+                try? appMenus.replace(domain: domain, with: previousAppMenus[domain], syncRegisteredDomains: false)
+            }
+            appMenus.backend.setValue(previousRegisteredDomains,
+                                      forKey: AppMenuShortcutsProvider.customMenuAppsKey,
                                       domain: PreferenceDomains.universalAccess)
-            appMenus.backend.synchronize(domain: PreferenceDomains.universalAccess)
-        }
-        if let customStorage, let decodedCustom {
-            try customStorage.save(decodedCustom)
+            try? appMenus.backend.synchronize(domain: PreferenceDomains.universalAccess)
+
+            if let customStorage {
+                if let previousCustomData {
+                    try? previousCustomData.write(to: customStorage.fileURL, options: .atomic)
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: customStorage.fileURL.path)
+                } else if !customExistedBefore {
+                    try? FileManager.default.removeItem(at: customStorage.fileURL)
+                }
+            }
+            throw error
         }
     }
 
-    private static func readPlist(_ url: URL) -> [String: Any]? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
+    private static func readValidatedPlist(_ url: URL) -> [String: Any]? {
+        guard let data = try? Data(contentsOf: url),
+              let dict = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
+              let version = dict["version"] as? Int, version == 1,
+              dict["createdAt"] is Date,
+              dict["appMenus"] is [String: [String: String]] else {
+            return nil
+        }
+        if let rawSym = dict["symbolicHotKeys"], !(rawSym is [String: Any]) {
+            return nil
+        }
+        if let rawApps = dict["customMenuApps"], !(rawApps is [String]) {
+            return nil
+        }
+        if let rawCustom = dict["customHotkeysData"] {
+            guard let data = rawCustom as? Data,
+                  (try? JSONDecoder().decode([CustomHotkey].self, from: data)) != nil else {
+                return nil
+            }
+        }
+        return dict
     }
 }

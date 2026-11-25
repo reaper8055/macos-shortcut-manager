@@ -27,7 +27,7 @@ final class BackupAndProfileTests: XCTestCase {
 
         // Mutate both symbolic hotkeys and app menus (including adding a new domain)
         let layout = KeyboardLayout.usANSI
-        symbolic.setShortcut(id: 64, combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option]), enabled: true, layout: layout)
+        try symbolic.setShortcut(id: 64, combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option]), enabled: true, layout: layout)
         try appMenus.set(menuTitle: "Zoom", combo: KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command, .control]), domain: "com.apple.TextEdit", layout: layout)
 
         XCTAssertNotNil(symbolic.rawHotKeys()["64"])
@@ -53,5 +53,59 @@ final class BackupAndProfileTests: XCTestCase {
         XCTAssertEqual(decoded.system, profile.system)
         XCTAssertEqual(decoded.appMenus, profile.appMenus)
         XCTAssertEqual(decoded.custom, profile.custom)
+    }
+
+    func testBackupRestoreRollsBackOnMidwayFailureAndCreateSnapshotFailsOnCorruptCustomStorage() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let backend = InMemoryPreferencesBackend([
+            PreferenceDomains.symbolicHotKeys: [
+                SymbolicHotKeysProvider.key: [
+                    "79": [
+                        "enabled": true,
+                        "value": ["type": "standard", "parameters": [104, 4, 1179648]] as [String: Any]
+                    ] as [String: Any]
+                ]
+            ],
+            PreferenceDomains.global: [AppMenuShortcutsProvider.key: ["Lock Screen": "@\u{238b}"]],
+            PreferenceDomains.universalAccess: [AppMenuShortcutsProvider.customMenuAppsKey: [PreferenceDomains.global]]
+        ])
+
+        let symbolic = SymbolicHotKeysProvider(backend: backend)
+        let appMenus = AppMenuShortcutsProvider(backend: backend, candidateDomains: { ["com.apple.TextEdit"] })
+        let customStorage = CustomHotkeyStorage(fileURL: tempDir.appendingPathComponent("hotkeys.json"))
+        let originalCustom = CustomHotkey(
+            name: "Original Custom",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_O), modifiers: [.control]),
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")
+        )
+        try customStorage.save([originalCustom])
+
+        let manager = BackupManager(
+            directory: tempDir.appendingPathComponent("Backups"),
+            symbolic: symbolic,
+            appMenus: appMenus,
+            customStorage: customStorage
+        )
+        let backup = try manager.createSnapshot(reason: "Clean baseline")
+
+        // Mutate live state
+        let layout = KeyboardLayout.usANSI
+        try symbolic.setShortcut(id: 64, combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option]), enabled: true, layout: layout)
+        try appMenus.set(menuTitle: "Zoom", combo: KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command]), domain: "com.apple.TextEdit", layout: layout)
+
+        // Inject failure on universalAccess so restore fails mid-way after writing symbolic & TextEdit
+        backend.setFailingSynchronizeDomains([PreferenceDomains.universalAccess])
+        XCTAssertThrowsError(try manager.restore(backup))
+
+        // Symbolic & TextEdit must be rolled back to pre-restore mutated state (64 still present, Zoom still present)
+        XCTAssertNotNil(symbolic.rawHotKeys()["64"])
+        XCTAssertEqual(appMenus.shortcuts(in: "com.apple.TextEdit")["Zoom"], "@z")
+
+        // Corrupt hotkeys.json -> createSnapshot must throw rather than snapshotting []
+        backend.setFailingSynchronizeDomains([])
+        try Data("corrupted".utf8).write(to: customStorage.fileURL)
+        XCTAssertThrowsError(try manager.createSnapshot(reason: "Should fail"))
     }
 }

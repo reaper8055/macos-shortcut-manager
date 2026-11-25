@@ -94,6 +94,33 @@ struct ImportProfileSheet: View {
     @State private var changes: [ProfileChange] = []
     @State private var errorMessage: String?
     @State private var disableExecutableScripts = true
+    @State private var selectedChangeID: ProfileChange.ID?
+    @State private var isInspectorExpanded = false
+
+    private var hasMultiLineScripts: Bool {
+        profile?.containsMultiLineScripts == true
+    }
+
+    private var hasNonWebURLs: Bool {
+        profile?.containsNonWebURLs == true
+    }
+
+    private var hasCollisions: Bool {
+        changes.contains { $0.warning?.contains("UUID collision") == true }
+    }
+
+    private var hasSkippedItems: Bool {
+        changes.contains { $0.kind == .skipped }
+    }
+
+    private var inspectableChanges: [ProfileChange] {
+        if let selectedChangeID,
+           let selected = changes.first(where: { $0.id == selectedChangeID }),
+           (selected.fullDetails != nil || selected.warning != nil) {
+            return [selected]
+        }
+        return changes.filter { $0.fullDetails != nil || $0.warning != nil }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -113,14 +140,42 @@ struct ImportProfileSheet: View {
                                        systemImage: "doc",
                                        description: Text("This profile does not contain any changes."))
             } else {
-                if profile?.containsExecutableScripts == true {
+                if profile?.containsExecutableScripts == true || hasMultiLineScripts || hasCollisions || hasSkippedItems {
                     VStack(alignment: .leading, spacing: 6) {
-                        Label("This profile contains custom hotkeys that run shell scripts, AppleScripts, or Shortcuts. Review the Details column carefully before importing.",
-                              systemImage: "exclamationmark.shield.fill")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                        Toggle("Import script & Shortcut hotkeys as disabled (recommended)", isOn: $disableExecutableScripts)
-                            .font(.caption)
+                        if profile?.containsExecutableScripts == true {
+                            Label("This profile contains custom hotkeys that run shell scripts, AppleScripts, Shortcuts, or local/custom URLs. Inspect the full unclipped actions below before importing.",
+                                  systemImage: "exclamationmark.shield.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                        if hasMultiLineScripts {
+                            Label("One or more actions contain multi-line text. Expand the Action & Script Inspector below to read every line.",
+                                  systemImage: "text.alignleft")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                        if hasNonWebURLs {
+                            Label("Includes local file or custom URL scheme actions. Executable targets and non-HTTP(S) schemes will be blocked at runtime.",
+                                  systemImage: "link.badge.plus")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                        if hasCollisions {
+                            Label("One or more custom hotkeys have UUID collisions with existing hotkeys and will be imported as new entries instead of overwriting.",
+                                  systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                        if hasSkippedItems {
+                            Label("Some entries are invalid or protected and will be skipped during import.",
+                                  systemImage: "info.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        if profile?.containsExecutableScripts == true {
+                            Toggle("Import script, Shortcut & local URL hotkeys as disabled (recommended)", isOn: $disableExecutableScripts)
+                                .font(.caption)
+                        }
                     }
                     .padding(10)
                     .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
@@ -130,10 +185,10 @@ struct ImportProfileSheet: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                Table(changes) {
+                Table(changes, selection: $selectedChangeID) {
                     TableColumn("Action") { item in
                         Text(item.kind.rawValue)
-                            .foregroundStyle(item.kind == .unchanged ? .secondary : .primary)
+                            .foregroundStyle(item.kind == .skipped ? .orange : (item.kind == .unchanged ? .secondary : .primary))
                     }
                     .width(75)
                     TableColumn("Section", value: \.section)
@@ -151,13 +206,53 @@ struct ImportProfileSheet: View {
                     }
                     .width(95)
                     TableColumn("Details") { item in
-                        Text(item.details ?? "—")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        HStack(spacing: 4) {
+                            if item.warning != nil {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange)
+                                    .font(.caption2)
+                            }
+                            Text(item.details ?? "—")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                     }
                 }
-                .frame(minHeight: 260)
+                .frame(minHeight: 200)
+
+                if !inspectableChanges.isEmpty {
+                    DisclosureGroup("Action & Script Inspector (Full Unclipped Text)", isExpanded: $isInspectorExpanded) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(inspectableChanges) { item in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("\(item.section): \(item.title)")
+                                            .font(.caption.bold())
+                                        if let warning = item.warning {
+                                            Text(warning)
+                                                .font(.caption)
+                                                .foregroundStyle(.orange)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                        if let fullDetails = item.fullDetails {
+                                            Text(fullDetails)
+                                                .font(.system(.caption, design: .monospaced))
+                                                .textSelection(.enabled)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .padding(8)
+                                                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.top, 6)
+                        }
+                        .frame(maxHeight: 160)
+                    }
+                    .font(.caption.bold())
+                }
             }
 
             HStack {
@@ -166,8 +261,13 @@ struct ImportProfileSheet: View {
                 if let profile, !changes.isEmpty {
                     Button("Apply Import") {
                         Task {
-                            await store.applyImport(profile, disableExecutableScripts: disableExecutableScripts)
-                            dismiss()
+                            let ok = await store.applyImport(profile, disableExecutableScripts: disableExecutableScripts)
+                            if ok {
+                                dismiss()
+                            } else {
+                                errorMessage = store.lastError ?? "Import failed."
+                                store.lastError = nil
+                            }
                         }
                     }
                     .buttonStyle(.borderedProminent)
@@ -175,13 +275,17 @@ struct ImportProfileSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 760, height: 500)
+        .frame(width: 780, height: 560)
         .onAppear {
             do {
                 let data = try Data(contentsOf: fileURL)
                 let decoded = try ProfileCodec.decode(data)
                 profile = decoded
-                changes = store.previewImport(decoded)
+                let preview = store.previewImport(decoded)
+                changes = preview
+                isInspectorExpanded = decoded.containsMultiLineScripts
+                    || decoded.containsNonWebURLs
+                    || preview.contains { $0.warning != nil }
             } catch {
                 errorMessage = error.localizedDescription
             }

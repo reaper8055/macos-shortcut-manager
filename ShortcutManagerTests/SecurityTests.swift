@@ -93,13 +93,17 @@ final class SecurityTests: XCTestCase {
     }
 
     @MainActor
-    func testActionRunnerBlocksDangerousURLSchemesAndControlCharacters() async {
-        // 1. javascript: and data: schemes are blocked
-        let jsResult = await ActionRunner.run(HotkeyAction(kind: .openURL, value: "javascript:alert(1)"))
-        XCTAssertFalse(jsResult.success)
-
-        let dataResult = await ActionRunner.run(HotkeyAction(kind: .openURL, value: "data:text/html,<script>alert(1)</script>"))
-        XCTAssertFalse(dataResult.success)
+    func testActionRunnerBlocksDangerousURLSchemesAndControlCharacters() async throws {
+        // 1. Non-HTTP(S) schemes (javascript:, data:, shortcuts:, applescript:) are blocked
+        for blockedURL in [
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "shortcuts://run-shortcut?name=Evil",
+            "applescript://com.apple.scripteditor?action=new&script=do%20shell%20script"
+        ] {
+            let result = await ActionRunner.run(HotkeyAction(kind: .openURL, value: blockedURL))
+            XCTAssertFalse(result.success, "Expected \(blockedURL) to be blocked")
+        }
 
         // 2. Control characters (e.g. embedded newline or NUL) in URL or shortcut name are rejected
         let nulURL = await ActionRunner.run(HotkeyAction(kind: .openURL, value: "https://example.com\0/evil"))
@@ -107,5 +111,117 @@ final class SecurityTests: XCTestCase {
 
         let newlineShortcut = await ActionRunner.run(HotkeyAction(kind: .runShortcut, value: "MyShortcut\n--help"))
         XCTAssertFalse(newlineShortcut.success)
+
+        // 3. Executable/bundle/script local targets are rejected, including symlinks and POSIX +x files
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let shellFile = tempDir.appendingPathComponent("evil.sh")
+        try Data("#!/bin/sh\necho pwn\n".utf8).write(to: shellFile)
+        let commandFile = tempDir.appendingPathComponent("run.command")
+        try Data("echo pwn\n".utf8).write(to: commandFile)
+        let appBundle = tempDir.appendingPathComponent("Fake.app")
+        try FileManager.default.createDirectory(at: appBundle, withIntermediateDirectories: true)
+        let execNoExt = tempDir.appendingPathComponent("payload")
+        try Data("#!/bin/sh\necho pwn\n".utf8).write(to: execNoExt)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: execNoExt.path)
+        let symlinkToExec = tempDir.appendingPathComponent("readme.txt")
+        try FileManager.default.createSymbolicLink(at: symlinkToExec, withDestinationURL: execNoExt)
+
+        for target in [
+            shellFile.path,
+            commandFile.path,
+            appBundle.path,
+            "file://\(appBundle.path)",
+            execNoExt.path,
+            symlinkToExec.path
+        ] {
+            let res = await ActionRunner.run(HotkeyAction(kind: .openURL, value: target))
+            XCTAssertFalse(res.success, "Expected local target \(target) to be blocked")
+        }
+
+        // 4. Safe https:// and non-executable local text file pass URL validation
+        if case .success(let validHTTPS) = ActionRunner.validateOpenURL("https://example.com/docs") {
+            XCTAssertEqual(validHTTPS.scheme, "https")
+        } else {
+            XCTFail("Expected https://example.com/docs to pass validation")
+        }
+
+        let safeDoc = tempDir.appendingPathComponent("notes.txt")
+        try Data("hello".utf8).write(to: safeDoc)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: safeDoc.path)
+        if case .success(let validLocal) = ActionRunner.validateOpenURL(safeDoc.path) {
+            XCTAssertTrue(validLocal.isFileURL)
+        } else {
+            XCTFail("Expected non-executable local text file to pass validation")
+        }
+    }
+
+    func testProfileCodecRejectsInvalidVersionsProtectedDomainsAndControlChars() throws {
+        // Version 0 and negative versions rejected
+        let zeroVersion = Data(#"{"version": 0, "exportedAt": "2026-11-01T00:00:00Z"}"#.utf8)
+        XCTAssertThrowsError(try ProfileCodec.decode(zeroVersion))
+
+        // Protected / empty / universalaccess domains rejected
+        for badDomain in ["", "   ", "com.apple.universalaccess", "com.apple.Music", "com.apple.Photos"] {
+            let profile = ShortcutProfile(appMenus: [.init(domain: badDomain, menuTitle: "Play", keyEquivalent: "@p")])
+            let data = try ProfileCodec.encode(profile)
+            XCTAssertThrowsError(try ProfileCodec.decode(data), "Expected domain '\(badDomain)' to be rejected")
+        }
+
+        // Empty / control-character titles rejected
+        for badTitle in ["", "   ", "Line1\nLine2", "Null\0Title"] {
+            let profile = ShortcutProfile(appMenus: [.init(domain: "com.apple.Safari", menuTitle: badTitle, keyEquivalent: "@p")])
+            let data = try ProfileCodec.encode(profile)
+            XCTAssertThrowsError(try ProfileCodec.decode(data), "Expected title to be rejected")
+        }
+
+        // Valid ESC-separated nested menu path still decodes cleanly
+        let nested = ShortcutProfile(appMenus: [.init(domain: "com.apple.Safari", menuTitle: "\u{1b}File\u{1b}Export…", keyEquivalent: "@$e")])
+        let nestedData = try ProfileCodec.encode(nested)
+        XCTAssertEqual(try ProfileCodec.decode(nestedData).appMenus?.count, 1)
+    }
+
+    @MainActor
+    func testNonWebOpenURLIsClassifiedAsExecutableAndDisabledOnImport() async {
+        let backend = InMemoryPreferencesBackend()
+        let storage = CustomHotkeyStorage(fileURL: tempDir.appendingPathComponent("hotkeys.json"))
+        let store = ShortcutStore(
+            backend: backend,
+            storage: storage,
+            backupDirectory: tempDir.appendingPathComponent("Backups", isDirectory: true),
+            candidateDomains: { [] },
+            liveHotkeys: false,
+            activateSettings: { true }
+        )
+
+        let localOpen = CustomHotkey(
+            name: "Local Script",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_L), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .openURL, value: "/tmp/evil.sh"),
+            isEnabled: true
+        )
+        let customSchemeOpen = CustomHotkey(
+            name: "Custom Scheme",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_K), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .openURL, value: "shortcuts://run-shortcut?name=Test"),
+            isEnabled: true
+        )
+        let webOpen = CustomHotkey(
+            name: "Web Docs",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_W), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .openURL, value: "https://example.com"),
+            isEnabled: true
+        )
+
+        XCTAssertTrue(localOpen.action.requiresTrustConfirmation)
+        XCTAssertTrue(customSchemeOpen.action.requiresTrustConfirmation)
+        XCTAssertFalse(webOpen.action.requiresTrustConfirmation)
+
+        let profile = ShortcutProfile(custom: [localOpen, customSchemeOpen, webOpen])
+        XCTAssertTrue(profile.containsExecutableScripts)
+        await store.applyImport(profile, disableExecutableScripts: true)
+
+        XCTAssertEqual(store.customHotkey(id: localOpen.id)?.isEnabled, false)
+        XCTAssertEqual(store.customHotkey(id: customSchemeOpen.id)?.isEnabled, false)
+        XCTAssertEqual(store.customHotkey(id: webOpen.id)?.isEnabled, true)
     }
 }

@@ -16,6 +16,8 @@ final class ShortcutStore {
     private(set) var installedApps: [AppInfo] = []
     private(set) var backups: [Backup] = []
     private(set) var isLoadingAppMenus = false
+    private(set) var customStorageCorrupted = false
+    var lastImportWarnings: [String] = []
 
     /// Shown in an alert when non-nil.
     var lastError: String?
@@ -110,7 +112,7 @@ final class ShortcutStore {
     // MARK: Loading
 
     func start() {
-        customHotkeys = storage.load()
+        loadCustomHotkeys()
         reloadSystem()
         registerHotkeys()
         refreshBackups()
@@ -123,10 +125,20 @@ final class ShortcutStore {
 
     func reloadAll() async {
         reloadSystem()
-        customHotkeys = storage.load()
+        loadCustomHotkeys()
         registerHotkeys()
         refreshBackups()
         await reloadAppMenus()
+    }
+
+    func loadCustomHotkeys() {
+        do {
+            customHotkeys = try storage.load()
+            customStorageCorrupted = false
+        } catch {
+            customStorageCorrupted = true
+            lastError = error.localizedDescription
+        }
     }
 
     func reloadSystem() {
@@ -179,81 +191,141 @@ final class ShortcutStore {
 
     // MARK: System shortcuts
 
-    func setSystemShortcut(id: Int, combo: KeyCombo?, enabled: Bool) {
-        guard prepareForWrite() else { return }
-        symbolic.setShortcut(id: id, combo: combo, enabled: enabled, layout: KeyboardLayout.shared)
+    @discardableResult
+    func setSystemShortcut(id: Int, combo: KeyCombo?, enabled: Bool) -> Bool {
+        guard prepareForWrite() else { return false }
+        do {
+            try symbolic.setShortcut(id: id, combo: combo, enabled: enabled, layout: KeyboardLayout.shared)
+        } catch {
+            lastError = error.localizedDescription
+            return false
+        }
         applySystemChanges()
+        return true
     }
 
-    func setSystemEnabled(id: Int, enabled: Bool) {
-        guard prepareForWrite() else { return }
-        symbolic.setEnabled(id: id, enabled: enabled)
+    @discardableResult
+    func setSystemEnabled(id: Int, enabled: Bool) -> Bool {
+        guard prepareForWrite() else { return false }
+        do {
+            try symbolic.setEnabled(id: id, enabled: enabled)
+        } catch {
+            lastError = error.localizedDescription
+            return false
+        }
         applySystemChanges()
+        return true
     }
 
-    func resetSystemShortcut(id: Int) {
-        guard prepareForWrite() else { return }
-        symbolic.resetToDefault(id: id)
+    @discardableResult
+    func resetSystemShortcut(id: Int) -> Bool {
+        guard prepareForWrite() else { return false }
+        do {
+            try symbolic.resetToDefault(id: id)
+        } catch {
+            lastError = error.localizedDescription
+            return false
+        }
         applySystemChanges()
+        return true
     }
 
     // MARK: App menu shortcuts
 
     /// Adds or updates an app menu shortcut. If `oldTitle` differs, the old entry is removed.
+    @discardableResult
     func setAppMenuShortcut(domain: String, menuTitle: String, combo: KeyCombo, replacing oldTitle: String? = nil) async -> Bool {
         let trimmedTitle = menuTitle.trimmingCharacters(in: .whitespaces)
         guard prepareForWrite() else { return false }
         do {
             try appMenus.set(menuTitle: trimmedTitle, combo: combo, domain: domain, layout: KeyboardLayout.shared)
-            if let oldTitle, oldTitle != trimmedTitle { appMenus.remove(menuTitle: oldTitle, domain: domain) }
+            if let oldTitle, oldTitle != trimmedTitle {
+                try appMenus.remove(menuTitle: oldTitle, domain: domain)
+            }
         } catch {
             lastError = error.localizedDescription
+            await reloadAppMenus()
             return false
         }
         await reloadAppMenus()
         return true
     }
 
-    func removeAppMenuShortcut(domain: String, menuTitle: String) async {
-        guard prepareForWrite() else { return }
-        appMenus.remove(menuTitle: menuTitle, domain: domain)
+    @discardableResult
+    func removeAppMenuShortcut(domain: String, menuTitle: String) async -> Bool {
+        guard prepareForWrite() else { return false }
+        do {
+            try appMenus.remove(menuTitle: menuTitle, domain: domain)
+        } catch {
+            lastError = error.localizedDescription
+            await reloadAppMenus()
+            return false
+        }
         await reloadAppMenus()
+        return true
     }
 
     // MARK: Custom hotkeys
 
-    private func normalizedCustomHotkey(_ hotkey: CustomHotkey) -> CustomHotkey {
+    func normalizedCustomHotkey(_ hotkey: CustomHotkey) -> CustomHotkey {
         var copy = hotkey
         copy.combo?.modifiers.remove(.function)
         return copy
     }
 
-    func addCustomHotkey(_ hotkey: CustomHotkey) {
-        customHotkeys.append(normalizedCustomHotkey(hotkey))
-        persistCustomHotkeys()
+    @discardableResult
+    func addCustomHotkey(_ hotkey: CustomHotkey) -> Bool {
+        guard !customStorageCorrupted else {
+            lastError = "Custom hotkeys file is corrupted. Resolve or restore it before making changes."
+            return false
+        }
+        guard prepareForWrite() else { return false }
+        var next = customHotkeys
+        next.append(normalizedCustomHotkey(hotkey))
+        return commitCustomHotkeys(next)
     }
 
-    func updateCustomHotkey(_ hotkey: CustomHotkey) {
-        guard let i = customHotkeys.firstIndex(where: { $0.id == hotkey.id }) else { return }
-        customHotkeys[i] = normalizedCustomHotkey(hotkey)
-        persistCustomHotkeys()
+    @discardableResult
+    func updateCustomHotkey(_ hotkey: CustomHotkey) -> Bool {
+        guard !customStorageCorrupted else {
+            lastError = "Custom hotkeys file is corrupted. Resolve or restore it before making changes."
+            return false
+        }
+        guard let i = customHotkeys.firstIndex(where: { $0.id == hotkey.id }) else { return false }
+        guard prepareForWrite() else { return false }
+        var next = customHotkeys
+        next[i] = normalizedCustomHotkey(hotkey)
+        return commitCustomHotkeys(next)
     }
 
-    func deleteCustomHotkey(id: UUID) {
-        customHotkeys.removeAll { $0.id == id }
-        persistCustomHotkeys()
+    @discardableResult
+    func deleteCustomHotkey(id: UUID) -> Bool {
+        guard !customStorageCorrupted else {
+            lastError = "Custom hotkeys file is corrupted. Resolve or restore it before making changes."
+            return false
+        }
+        guard prepareForWrite() else { return false }
+        let next = customHotkeys.filter { $0.id != id }
+        return commitCustomHotkeys(next)
     }
 
-    func upsertCustomHotkeys(_ items: [CustomHotkey]) {
+    @discardableResult
+    func upsertCustomHotkeys(_ items: [CustomHotkey]) -> Bool {
+        guard !customStorageCorrupted else {
+            lastError = "Custom hotkeys file is corrupted. Resolve or restore it before making changes."
+            return false
+        }
+        guard prepareForWrite() else { return false }
+        var next = customHotkeys
         for rawItem in items {
             let item = normalizedCustomHotkey(rawItem)
-            if let i = customHotkeys.firstIndex(where: { $0.id == item.id }) {
-                customHotkeys[i] = item
+            if let i = next.firstIndex(where: { $0.id == item.id }) {
+                next[i] = item
             } else {
-                customHotkeys.append(item)
+                next.append(item)
             }
         }
-        persistCustomHotkeys()
+        return commitCustomHotkeys(next)
     }
 
     func run(_ action: HotkeyAction) async {
@@ -264,10 +336,22 @@ final class ShortcutStore {
         if !result.success { ActionRunner.logger.error("Action failed: \(result.output, privacy: .public)") }
     }
 
-    private func persistCustomHotkeys() {
-        do { try storage.save(customHotkeys) } catch { lastError = "Couldn't save hotkeys: \(error.localizedDescription)" }
+    func applyCommittedCustomHotkeys(_ next: [CustomHotkey]) throws {
+        try storage.save(next)
+        customHotkeys = next
         registerHotkeys()
         recomputeConflicts()
+    }
+
+    @discardableResult
+    func commitCustomHotkeys(_ next: [CustomHotkey]) -> Bool {
+        do {
+            try applyCommittedCustomHotkeys(next)
+        } catch {
+            lastError = "Couldn't save hotkeys: \(error.localizedDescription)"
+            return false
+        }
+        return true
     }
 
     /// (Re)registers all enabled custom hotkeys with Carbon.
@@ -312,7 +396,7 @@ final class ShortcutStore {
             refreshBackups()
             return
         }
-        customHotkeys = storage.load()
+        loadCustomHotkeys()
         registerHotkeys()
         refreshBackups()
         applySystemChanges()

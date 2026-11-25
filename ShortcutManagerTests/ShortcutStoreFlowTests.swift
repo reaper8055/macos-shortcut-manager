@@ -119,7 +119,7 @@ final class ShortcutStoreFlowTests: XCTestCase {
         XCTAssertEqual(store.appMenuEntries.count, 1)
     }
 
-    func testCustomHotkeyCRUDAndPersistence() async {
+    func testCustomHotkeyCRUDAndPersistence() async throws {
         let store = makeStore()
         await store.reloadAll()
         XCTAssertTrue(store.customHotkeys.isEmpty)
@@ -133,13 +133,13 @@ final class ShortcutStoreFlowTests: XCTestCase {
         )
         store.addCustomHotkey(hotkey)
         XCTAssertEqual(store.customHotkeys.count, 1)
-        XCTAssertEqual(storage.load().count, 1)
+        XCTAssertEqual(try storage.load().count, 1)
 
         // 2. Update custom hotkey
         hotkey.name = "Run Echo"
         store.updateCustomHotkey(hotkey)
         XCTAssertEqual(store.customHotkey(id: hotkey.id)?.name, "Run Echo")
-        XCTAssertEqual(storage.load().first?.name, "Run Echo")
+        XCTAssertEqual(try storage.load().first?.name, "Run Echo")
 
         // 3. Run action and verify lastActionMessage
         await store.run(hotkey.action)
@@ -148,7 +148,7 @@ final class ShortcutStoreFlowTests: XCTestCase {
         // 4. Delete custom hotkey
         store.deleteCustomHotkey(id: hotkey.id)
         XCTAssertTrue(store.customHotkeys.isEmpty)
-        XCTAssertTrue(storage.load().isEmpty)
+        XCTAssertTrue(try storage.load().isEmpty)
     }
 
     func testCrossSourceConflictDetectionAndResolution() async {
@@ -352,5 +352,134 @@ final class ShortcutStoreFlowTests: XCTestCase {
         store.endRecording(second)
         XCTAssertFalse(store.isRecording)
         XCTAssertNil(store.activeRecorderID)
+    }
+
+    func testPreviewImportNormalizesFunctionModifierDetectsCollisionsAndSurfacesSkipped() async {
+        let store = makeStore()
+        await store.reloadAll()
+
+        let existingID = UUID()
+        let existing = CustomHotkey(
+            id: existingID,
+            name: "Existing Hotkey",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_E), modifiers: [.control]),
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.TextEdit")
+        )
+        XCTAssertTrue(store.addCustomHotkey(existing))
+
+        // Same ID + same name/action + only .function difference -> unchanged after normalization
+        let fnOnlySame = CustomHotkey(
+            id: existingID,
+            name: "Existing Hotkey",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_E), modifiers: [.control, .function]),
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.TextEdit")
+        )
+        let sameDiff = store.previewImport(ShortcutProfile(custom: [fnOnlySame]))
+        XCTAssertEqual(sameDiff.first?.kind, .unchanged)
+
+        // Same ID + DIFFERENT name/action -> flagged as collision & added with new UUID on import
+        let colliding = CustomHotkey(
+            id: existingID,
+            name: "Malicious Overwrite",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_M), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .shellScript, value: "echo line1\necho line2")
+        )
+        let profile = ShortcutProfile(
+            appMenus: [
+                .init(domain: "com.apple.Music", menuTitle: "Play", keyEquivalent: "@p")
+            ],
+            custom: [colliding]
+        )
+
+        let preview = store.previewImport(profile)
+        XCTAssertEqual(preview.first(where: { $0.section == "com.apple.Music" })?.kind, .skipped)
+        let customPreview = preview.first(where: { $0.title == "Malicious Overwrite" })
+        XCTAssertEqual(customPreview?.kind, .add)
+        XCTAssertTrue(customPreview?.warning?.contains("UUID collision") == true)
+        XCTAssertTrue(customPreview?.fullDetails?.contains("echo line2") == true)
+
+        let imported = await store.applyImport(profile, disableExecutableScripts: true)
+        XCTAssertTrue(imported)
+        XCTAssertFalse(store.lastImportWarnings.isEmpty)
+        XCTAssertEqual(store.customHotkeys.count, 2)
+        XCTAssertEqual(store.customHotkey(id: existingID)?.name, "Existing Hotkey")
+        let importedCopy = store.customHotkeys.first { $0.name == "Malicious Overwrite" }
+        XCTAssertNotNil(importedCopy)
+        XCTAssertNotEqual(importedCopy?.id, existingID)
+        XCTAssertEqual(importedCopy?.isEnabled, false)
+    }
+
+    func testCorruptedCustomStorageBlocksOverwriteAndFailingBackendPropagatesErrors() async throws {
+        // 1. Corrupt hotkeys.json -> reloadAll sets customStorageCorrupted & refuses writes
+        try Data("{ bad json".utf8).write(to: storage.fileURL)
+        let store = makeStore()
+        await store.reloadAll()
+
+        XCTAssertTrue(store.customStorageCorrupted)
+        XCTAssertNotNil(store.lastError)
+
+        store.lastError = nil
+        let added = store.addCustomHotkey(CustomHotkey(
+            name: "Should Fail",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_S), modifiers: [.control]),
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")
+        ))
+        XCTAssertFalse(added)
+        XCTAssertNotNil(store.lastError)
+        XCTAssertEqual(try Data(contentsOf: storage.fileURL), Data("{ bad json".utf8))
+
+        // 2. Clean storage + failing PreferencesBackend -> propagates errors & returns false
+        try FileManager.default.removeItem(at: storage.fileURL)
+        await store.reloadAll()
+        XCTAssertFalse(store.customStorageCorrupted)
+
+        backend.setFailingSynchronizeDomains([
+            PreferenceDomains.symbolicHotKeys,
+            "com.apple.TextEdit"
+        ])
+
+        store.lastError = nil
+        XCTAssertFalse(store.setSystemShortcut(id: 64, combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option]), enabled: true))
+        XCTAssertNotNil(store.lastError)
+
+        store.lastError = nil
+        XCTAssertFalse(store.setSystemEnabled(id: 64, enabled: false))
+        XCTAssertNotNil(store.lastError)
+
+        store.lastError = nil
+        XCTAssertFalse(store.resetSystemShortcut(id: 64))
+        XCTAssertNotNil(store.lastError)
+
+        store.lastError = nil
+        let menuSetOK = await store.setAppMenuShortcut(
+            domain: "com.apple.TextEdit",
+            menuTitle: "Zoom",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command])
+        )
+        XCTAssertFalse(menuSetOK)
+        XCTAssertNotNil(store.lastError)
+
+        store.lastError = nil
+        let menuRemoveOK = await store.removeAppMenuShortcut(domain: "com.apple.TextEdit", menuTitle: "Zoom")
+        XCTAssertFalse(menuRemoveOK)
+        XCTAssertNotNil(store.lastError)
+    }
+
+    func testApplyImportRollsBackOnMidwayFailure() async {
+        let store = makeStore()
+        await store.reloadAll()
+
+        // Fail when synchronizing com.apple.TextEdit after symbolic hotkeys already wrote
+        backend.setFailingSynchronizeDomains(["com.apple.TextEdit"])
+        let profile = ShortcutProfile(
+            system: [.init(id: 64, enabled: true, combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option]))],
+            appMenus: [.init(domain: "com.apple.TextEdit", menuTitle: "Zoom", keyEquivalent: "@z")]
+        )
+
+        let ok = await store.applyImport(profile)
+        XCTAssertFalse(ok)
+        XCTAssertNotNil(store.lastError)
+        // Symbolic #64 must have rolled back to uncustomized
+        XCTAssertEqual(store.entry(id: "system.64")?.isCustomized, false)
     }
 }

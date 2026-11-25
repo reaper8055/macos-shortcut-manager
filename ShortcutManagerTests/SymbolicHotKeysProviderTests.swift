@@ -46,25 +46,25 @@ final class SymbolicHotKeysProviderTests: XCTestCase {
         XCTAssertNil(noKey?.combo)
     }
 
-    func testSetToggleAndResetToDefault() {
+    func testSetToggleAndResetToDefault() throws {
         let backend = InMemoryPreferencesBackend()
         let provider = SymbolicHotKeysProvider(backend: backend)
         let layout = KeyboardLayout.usANSI
 
         let newCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_L), modifiers: [.control, .option])
-        provider.setShortcut(id: 79, combo: newCombo, enabled: true, layout: layout)
+        try provider.setShortcut(id: 79, combo: newCombo, enabled: true, layout: layout)
 
         var entry = provider.loadEntries().first { $0.source == .system(id: 79) }!
         XCTAssertEqual(entry.combo, newCombo)
         XCTAssertTrue(entry.isCustomized)
         XCTAssertTrue(entry.isEnabled)
 
-        provider.setEnabled(id: 79, enabled: false)
+        try provider.setEnabled(id: 79, enabled: false)
         entry = provider.loadEntries().first { $0.source == .system(id: 79) }!
         XCTAssertFalse(entry.isEnabled)
         XCTAssertEqual(entry.combo, newCombo)
 
-        provider.resetToDefault(id: 79)
+        try provider.resetToDefault(id: 79)
         entry = provider.loadEntries().first { $0.source == .system(id: 79) }!
         XCTAssertFalse(entry.isCustomized)
         XCTAssertEqual(entry.combo, entry.defaultCombo)
