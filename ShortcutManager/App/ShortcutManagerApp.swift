@@ -35,6 +35,8 @@ final class UIState {
     var presentedSheet: PresentedSheet?
     var searchText = ""
     var comboFilter: KeyCombo?
+    var isSettingsWindowKey = false
+    var isSettingsSheetPresented = false
 }
 
 @main
@@ -50,6 +52,7 @@ struct ShortcutManagerApp: App {
     }
 
     init() {
+        AppSettingsKey.registerDefaults()
         let store: ShortcutStore
         #if DEBUG
         let isScreenshots = ProcessInfo.processInfo.environment["EXPORT_SCREENSHOTS"] == "1"
@@ -151,8 +154,8 @@ private struct ShortcutCommands: Commands {
     let ui: UIState
 
     private func ensureMainWindow() {
-        openWindow(id: "main")
-        AppDelegate.showMainWindow()
+        AppDelegate.openMainWindowAction = { openWindow(id: "main") }
+        AppDelegate.showMainWindow(using: { openWindow(id: "main") })
     }
 
     var body: some Commands {

@@ -12,6 +12,7 @@ struct RunningAppMenuPickerSheet: View {
     @State private var search = ""
     @State private var includeFullPath = false
     @State private var accessibilityGranted = Permissions.accessibilityGranted
+    @State private var loadTask: Task<Void, Never>?
 
     private var filtered: [MenuItemInfo] {
         guard !search.isEmpty else { return items }
@@ -37,7 +38,7 @@ struct RunningAppMenuPickerSheet: View {
                             Permissions.requestAccessibility()
                         }
                         Button("Refresh") {
-                            Task { await loadMenuItems() }
+                            startLoading()
                         }
                     }
                 }
@@ -84,32 +85,48 @@ struct RunningAppMenuPickerSheet: View {
         }
         .padding(16)
         .frame(width: 520, height: 420)
-        .task {
-            await loadMenuItems()
+        .onAppear {
+            startLoading()
+        }
+        .onDisappear {
+            loadTask?.cancel()
+            loadTask = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if Permissions.accessibilityGranted && (!accessibilityGranted || items.isEmpty) {
-                Task { await loadMenuItems() }
+            let granted = Permissions.accessibilityGranted
+            if granted && (!accessibilityGranted || (items.isEmpty && loadTask == nil)) {
+                startLoading()
             } else {
-                accessibilityGranted = Permissions.accessibilityGranted
+                accessibilityGranted = granted
             }
         }
     }
 
-    private func loadMenuItems() async {
+    private func startLoading() {
+        loadTask?.cancel()
         accessibilityGranted = Permissions.accessibilityGranted
         guard accessibilityGranted,
               let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
+            loadTask = nil
             isLoading = false
             return
         }
         isLoading = true
         let pid = app.processIdentifier
         let layout = KeyboardLayout.shared
-        let loaded = await Task.detached(priority: .userInitiated) {
-            AccessibilityMenuReader.readMenuItems(pid: pid, layout: layout)
-        }.value
-        items = loaded
-        isLoading = false
+        loadTask = Task {
+            let worker = Task.detached(priority: .userInitiated) {
+                AccessibilityMenuReader.readMenuItems(pid: pid, layout: layout)
+            }
+            let loaded = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            items = loaded
+            isLoading = false
+            loadTask = nil
+        }
     }
 }

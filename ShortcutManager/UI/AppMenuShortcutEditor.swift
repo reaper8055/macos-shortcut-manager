@@ -10,7 +10,10 @@ struct AppMenuShortcutDetailView: View {
     @State private var combo: KeyCombo?
     @State private var useFullPath = false
     @State private var isRelaunching = false
+    @State private var relaunchTask: Task<Void, Never>?
+    @State private var relaunchError: String?
     @State private var showMenuPicker = false
+    @State private var confirmDelete = false
 
     private var domainAndTitle: (domain: String, title: String)? {
         if case .appMenu(let d, let t) = entry.source { return (d, t) }
@@ -19,6 +22,10 @@ struct AppMenuShortcutDetailView: View {
 
     private var parsedMenuTitle: String {
         AppMenuShortcutsProvider.parseUserInput(menuTitle, useFullPath: useFullPath)
+    }
+
+    private var isComboEncodable: Bool {
+        combo?.userKeyEquivalent(layout: KeyboardLayout.shared) != nil
     }
 
     var body: some View {
@@ -38,7 +45,7 @@ struct AppMenuShortcutDetailView: View {
                         }
                         Spacer()
                         Button(role: .destructive) {
-                            Task { await store.removeAppMenuShortcut(domain: info.domain, menuTitle: info.title) }
+                            confirmDelete = true
                         } label: {
                             Label("Delete", systemImage: "trash")
                         }
@@ -75,15 +82,21 @@ struct AppMenuShortcutDetailView: View {
                                 conflictScope: info.domain == PreferenceDomains.global ? nil : info.domain,
                                 excludingEntryID: entry.id,
                                 requireModifier: false,
-                                allowFunctionModifier: false
+                                allowFunctionModifier: false,
+                                isValidCombo: { candidate in
+                                    candidate.userKeyEquivalent(layout: KeyboardLayout.shared) != nil
+                                        ? nil
+                                        : "This key can't be used for an app menu shortcut."
+                                }
                             )
                         }
 
                         HStack {
                             Button("Save Changes") {
-                                guard let combo else { return }
+                                guard let combo, isComboEncodable else { return }
                                 let storedTitle = parsedMenuTitle
                                 guard !storedTitle.isEmpty else { return }
+                                let previousEntryID = entry.id
                                 Task {
                                     if await store.setAppMenuShortcut(
                                         domain: info.domain,
@@ -91,19 +104,30 @@ struct AppMenuShortcutDetailView: View {
                                         combo: combo,
                                         replacing: info.title
                                     ) {
-                                        ui.selectedEntryID = "menu.\(info.domain).\(storedTitle)"
+                                        if ui.selectedEntryID == previousEntryID {
+                                            ui.selectedEntryID = "menu.\(info.domain).\(storedTitle)"
+                                        }
                                     }
                                 }
                             }
                             .buttonStyle(.borderedProminent)
-                            .disabled(combo == nil || parsedMenuTitle.isEmpty)
+                            .disabled(!isComboEncodable || parsedMenuTitle.isEmpty)
 
                             if info.domain != PreferenceDomains.global && AppRelauncher.isRunning(info.domain) {
                                 Button {
+                                    cancelRelaunchTask()
+                                    relaunchError = nil
                                     isRelaunching = true
-                                    Task {
-                                        _ = await AppRelauncher.relaunch(bundleID: info.domain)
+                                    let domain = info.domain
+                                    let appName = entry.category
+                                    relaunchTask = Task {
+                                        let ok = await AppRelauncher.relaunch(bundleID: domain)
+                                        guard !Task.isCancelled else { return }
                                         isRelaunching = false
+                                        relaunchTask = nil
+                                        if !ok {
+                                            relaunchError = "Could not relaunch \(appName). Quit and reopen it manually to apply changes."
+                                        }
                                     }
                                 } label: {
                                     Label(isRelaunching ? "Relaunching…" : "Relaunch \(entry.category)",
@@ -111,6 +135,12 @@ struct AppMenuShortcutDetailView: View {
                                 }
                                 .disabled(isRelaunching)
                             }
+                        }
+
+                        if let relaunchError {
+                            Label(relaunchError, systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.red)
                         }
                     }
                     .formStyle(.grouped)
@@ -121,10 +151,30 @@ struct AppMenuShortcutDetailView: View {
                         (menuTitle, useFullPath) = AppMenuShortcutsProvider.editablePath(pickedTitle)
                     }
                 }
+                .confirmationDialog(
+                    "Delete App Menu Shortcut?",
+                    isPresented: $confirmDelete,
+                    titleVisibility: .visible
+                ) {
+                    Button("Delete", role: .destructive) {
+                        cancelRelaunchTask()
+                        Task { await store.removeAppMenuShortcut(domain: info.domain, menuTitle: info.title) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This will remove the custom shortcut for “\(entry.title)” in \(entry.category).")
+                }
             }
         }
         .onAppear { sync() }
-        .onChange(of: entry) { _, _ in sync() }
+        .onDisappear { cancelRelaunchTask() }
+        .onChange(of: entry) { _, _ in
+            cancelRelaunchTask()
+            relaunchError = nil
+            showMenuPicker = false
+            confirmDelete = false
+            sync()
+        }
     }
 
     private func sync() {
@@ -132,6 +182,12 @@ struct AppMenuShortcutDetailView: View {
             (menuTitle, useFullPath) = AppMenuShortcutsProvider.editablePath(rawTitle)
         }
         combo = entry.combo
+    }
+
+    private func cancelRelaunchTask() {
+        relaunchTask?.cancel()
+        relaunchTask = nil
+        isRelaunching = false
     }
 }
 
@@ -190,7 +246,12 @@ struct NewAppMenuShortcutSheet: View {
                         conflictScope: selectedDomain == PreferenceDomains.global ? nil : selectedDomain,
                         excludingEntryID: nil,
                         requireModifier: false,
-                        allowFunctionModifier: false
+                        allowFunctionModifier: false,
+                        isValidCombo: { candidate in
+                            candidate.userKeyEquivalent(layout: KeyboardLayout.shared) != nil
+                                ? nil
+                                : "This key can't be used for an app menu shortcut."
+                        }
                     )
                 }
             }
@@ -209,7 +270,7 @@ struct NewAppMenuShortcutSheet: View {
                     dismiss()
                 }
                 Button("Add Shortcut") {
-                    guard let combo else { return }
+                    guard let combo, combo.userKeyEquivalent(layout: KeyboardLayout.shared) != nil else { return }
                     let storedTitle = parsedMenuTitle
                     guard !storedTitle.isEmpty else { return }
                     errorMessage = nil
@@ -224,7 +285,7 @@ struct NewAppMenuShortcutSheet: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(combo == nil || parsedMenuTitle.isEmpty)
+                .disabled(combo?.userKeyEquivalent(layout: KeyboardLayout.shared) == nil || parsedMenuTitle.isEmpty)
             }
         }
         .padding(20)

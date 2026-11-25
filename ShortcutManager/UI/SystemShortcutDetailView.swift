@@ -5,6 +5,7 @@ struct SystemShortcutDetailView: View {
     let entry: ShortcutEntry
 
     @State private var combo: KeyCombo?
+    @State private var isEnabled: Bool = false
 
     private var systemID: Int? {
         if case .system(let id) = entry.source { return id }
@@ -44,10 +45,13 @@ struct SystemShortcutDetailView: View {
                 } else if let id = systemID {
                     Form {
                         Toggle("Enabled", isOn: Binding(
-                            get: { entry.isEnabled },
+                            get: { isEnabled },
                             set: { newValue in
-                                guard newValue != entry.isEnabled else { return }
-                                store.setSystemEnabled(id: id, enabled: newValue)
+                                guard newValue != isEnabled else { return }
+                                isEnabled = newValue
+                                if !store.setSystemEnabled(id: id, enabled: newValue) {
+                                    syncFromEntry()
+                                }
                             }
                         ))
 
@@ -58,7 +62,9 @@ struct SystemShortcutDetailView: View {
                                 excludingEntryID: entry.id,
                                 requireModifier: false
                             ) { newCombo in
-                                store.setSystemShortcut(id: id, combo: newCombo, enabled: entry.isEnabled)
+                                if !store.setSystemShortcut(id: id, combo: newCombo, enabled: isEnabled) {
+                                    syncFromEntry()
+                                }
                             }
                         }
 
@@ -73,7 +79,9 @@ struct SystemShortcutDetailView: View {
                         if entry.isCustomized {
                             HStack {
                                 Button("Reset to macOS Default") {
-                                    store.resetSystemShortcut(id: id)
+                                    if !store.resetSystemShortcut(id: id) {
+                                        syncFromEntry()
+                                    }
                                 }
                                 Text("Currently customized in com.apple.symbolichotkeys")
                                     .font(.caption)
@@ -92,5 +100,6 @@ struct SystemShortcutDetailView: View {
 
     private func syncFromEntry() {
         combo = entry.combo
+        isEnabled = entry.isEnabled
     }
 }

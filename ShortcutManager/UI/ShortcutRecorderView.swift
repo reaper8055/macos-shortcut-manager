@@ -12,6 +12,7 @@ struct ShortcutRecorderView: View {
     var requireModifier: Bool = true
     var allowFunctionModifier: Bool = true
     var onChange: ((KeyCombo?) -> Void)? = nil
+    var isValidCombo: ((KeyCombo) -> String?)? = nil
 
     @State private var recorderID = UUID()
     @State private var isRecording = false
@@ -119,7 +120,6 @@ struct ShortcutRecorderView: View {
         store.beginRecording(recorderID)
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
             handleKeyEvent(event)
-            return nil
         }
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
             if let anchorView, event.window === anchorView.window {
@@ -159,7 +159,9 @@ struct ShortcutRecorderView: View {
         }
     }
 
-    private func handleKeyEvent(_ event: NSEvent) {
+    private func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
+        guard !event.isARepeat else { return nil }
+
         var mods = Modifiers(eventFlags: event.modifierFlags)
         if !allowFunctionModifier {
             mods.remove(.function)
@@ -169,26 +171,40 @@ struct ShortcutRecorderView: View {
         // Bare Escape cancels recording; bare Delete/Backspace clears the shortcut.
         if mods.isEmpty && keyCode == UInt16(kVK_Escape) {
             stopRecording()
-            return
+            return nil
         }
         if mods.isEmpty && (keyCode == UInt16(kVK_Delete) || keyCode == UInt16(kVK_ForwardDelete)) {
             stopRecording()
             combo = nil
+            validationMessage = nil
             onChange?(nil)
-            return
+            return nil
+        }
+
+        // When modifiers are optional, let bare Tab/Return/KeypadEnter pass through for focus/form submission.
+        if !requireModifier && mods.isEmpty &&
+            (keyCode == UInt16(kVK_Tab) || keyCode == UInt16(kVK_Return) || keyCode == UInt16(kVK_ANSI_KeypadEnter)) {
+            stopRecording()
+            return event
         }
 
         let candidate = KeyCombo(keyCode: keyCode, modifiers: mods)
         if requireModifier && !candidate.isValidHotkey {
             validationMessage = "Include at least ⌘, ⌥, or ⌃ (or use F1–F20)."
             NSSound.beep()
-            return
+            return nil
+        }
+        if let customError = isValidCombo?(candidate) {
+            validationMessage = customError
+            NSSound.beep()
+            return nil
         }
 
         validationMessage = nil
         stopRecording()
         combo = candidate
         onChange?(candidate)
+        return nil
     }
 }
 

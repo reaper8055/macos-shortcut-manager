@@ -4,6 +4,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var store: ShortcutStore?
     @MainActor static var ui: UIState?
     @MainActor static var tempTestDirectory: URL?
+    @MainActor static var openMainWindowAction: (@MainActor () -> Void)?
 
     private var observers: [NSObjectProtocol] = []
 
@@ -86,13 +87,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Brings the main window forward (used when SwiftUI's openWindow isn't available, e.g. Dock reopen).
-    @MainActor static func showMainWindow() {
+    /// Brings the main window forward, deminiaturizing or opening it via SwiftUI when needed.
+    @MainActor static func showMainWindow(using openWindow: (() -> Void)? = nil) {
         NSApp.setActivationPolicy(.regular)
         applyApplicationIcon()
         if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }) {
+            if window.isMiniaturized {
+                window.deminiaturize(nil)
+            } else if !window.isVisible {
+                (openWindow ?? openMainWindowAction)?()
+            }
             window.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+        } else {
+            (openWindow ?? openMainWindowAction)?()
+            NSApp.activate()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }) {
+                        if window.isMiniaturized {
+                            window.deminiaturize(nil)
+                        }
+                        window.makeKeyAndOrderFront(nil)
+                    }
+                    NSApp.activate()
+                }
+            }
         }
-        NSApp.activate()
     }
 }

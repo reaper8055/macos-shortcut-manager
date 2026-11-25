@@ -92,7 +92,9 @@ struct ImportProfileSheet: View {
 
     @State private var profile: ShortcutProfile?
     @State private var changes: [ProfileChange] = []
-    @State private var errorMessage: String?
+    @State private var loadError: String?
+    @State private var applyError: String?
+    @State private var isApplying = false
     @State private var disableExecutableScripts = true
     @State private var selectedChangeID: ProfileChange.ID?
     @State private var isInspectorExpanded = false
@@ -131,10 +133,10 @@ struct ImportProfileSheet: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            if let errorMessage {
+            if let loadError {
                 ContentUnavailableView("Cannot Import Profile",
                                        systemImage: "exclamationmark.triangle",
-                                       description: Text(errorMessage))
+                                       description: Text(loadError))
             } else if changes.isEmpty {
                 ContentUnavailableView("No Shortcuts in Profile",
                                        systemImage: "doc",
@@ -255,22 +257,38 @@ struct ImportProfileSheet: View {
                 }
             }
 
+            if let applyError {
+                HStack(spacing: 8) {
+                    Label(applyError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                    Spacer()
+                }
+                .padding(8)
+                .background(.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+            }
+
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .disabled(isApplying)
                 if let profile, !changes.isEmpty {
-                    Button("Apply Import") {
+                    Button(isApplying ? "Applying…" : "Apply Import") {
+                        applyError = nil
+                        isApplying = true
                         Task {
                             let ok = await store.applyImport(profile, disableExecutableScripts: disableExecutableScripts)
+                            isApplying = false
                             if ok {
                                 dismiss()
                             } else {
-                                errorMessage = store.lastError ?? "Import failed."
+                                applyError = store.lastError ?? "Import failed."
                                 store.lastError = nil
                             }
                         }
                     }
                     .buttonStyle(.borderedProminent)
+                    .disabled(isApplying)
                 }
             }
         }
@@ -287,7 +305,7 @@ struct ImportProfileSheet: View {
                     || decoded.containsNonWebURLs
                     || preview.contains { $0.warning != nil }
             } catch {
-                errorMessage = error.localizedDescription
+                loadError = error.localizedDescription
             }
         }
     }

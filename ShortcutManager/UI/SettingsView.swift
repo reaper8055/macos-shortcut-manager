@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(ShortcutStore.self) private var store
     @Environment(UIState.self) private var ui
+    @Environment(\.openWindow) private var openWindow
 
     @AppStorage(AppSettingsKey.showMenuBarIcon) private var showMenuBarIcon = true
     @AppStorage(AppSettingsKey.hideDockIconWhenClosed) private var hideDockIconWhenClosed = true
@@ -16,6 +17,7 @@ struct SettingsView: View {
     @State private var accessibilityGranted = Permissions.accessibilityGranted
     @State private var confirmRestoreBackup: Backup?
     @State private var presentedProfileSheet: PresentedSheet?
+    @State private var settingsWindow: NSWindow?
 
     private var activeVariant: AppIconVariant {
         AppIconVariant(rawValue: iconVariantRaw) ?? .optionA
@@ -52,10 +54,41 @@ struct SettingsView: View {
                 EmptyView()
             }
         }
+        .background(SettingsWindowResolver { window in
+            if settingsWindow !== window {
+                settingsWindow = window
+                ui.isSettingsWindowKey = window?.isKeyWindow ?? false
+            }
+        })
+        .onAppear {
+            AppDelegate.openMainWindowAction = { openWindow(id: "main") }
+            ui.isSettingsWindowKey = settingsWindow?.isKeyWindow ?? false
+        }
+        .onDisappear {
+            ui.isSettingsWindowKey = false
+            ui.isSettingsSheetPresented = false
+        }
+        .onChange(of: presentedProfileSheet != nil) { _, isPresented in
+            ui.isSettingsSheetPresented = isPresented
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            guard let w = note.object as? NSWindow, w === settingsWindow else { return }
+            ui.isSettingsWindowKey = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+            guard let w = note.object as? NSWindow, w === settingsWindow else { return }
+            ui.isSettingsWindowKey = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            guard let w = note.object as? NSWindow, w === settingsWindow else { return }
+            ui.isSettingsWindowKey = false
+        }
         .alert("Shortcut Manager", isPresented: Binding(
             get: {
-                let mainVisible = NSApp.windows.contains { $0.identifier?.rawValue.hasPrefix("main") == true && $0.isVisible }
-                return store.lastError != nil && presentedProfileSheet == nil && !mainVisible
+                let mainVisible = NSApp.windows.contains {
+                    $0.identifier?.rawValue.hasPrefix("main") == true && $0.isVisible && !$0.isMiniaturized
+                }
+                return store.lastError != nil && presentedProfileSheet == nil && (ui.isSettingsWindowKey || !mainVisible)
             },
             set: { if !$0 { store.lastError = nil } }
         )) {
@@ -283,5 +316,31 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct SettingsWindowResolver: NSViewRepresentable {
+    let onResolve: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> WindowObservingNSView {
+        let view = WindowObservingNSView(frame: .zero)
+        view.onResolve = onResolve
+        return view
+    }
+
+    func updateNSView(_ nsView: WindowObservingNSView, context: Context) {
+        nsView.onResolve = onResolve
+        if nsView.window != nil {
+            onResolve(nsView.window)
+        }
+    }
+}
+
+private final class WindowObservingNSView: NSView {
+    var onResolve: ((NSWindow?) -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onResolve?(window)
     }
 }

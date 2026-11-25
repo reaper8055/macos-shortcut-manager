@@ -98,6 +98,57 @@ struct MenuBarView: View {
                         }
                     }
                 }
+
+                if store.customHotkeys.count > 6 {
+                    Button {
+                        ui.sidebar = .custom
+                        ui.searchText = ""
+                        ui.comboFilter = nil
+                        openMainWindow(selecting: nil)
+                    } label: {
+                        Text("+\(store.customHotkeys.count - 6) more")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Divider()
+            }
+
+            if let error = store.lastError {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .lineLimit(2)
+                    Spacer()
+                    Button {
+                        store.lastError = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Divider()
+            } else if let status = store.lastActionMessage {
+                let isFailure = status.hasPrefix("✗")
+                HStack(spacing: 6) {
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(isFailure ? .red : .secondary)
+                        .lineLimit(2)
+                    Spacer()
+                    Button {
+                        store.lastActionMessage = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
                 Divider()
             }
 
@@ -117,6 +168,14 @@ struct MenuBarView: View {
                     AppDelegate.applyApplicationIcon(variant: activeVariant)
                     openSettings()
                     NSApp.activate()
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            for window in NSApp.windows where window.isMiniaturized && window.identifier?.rawValue.hasPrefix("main") == false {
+                                window.deminiaturize(nil)
+                            }
+                            NSApp.activate()
+                        }
+                    }
                 }
                 Button("Quit") {
                     NSApplication.shared.terminate(nil)
@@ -125,6 +184,9 @@ struct MenuBarView: View {
         }
         .padding(14)
         .frame(width: 310)
+        .onAppear {
+            AppDelegate.openMainWindowAction = { openWindow(id: "main") }
+        }
     }
 
     private func openMainWindow(selecting id: String?) {
@@ -134,9 +196,7 @@ struct MenuBarView: View {
             ui.comboFilter = nil
             ui.selectedEntryID = id
         }
-        NSApp.setActivationPolicy(.regular)
-        AppDelegate.applyApplicationIcon(variant: activeVariant)
-        openWindow(id: "main")
-        NSApp.activate()
+        AppDelegate.openMainWindowAction = { openWindow(id: "main") }
+        AppDelegate.showMainWindow(using: { openWindow(id: "main") })
     }
 }

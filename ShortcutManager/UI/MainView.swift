@@ -3,6 +3,7 @@ import SwiftUI
 struct MainView: View {
     @Environment(ShortcutStore.self) private var store
     @Environment(UIState.self) private var ui
+    @Environment(\.openWindow) private var openWindow
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     private var filteredEntries: [ShortcutEntry] {
@@ -104,8 +105,16 @@ struct MainView: View {
                     .environment(store)
             }
         }
+        .onAppear {
+            AppDelegate.openMainWindowAction = { openWindow(id: "main") }
+        }
         .alert("Shortcut Manager", isPresented: Binding(
-            get: { store.lastError != nil && ui.presentedSheet == nil },
+            get: {
+                store.lastError != nil
+                    && ui.presentedSheet == nil
+                    && !ui.isSettingsSheetPresented
+                    && !ui.isSettingsWindowKey
+            },
             set: { if !$0 { store.lastError = nil } }
         )) {
             Button("OK", role: .cancel) { store.lastError = nil }
@@ -211,10 +220,13 @@ struct MainView: View {
             switch entry.source {
             case .system:
                 SystemShortcutDetailView(entry: entry)
+                    .id(entry.id)
             case .appMenu:
                 AppMenuShortcutDetailView(entry: entry)
+                    .id(entry.id)
             case .custom(let uuid):
                 CustomHotkeyDetailView(hotkeyID: uuid)
+                    .id(entry.id)
             }
         } else {
             ContentUnavailableView(
