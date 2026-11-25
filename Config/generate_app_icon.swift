@@ -596,24 +596,28 @@ func renderPNG<V: View>(_ view: V, pixelSize: Int, to url: URL) throws {
 @MainActor
 func renderConcept(_ concept: String, compact: Bool, pixelSize: Int, to url: URL) throws {
     switch concept.uppercased() {
+    case "A":
+        try renderPNG(IconConceptA(compact: compact), pixelSize: pixelSize, to: url)
     case "B":
         try renderPNG(IconConceptB(compact: compact), pixelSize: pixelSize, to: url)
     case "C":
         try renderPNG(IconConceptC(compact: compact), pixelSize: pixelSize, to: url)
     default:
-        try renderPNG(IconConceptA(compact: compact), pixelSize: pixelSize, to: url)
+        throw NSError(domain: "IconGen", code: 3, userInfo: [NSLocalizedDescriptionKey: "Unknown concept '\(concept)'. Expected A, B, or C."])
     }
 }
 
 @MainActor
 func renderMenuBarConcept(_ concept: String, pixelSize: Int, to url: URL) throws {
     switch concept.uppercased() {
+    case "A":
+        try renderPNG(MenuBarTemplateA(), pixelSize: pixelSize, to: url)
     case "B":
         try renderPNG(MenuBarTemplateB(), pixelSize: pixelSize, to: url)
     case "C":
         try renderPNG(MenuBarTemplateC(), pixelSize: pixelSize, to: url)
     default:
-        try renderPNG(MenuBarTemplateA(), pixelSize: pixelSize, to: url)
+        throw NSError(domain: "IconGen", code: 3, userInfo: [NSLocalizedDescriptionKey: "Unknown concept '\(concept)'. Expected A, B, or C."])
     }
 }
 
@@ -711,7 +715,12 @@ func generateMenuBarImageSet(concept: String, name: String, in xcassetsDir: URL)
 
 @MainActor
 func main() throws {
-    let selectedConcept = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "A"
+    let rawConcept = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "A"
+    let selectedConcept = rawConcept.uppercased()
+    guard ["A", "B", "C"].contains(selectedConcept) else {
+        fputs("Error: Unknown concept '\(rawConcept)'. Expected one of: A, B, C.\n", stderr)
+        exit(1)
+    }
     let scriptURL = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
     let repoRoot = scriptURL.deletingLastPathComponent().deletingLastPathComponent()
     let xcassetsDir = repoRoot.appendingPathComponent("ShortcutManager/Assets.xcassets")

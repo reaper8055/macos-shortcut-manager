@@ -22,7 +22,7 @@ Shortcut Manager runs locally with zero network access and only requests macOS p
 
 ## Building & Running
 
-No external tools or packages are needed — only Xcode:
+No external tools or packages are needed for the macOS app — only Xcode:
 
 ```bash
 make build    # Debug build
@@ -32,3 +32,12 @@ make run      # Build and launch ShortcutManager.app
 ```
 
 You can also open `ShortcutManager.xcodeproj` directly in Xcode.
+
+### Showcase Website (`docs/`)
+
+`make site` and `make test-site` require **Node.js** (or **Nix**, which the `Makefile` invokes automatically via `shell.nix` when `node` is not on `PATH`):
+
+```bash
+make site       # Serve docs/ locally at http://localhost:8080 (override with PORT=...)
+make test-site  # Syntax-check docs/app.js and run docs/verify.test.mjs
+```

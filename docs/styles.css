@@ -140,6 +140,11 @@ kbd {
   color: var(--text);
 }
 
+.view-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .view-tab.active {
   background: var(--surface-elevated);
   color: var(--text);
@@ -322,6 +327,11 @@ kbd {
 .icon-option-btn.active {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+
+.icon-option-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .icon-option-btn img.app {

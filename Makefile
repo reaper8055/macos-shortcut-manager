@@ -11,7 +11,7 @@ CONCEPT     ?= A
 icon:
 	swift Config/generate_app_icon.swift $(CONCEPT)
 	@for c in A B C; do \
-		cp "ShortcutManager/Assets.xcassets/AppIcon$${c}.imageset/AppIcon$${c}@2x.png" "docs/assets/AppIcon$${c}.png"; \
+		cp "ShortcutManager/Assets.xcassets/AppIcon$${c}.imageset/AppIcon$${c}.png" "docs/assets/AppIcon$${c}.png"; \
 		cp "ShortcutManager/Assets.xcassets/MenuBarIcon$${c}.imageset/menubar_18x18@2x.png" "docs/assets/MenuBarIcon$${c}.png"; \
 	done
 

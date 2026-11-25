@@ -1,7 +1,7 @@
 /* ==========================================================================
-   Shortcut Manager — Featherweight Showcase Script (~30 lines)
-   Only switches visual preview tabs and icon variant previews.
-   Zero keyboard hijacking, zero modals, zero heavy state.
+   Shortcut Manager — Featherweight Showcase Script
+   Only switches visual preview tabs (with WAI-ARIA arrow navigation) and icon
+   variant previews. Zero global keyboard hijacking, zero modals, zero state.
    ========================================================================== */
 
 (function () {
@@ -18,18 +18,44 @@
   }
   if (typeof document === "undefined") return;
 
-  // 1. Visual Preview Tab Switcher
-  document.querySelectorAll("[data-tab]").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      const target = tab.getAttribute("data-tab");
-      document.querySelectorAll("[data-tab]").forEach((t) => {
-        const active = t === tab;
-        t.classList.toggle("active", active);
-        t.setAttribute("aria-selected", String(active));
-      });
-      document.querySelectorAll("[data-pane]").forEach((pane) => {
-        pane.classList.toggle("active", pane.getAttribute("data-pane") === target);
-      });
+  // 1. Visual Preview Tab Switcher (WAI-ARIA roving tabindex + arrow keys)
+  const tabs = Array.from(document.querySelectorAll('[role="tab"][data-tab]'));
+  const panes = Array.from(document.querySelectorAll("[data-pane]"));
+
+  function activateTab(tab, { focus = false } = {}) {
+    const target = tab.getAttribute("data-tab");
+    tabs.forEach((t) => {
+      const active = t === tab;
+      t.classList.toggle("active", active);
+      t.setAttribute("aria-selected", String(active));
+      t.setAttribute("tabindex", active ? "0" : "-1");
+    });
+    panes.forEach((pane) => {
+      pane.classList.toggle("active", pane.getAttribute("data-pane") === target);
+    });
+    if (focus) {
+      tab.focus();
+    }
+  }
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener("click", () => activateTab(tab));
+    tab.addEventListener("keydown", (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      let nextIndex = null;
+      if (event.key === "ArrowRight") {
+        nextIndex = (index + 1) % tabs.length;
+      } else if (event.key === "ArrowLeft") {
+        nextIndex = (index - 1 + tabs.length) % tabs.length;
+      } else if (event.key === "Home") {
+        nextIndex = 0;
+      } else if (event.key === "End") {
+        nextIndex = tabs.length - 1;
+      }
+      if (nextIndex !== null) {
+        event.preventDefault();
+        activateTab(tabs[nextIndex], { focus: true });
+      }
     });
   });
 

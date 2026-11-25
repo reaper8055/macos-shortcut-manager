@@ -16,16 +16,41 @@ const MIME_TYPES = {
   ".ico": "image/x-icon",
 };
 
+export function parsePort(value, { allowZero = false } = {}) {
+  if (value === undefined || value === "") {
+    return 8080;
+  }
+
+  const trimmed = String(value).trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new RangeError(`Invalid PORT "${value}": expected an integer in ${allowZero ? "0" : "1"}...65535`);
+  }
+
+  const port = Number(trimmed);
+  const minPort = allowZero ? 0 : 1;
+  if (!Number.isSafeInteger(port) || port < minPort || port > 65535) {
+    throw new RangeError(`Invalid PORT "${value}": expected an integer in ${minPort}...65535`);
+  }
+
+  return port;
+}
+
+function sendText(res, statusCode, body, extraHeaders = {}) {
+  res.writeHead(statusCode, {
+    "Content-Type": "text/plain; charset=utf-8",
+    "X-Content-Type-Options": "nosniff",
+    ...extraHeaders,
+  });
+  res.end(body);
+}
+
 export function createStaticServer(rootDir = __dirname) {
   const resolvedRoot = path.resolve(rootDir);
+  const realRoot = fs.realpathSync(resolvedRoot);
 
   return http.createServer((req, res) => {
     if (req.method !== "GET" && req.method !== "HEAD") {
-      res.writeHead(405, {
-        "Content-Type": "text/plain; charset=utf-8",
-        Allow: "GET, HEAD",
-      });
-      res.end("Method Not Allowed");
+      sendText(res, 405, "Method Not Allowed", { Allow: "GET, HEAD" });
       return;
     }
 
@@ -33,8 +58,7 @@ export function createStaticServer(rootDir = __dirname) {
     try {
       decodedPath = decodeURIComponent((req.url || "/").split("?")[0]);
     } catch {
-      res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("Bad Request");
+      sendText(res, 400, "Bad Request");
       return;
     }
 
@@ -42,48 +66,69 @@ export function createStaticServer(rootDir = __dirname) {
     const safePath = path.resolve(resolvedRoot, relPath);
 
     if (safePath !== resolvedRoot && !safePath.startsWith(resolvedRoot + path.sep)) {
-      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("Forbidden");
+      sendText(res, 403, "Forbidden");
       return;
     }
 
-    fs.stat(safePath, (statErr, stats) => {
-      if (statErr || !stats.isFile()) {
-        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-        res.end("Not Found");
+    fs.realpath(safePath, (realErr, realPath) => {
+      if (realErr) {
+        sendText(res, 404, "Not Found");
         return;
       }
 
-      const ext = path.extname(safePath).toLowerCase();
-      const headers = {
-        "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
-        "Content-Length": String(stats.size),
-        "Cache-Control": "no-cache",
-      };
-
-      if (req.method === "HEAD") {
-        res.writeHead(200, headers);
-        res.end();
+      if (realPath !== realRoot && !realPath.startsWith(realRoot + path.sep)) {
+        sendText(res, 403, "Forbidden");
         return;
       }
 
-      fs.readFile(safePath, (readErr, data) => {
-        if (readErr) {
-          res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-          res.end("Not Found");
+      fs.stat(realPath, (statErr, stats) => {
+        if (statErr || !stats.isFile()) {
+          sendText(res, 404, "Not Found");
           return;
         }
-        res.writeHead(200, headers);
-        res.end(data);
+
+        const ext = path.extname(realPath).toLowerCase();
+        const headers = {
+          "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
+          "Content-Length": String(stats.size),
+          "Cache-Control": "no-cache",
+          "X-Content-Type-Options": "nosniff",
+        };
+
+        if (req.method === "HEAD") {
+          res.writeHead(200, headers);
+          res.end();
+          return;
+        }
+
+        fs.readFile(realPath, (readErr, data) => {
+          if (readErr) {
+            sendText(res, 404, "Not Found");
+            return;
+          }
+          res.writeHead(200, headers);
+          res.end(data);
+        });
       });
     });
   });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
-  const port = Number(process.env.PORT || 8080);
-  const server = createStaticServer(__dirname);
-  server.listen(port, "127.0.0.1", () => {
-    console.log(`Shortcut Manager showcase running at http://localhost:${port}`);
-  });
+  let port;
+  try {
+    port = parsePort(process.env.PORT, { allowZero: true });
+  } catch (err) {
+    console.error(err.message);
+    process.exitCode = 1;
+  }
+
+  if (port !== undefined) {
+    const server = createStaticServer(__dirname);
+    server.listen(port, "127.0.0.1", () => {
+      const address = server.address();
+      const boundPort = typeof address === "object" && address ? address.port : port;
+      console.log(`Shortcut Manager showcase running at http://localhost:${boundPort}`);
+    });
+  }
 }

@@ -37,10 +37,10 @@
          ====================================================================== -->
     <nav class="showcase-nav" aria-label="App Screenshots">
       <div class="view-tabs" role="tablist">
-        <button class="view-tab active" id="tab-main" data-tab="main" role="tab" aria-selected="true" aria-controls="pane-main">Main Window</button>
-        <button class="view-tab" id="tab-conflicts" data-tab="conflicts" role="tab" aria-selected="false" aria-controls="pane-conflicts">Conflict Detection</button>
-        <button class="view-tab" id="tab-cheatsheet" data-tab="cheatsheet" role="tab" aria-selected="false" aria-controls="pane-cheatsheet">Hold-⌘ Cheat Sheet</button>
-        <button class="view-tab" id="tab-menubar" data-tab="menubar" role="tab" aria-selected="false" aria-controls="pane-menubar">Menu Bar Popover</button>
+        <button class="view-tab active" id="tab-main" data-tab="main" role="tab" aria-selected="true" aria-controls="pane-main" tabindex="0">Main Window</button>
+        <button class="view-tab" id="tab-conflicts" data-tab="conflicts" role="tab" aria-selected="false" aria-controls="pane-conflicts" tabindex="-1">Conflict Detection</button>
+        <button class="view-tab" id="tab-cheatsheet" data-tab="cheatsheet" role="tab" aria-selected="false" aria-controls="pane-cheatsheet" tabindex="-1">Hold-⌘ Cheat Sheet</button>
+        <button class="view-tab" id="tab-menubar" data-tab="menubar" role="tab" aria-selected="false" aria-controls="pane-menubar" tabindex="-1">Menu Bar Popover</button>
       </div>
     </nav>
 
@@ -219,7 +219,7 @@
          ====================================================================== -->
     <footer class="footer">
       <div>
-        Build and run with Xcode: <code>make run</code> • Regenerate screenshots: <code>make screenshots</code>
+        Build and run with Xcode: <code>make run</code> • Regenerate screenshots in <code>docs/assets/screenshots/</code>: <code>make screenshots</code>
       </div>
     </footer>
 
