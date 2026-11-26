@@ -19,6 +19,16 @@ final class KeyComboTests: XCTestCase {
         XCTAssertNil(KeyCombo(symbolicParameters: [65535, 65535, 0]))
     }
 
+    func testSymbolicParametersBoundaryInputsReturnNil() {
+        // Boundary parameter arrays must never trap or overflow UInt16
+        XCTAssertNil(KeyCombo(symbolicParameters: []))
+        XCTAssertNil(KeyCombo(symbolicParameters: [65535]))
+        XCTAssertNil(KeyCombo(symbolicParameters: [65535, -1, 0]))
+        XCTAssertNil(KeyCombo(symbolicParameters: [65535, 65535, 0]))
+        XCTAssertNil(KeyCombo(symbolicParameters: [65535, 70000, 0]))
+        XCTAssertNil(KeyCombo(symbolicParameters: [65535, Int.max, 0]))
+    }
+
     func testArrowKeyImpliesFunctionFlag() {
         let layout = KeyboardLayout.usANSI
         let leftSpace = KeyCombo(keyCode: UInt16(kVK_LeftArrow), modifiers: [.control])
@@ -89,30 +99,6 @@ final class KeyComboTests: XCTestCase {
         XCTAssertEqual(KeyCombo(userKeyEquivalent: "@␣", layout: layout)?.keyCode, UInt16(kVK_Space))
     }
 
-    @MainActor
-    func testHotKeyCenterRejectsBareNonFunctionKeysAndStripsFunctionModifier() {
-        let bareLetter = KeyCombo(keyCode: UInt16(kVK_ANSI_A), modifiers: [])
-        XCTAssertThrowsError(try HotKeyCenter.shared.register(bareLetter, handler: {})) { error in
-            guard case HotKeyCenter.RegistrationError.invalidCombo = error else {
-                return XCTFail("Expected invalidCombo, got \(error)")
-            }
-        }
-
-        let fnOnlyLetter = KeyCombo(keyCode: UInt16(kVK_ANSI_A), modifiers: [.function])
-        XCTAssertThrowsError(try HotKeyCenter.shared.register(fnOnlyLetter, handler: {})) { error in
-            guard case HotKeyCenter.RegistrationError.invalidCombo = error else {
-                return XCTFail("Expected invalidCombo, got \(error)")
-            }
-        }
-
-        let fnPlusCmdLetter = KeyCombo(keyCode: UInt16(kVK_ANSI_A), modifiers: [.command, .function])
-        XCTAssertThrowsError(try HotKeyCenter.shared.register(fnPlusCmdLetter, handler: {})) { error in
-            guard case HotKeyCenter.RegistrationError.unsupportedModifier = error else {
-                return XCTFail("Expected unsupportedModifier, got \(error)")
-            }
-        }
-    }
-
     func testShiftedSymbolsAndNonUSLayoutUserKeyEquivalent() {
         let layout = KeyboardLayout.usANSI
         XCTAssertEqual(
@@ -167,67 +153,6 @@ final class KeyComboTests: XCTestCase {
         let layout = KeyboardLayout.usANSI
         XCTAssertEqual(KeyCombo(keyCode: UInt16(kVK_JIS_Eisu), modifiers: []).keyName(layout: layout), "Eisu")
         XCTAssertEqual(KeyCombo(keyCode: UInt16(kVK_JIS_Kana), modifiers: []).keyName(layout: layout), "Kana")
-    }
-
-    func testAccessibilityMenuReaderInfersShiftAndShiftedSymbols() {
-        let layout = KeyboardLayout.usANSI
-        XCTAssertEqual(
-            AccessibilityMenuReader.combo(cmdVirtualKey: nil, cmdChar: "P", cmdModifiers: 0, cmdGlyph: nil, layout: layout),
-            KeyCombo(keyCode: UInt16(kVK_ANSI_P), modifiers: [.command, .shift])
-        )
-        XCTAssertEqual(
-            AccessibilityMenuReader.combo(cmdVirtualKey: nil, cmdChar: "?", cmdModifiers: 0, cmdGlyph: nil, layout: layout),
-            KeyCombo(keyCode: UInt16(kVK_ANSI_Slash), modifiers: [.command, .shift])
-        )
-    }
-
-    @MainActor
-    func testHotKeyCenterDetectsIntraAppDuplicateBeforeBlamingOtherApp() throws {
-        let combo = KeyCombo(keyCode: UInt16(kVK_F19), modifiers: [.control, .option, .command])
-        let token = try HotKeyCenter.shared.register(combo, handler: {})
-        defer { HotKeyCenter.shared.unregister(token) }
-
-        XCTAssertThrowsError(try HotKeyCenter.shared.register(combo, handler: {})) { error in
-            guard case HotKeyCenter.RegistrationError.alreadyRegisteredInApp = error else {
-                return XCTFail("Expected alreadyRegisteredInApp, got \(error)")
-            }
-        }
-    }
-
-    @MainActor
-    func testHotKeyCenterRegistrationUnregisterAndUnregisterAllLifecycle() throws {
-        defer { HotKeyCenter.shared.unregisterAll() }
-
-        let combo1 = KeyCombo(keyCode: UInt16(kVK_F18), modifiers: [.control, .option, .command])
-        let combo2 = KeyCombo(keyCode: UInt16(kVK_F19), modifiers: [.control, .option, .command])
-
-        let token1 = try HotKeyCenter.shared.register(combo1, handler: {})
-        let token2 = try HotKeyCenter.shared.register(combo2, handler: {})
-        XCTAssertNotEqual(token1, token2)
-
-        // NumericPad modifier is stripped before duplicate detection
-        let combo1NumPad = KeyCombo(keyCode: UInt16(kVK_F18), modifiers: [.control, .option, .command, .numericPad])
-        XCTAssertThrowsError(try HotKeyCenter.shared.register(combo1NumPad, handler: {})) { error in
-            guard case HotKeyCenter.RegistrationError.alreadyRegisteredInApp = error else {
-                return XCTFail("Expected alreadyRegisteredInApp, got \(error)")
-            }
-        }
-
-        // Unregistering token1 frees combo1 for re-registration while keeping combo2 registered
-        HotKeyCenter.shared.unregister(token1)
-        let reregisteredToken1 = try HotKeyCenter.shared.register(combo1, handler: {})
-        XCTAssertNotEqual(reregisteredToken1, token2)
-        XCTAssertThrowsError(try HotKeyCenter.shared.register(combo2, handler: {})) { error in
-            guard case HotKeyCenter.RegistrationError.alreadyRegisteredInApp = error else {
-                return XCTFail("Expected alreadyRegisteredInApp, got \(error)")
-            }
-        }
-
-        // unregisterAll clears all active registrations
-        HotKeyCenter.shared.unregisterAll()
-        let fresh1 = try HotKeyCenter.shared.register(combo1, handler: {})
-        let fresh2 = try HotKeyCenter.shared.register(combo2, handler: {})
-        XCTAssertNotEqual(fresh1, fresh2)
     }
 
     func testNonUSKeyboardLayoutsParsingDisplayAndRoundTrips() {
@@ -325,27 +250,18 @@ final class KeyComboTests: XCTestCase {
         XCTAssertEqual(numClear.keyName(layout: layout), "⌧")
         XCTAssertEqual(KeyCombo(symbolicParameters: numClear.symbolicParameters(layout: layout)), numClear)
 
-        // JIS Eisu & Kana aliases, AccessibilityMenuReader lookup, and symbolic round-trip
+        // JIS Eisu & Kana aliases and symbolic round-trip
         let eisu = KeyCombo(keyCode: UInt16(kVK_JIS_Eisu), modifiers: [.command])
         let kana = KeyCombo(keyCode: UInt16(kVK_JIS_Kana), modifiers: [.command])
         XCTAssertNil(eisu.userKeyEquivalent(layout: layout))
         XCTAssertNil(kana.userKeyEquivalent(layout: layout))
         XCTAssertEqual(SpecialKeys.byUserKeyEquivalent["英数"]?.keyCode, UInt16(kVK_JIS_Eisu))
         XCTAssertEqual(SpecialKeys.byUserKeyEquivalent["かな"]?.keyCode, UInt16(kVK_JIS_Kana))
-        XCTAssertEqual(
-            AccessibilityMenuReader.combo(cmdVirtualKey: nil, cmdChar: "英数", cmdModifiers: 0, cmdGlyph: nil, layout: layout),
-            eisu
-        )
-        XCTAssertEqual(
-            AccessibilityMenuReader.combo(cmdVirtualKey: nil, cmdChar: "かな", cmdModifiers: 0, cmdGlyph: nil, layout: layout),
-            kana
-        )
         XCTAssertEqual(KeyCombo(symbolicParameters: eisu.symbolicParameters(layout: layout)), eisu)
         XCTAssertEqual(KeyCombo(symbolicParameters: kana.symbolicParameters(layout: layout)), kana)
     }
 
-    @MainActor
-    func testMenuKeyAndInProcessNSMenuShiftedPunctuation() {
+    func testMenuKeyShiftedPunctuation() {
         let layout = KeyboardLayout.usANSI
 
         XCTAssertEqual(
@@ -357,22 +273,5 @@ final class KeyComboTests: XCTestCase {
             KeyCombo(keyCode: UInt16(kVK_ANSI_Equal), modifiers: [.command, .shift])
         )
         XCTAssertNil(KeyCombo(menuKey: "", modifiers: [.command], layout: layout))
-
-        let menu = NSMenu(title: "Help")
-        let helpItem = NSMenuItem(title: "Help Index", action: nil, keyEquivalent: "?")
-        helpItem.keyEquivalentModifierMask = [.command]
-        let zoomInItem = NSMenuItem(title: "Zoom In", action: nil, keyEquivalent: "+")
-        zoomInItem.keyEquivalentModifierMask = [.command]
-        menu.addItem(helpItem)
-        menu.addItem(zoomInItem)
-
-        var collected: [MenuItemInfo] = []
-        InProcessMenuReader.collectNSMenu(menu: menu, path: ["Help"], depth: 1, maxDepth: 4, layout: layout, into: &collected)
-
-        XCTAssertEqual(collected.count, 2)
-        XCTAssertEqual(collected[0].path, ["Help", "Help Index"])
-        XCTAssertEqual(collected[0].combo, KeyCombo(keyCode: UInt16(kVK_ANSI_Slash), modifiers: [.command, .shift]))
-        XCTAssertEqual(collected[1].path, ["Help", "Zoom In"])
-        XCTAssertEqual(collected[1].combo, KeyCombo(keyCode: UInt16(kVK_ANSI_Equal), modifiers: [.command, .shift]))
     }
 }

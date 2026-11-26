@@ -25,9 +25,7 @@ final class SymbolicHotKeysProviderTests: XCTestCase {
             ] as [String: Any]
         ]
 
-        let backend = InMemoryPreferencesBackend([
-            PreferenceDomains.symbolicHotKeys: [SymbolicHotKeysProvider.key: fixture]
-        ])
+        let backend = InMemoryPreferencesBackend.withSymbolicHotKeys(fixture)
         let provider = SymbolicHotKeysProvider(backend: backend)
         let entries = provider.loadEntries()
 
@@ -79,5 +77,18 @@ final class SymbolicHotKeysProviderTests: XCTestCase {
         let rawItem = try XCTUnwrap(provider.rawHotKeys()["99999"] as? [String: Any])
         XCTAssertEqual(rawItem["enabled"] as? Bool, true)
         XCTAssertNil(rawItem["value"])
+    }
+
+    func testMalformedPlistResilience() {
+        let malformed: [String: Any] = [
+            "notAnIntKey": "ignored",
+            "64": "notADictionary",
+            "65": ["enabled": "notABool", "value": ["type": "standard", "parameters": ["bad"]]],
+            "79": ["enabled": true, "value": ["type": "standard", "parameters": [65535, -99, 0]]]
+        ]
+        let backend = InMemoryPreferencesBackend.withSymbolicHotKeys(malformed)
+        let entries = SymbolicHotKeysProvider(backend: backend).loadEntries()
+        XCTAssertFalse(entries.isEmpty)
+        XCTAssertNil(entries.first { $0.source == .system(id: 79) }?.combo)
     }
 }

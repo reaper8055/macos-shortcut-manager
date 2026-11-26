@@ -4,17 +4,14 @@ import XCTest
 @testable import ShortcutManager
 
 final class SecurityTests: XCTestCase {
-    private var tempDir: URL!
+    private var tempDir: TemporaryDirectory!
 
     override func setUpWithError() throws {
-        tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("SecurityTests-\(UUID().uuidString)", isDirectory: true)
+        tempDir = try TemporaryDirectory(prefix: "SecurityTests", create: false)
     }
 
     override func tearDownWithError() throws {
-        if let tempDir {
-            try? FileManager.default.removeItem(at: tempDir)
-        }
+        tempDir?.cleanup()
     }
 
     func testCustomHotkeyStorageAndBackupsEnforceOwnerOnlyPermissions() throws {
@@ -64,7 +61,7 @@ final class SecurityTests: XCTestCase {
 
     func testCustomHotkeyStorageAndBackupManagerRejectSymlinks() throws {
         let fm = FileManager.default
-        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: tempDir.url, withIntermediateDirectories: true)
 
         // 1. Symlinked hotkeys.json -> real target must be rejected by both load() and save()
         let realTarget = tempDir.appendingPathComponent("real-target.json")
@@ -83,7 +80,7 @@ final class SecurityTests: XCTestCase {
         ]))
         // Original target must remain untouched and symlink must not have been quarantined
         XCTAssertEqual(try Data(contentsOf: realTarget), Data("[]".utf8))
-        let tempContents = try fm.contentsOfDirectory(atPath: tempDir.path)
+        let tempContents = try fm.contentsOfDirectory(atPath: tempDir.url.path)
         XCTAssertFalse(tempContents.contains { $0.hasSuffix(".corrupted") })
 
         // 2. Symlinked parent/ancestor directory must be rejected by load() and save()
@@ -124,18 +121,24 @@ final class SecurityTests: XCTestCase {
         XCTAssertThrowsError(try realManager.restore(symlinkBackup))
     }
 
+    func testMissingAndCorruptedCustomHotkeyStorageQuarantinesFile() throws {
+        try FileManager.default.createDirectory(at: tempDir.url, withIntermediateDirectories: true)
+
+        let missingStorage = CustomHotkeyStorage(fileURL: tempDir.appendingPathComponent("does-not-exist.json"))
+        XCTAssertTrue(try missingStorage.load().isEmpty)
+
+        let badHotkeysURL = tempDir.appendingPathComponent("corrupt-hotkeys.json")
+        try Data("{ not valid json".utf8).write(to: badHotkeysURL)
+        let storage = CustomHotkeyStorage(fileURL: badHotkeysURL)
+        XCTAssertThrowsMatching(try storage.load(), as: CustomHotkeyStorage.StorageError.self)
+
+        let dirContents = try FileManager.default.contentsOfDirectory(atPath: tempDir.url.path)
+        XCTAssertTrue(dirContents.contains { $0.hasPrefix("corrupt-hotkeys.json.") && $0.hasSuffix(".corrupted") })
+    }
+
     @MainActor
     func testProfileImportDetectsScriptsAndCanImportDisabled() async throws {
-        let backend = InMemoryPreferencesBackend()
-        let storage = CustomHotkeyStorage(fileURL: tempDir.appendingPathComponent("hotkeys.json"))
-        let store = ShortcutStore(
-            backend: backend,
-            storage: storage,
-            backupDirectory: tempDir.appendingPathComponent("Backups", isDirectory: true),
-            candidateDomains: { [] },
-            liveHotkeys: false,
-            activateSettings: { true }
-        )
+        let store = ShortcutStore.makeTestStore(in: tempDir.url)
 
         let shellHotkey = CustomHotkey(
             name: "Untrusted Shell",
@@ -185,7 +188,7 @@ final class SecurityTests: XCTestCase {
         XCTAssertFalse(newlineShortcut.success)
 
         // 3. Executable/bundle/script local targets are rejected, including symlinks and POSIX +x files
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: tempDir.url, withIntermediateDirectories: true)
         let shellFile = tempDir.appendingPathComponent("evil.sh")
         try Data("#!/bin/sh\necho pwn\n".utf8).write(to: shellFile)
         let commandFile = tempDir.appendingPathComponent("run.command")
@@ -254,16 +257,7 @@ final class SecurityTests: XCTestCase {
 
     @MainActor
     func testNonWebOpenURLIsClassifiedAsExecutableAndDisabledOnImport() async throws {
-        let backend = InMemoryPreferencesBackend()
-        let storage = CustomHotkeyStorage(fileURL: tempDir.appendingPathComponent("hotkeys.json"))
-        let store = ShortcutStore(
-            backend: backend,
-            storage: storage,
-            backupDirectory: tempDir.appendingPathComponent("Backups", isDirectory: true),
-            candidateDomains: { [] },
-            liveHotkeys: false,
-            activateSettings: { true }
-        )
+        let store = ShortcutStore.makeTestStore(in: tempDir.url)
 
         let localOpen = CustomHotkey(
             name: "Local Script",

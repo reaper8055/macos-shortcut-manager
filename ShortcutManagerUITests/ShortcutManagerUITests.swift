@@ -1,20 +1,43 @@
 import XCTest
 
+private extension XCUIElement {
+    @MainActor
+    func waitAndTap(timeout: TimeInterval = 3, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(waitForExistence(timeout: timeout), "Expected element to exist before tapping: \(self)", file: file, line: line)
+        click()
+    }
+
+    @MainActor
+    func clearAndType(_ text: String, timeout: TimeInterval = 3, file: StaticString = #filePath, line: UInt = #line) {
+        waitAndTap(timeout: timeout, file: file, line: line)
+        typeKey("a", modifierFlags: .command)
+        typeKey(.delete, modifierFlags: [])
+        if !text.isEmpty {
+            typeText(text)
+        }
+    }
+}
+
 final class ShortcutManagerUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
 
     @MainActor
-    func testSidebarNavigationSearchFilteringAndCustomHotkeyCRUD() throws {
+    private func launchMainWindow() -> (app: XCUIApplication, window: XCUIElement) {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing", "-ApplePersistenceIgnoreState", "YES"]
         app.launch()
 
         let window = app.windows["Shortcut Manager"]
         XCTAssertTrue(window.waitForExistence(timeout: 5))
+        return (app, window)
+    }
 
-        // 1. Sidebar switching across Overview sections
+    @MainActor
+    func testSidebarNavigation() throws {
+        let (_, window) = launchMainWindow()
+
         let allItem = window.descendants(matching: .any)["sidebar.all"]
         let conflictsItem = window.descendants(matching: .any)["sidebar.conflicts"]
         let customItem = window.descendants(matching: .any)["sidebar.custom"]
@@ -30,42 +53,46 @@ final class ShortcutManagerUITests: XCTestCase {
 
         allItem.click()
         XCTAssertTrue(window.staticTexts["Lock Screen"].waitForExistence(timeout: 3))
+    }
 
-        // 2. Search filtering in main list
+    @MainActor
+    func testSearchFiltering() throws {
+        let (_, window) = launchMainWindow()
+
         let searchField = window.searchFields.firstMatch
-        XCTAssertTrue(searchField.waitForExistence(timeout: 3))
-        searchField.click()
-        searchField.typeText("Lock Screen")
+        searchField.clearAndType("Lock Screen")
         XCTAssertTrue(window.staticTexts["1 shortcuts"].waitForExistence(timeout: 3))
         XCTAssertTrue(window.staticTexts["Lock Screen"].exists)
 
-        searchField.typeKey("a", modifierFlags: .command)
-        searchField.typeKey(.delete, modifierFlags: [])
-        searchField.typeText("zzz_no_match_zzz")
+        searchField.clearAndType("zzz_no_match_zzz")
         XCTAssertTrue(window.staticTexts["0 shortcuts"].waitForExistence(timeout: 3))
 
-        searchField.typeKey("a", modifierFlags: .command)
-        searchField.typeKey(.delete, modifierFlags: [])
+        searchField.clearAndType("")
         XCTAssertTrue(window.staticTexts["Lock Screen"].waitForExistence(timeout: 3))
+    }
 
-        // 3. New Custom Hotkey sheet: cancel smoke check
+    @MainActor
+    func testCustomHotkeyCRUD() throws {
+        let (app, window) = launchMainWindow()
+
+        let customItem = window.descendants(matching: .any)["sidebar.custom"]
+        XCTAssertTrue(customItem.waitForExistence(timeout: 3))
+
+        // 1. Cancel smoke check on New Custom Hotkey sheet
         let newCustomButton = window.buttons["New Custom Hotkey"]
-        XCTAssertTrue(newCustomButton.waitForExistence(timeout: 3))
-        newCustomButton.click()
+        newCustomButton.waitAndTap()
         let newSheet = window.sheets.firstMatch
         XCTAssertTrue(newSheet.waitForExistence(timeout: 3))
-        newSheet.buttons["Cancel"].click()
+        newSheet.buttons["Cancel"].waitAndTap()
         XCTAssertTrue(newSheet.waitForNonExistence(timeout: 3))
 
-        // 4. Create, edit, and delete a Custom Hotkey
-        newCustomButton.click()
+        // 2. Create a custom hotkey
+        newCustomButton.waitAndTap()
         XCTAssertTrue(newSheet.waitForExistence(timeout: 3))
         let sheetNameField = newSheet.textFields["Name"].exists
             ? newSheet.textFields["Name"]
             : newSheet.textFields.firstMatch
-        XCTAssertTrue(sheetNameField.waitForExistence(timeout: 3))
-        sheetNameField.click()
-        sheetNameField.typeText("UI Test Hotkey")
+        sheetNameField.clearAndType("UI Test Hotkey")
         let createButton = newSheet.buttons["Create Hotkey"]
         XCTAssertTrue(createButton.isEnabled)
         createButton.click()
@@ -75,42 +102,29 @@ final class ShortcutManagerUITests: XCTestCase {
         XCTAssertTrue(window.staticTexts["1 shortcuts"].waitForExistence(timeout: 3))
         XCTAssertTrue(window.staticTexts["UI Test Hotkey"].waitForExistence(timeout: 3))
 
-        // Edit the custom hotkey name in the detail inspector
+        // 3. Edit the custom hotkey name in the detail inspector
         let detailNameField = window.textFields["Name"].exists
             ? window.textFields["Name"]
             : window.textFields.firstMatch
-        XCTAssertTrue(detailNameField.waitForExistence(timeout: 3))
-        detailNameField.click()
-        detailNameField.typeKey("a", modifierFlags: .command)
-        detailNameField.typeKey(.delete, modifierFlags: [])
-        detailNameField.typeText("Edited UI Hotkey")
+        detailNameField.clearAndType("Edited UI Hotkey")
         let saveButton = window.buttons["Save Changes"]
         XCTAssertTrue(saveButton.waitForExistence(timeout: 3))
         XCTAssertTrue(saveButton.isEnabled)
         saveButton.click()
         XCTAssertTrue(window.staticTexts["Edited UI Hotkey"].waitForExistence(timeout: 3))
 
-        // Delete the custom hotkey via confirmation dialog
-        let deleteButton = window.buttons["Delete"]
-        XCTAssertTrue(deleteButton.waitForExistence(timeout: 3))
-        deleteButton.click()
-
+        // 4. Delete the custom hotkey via confirmation dialog
+        window.buttons["Delete"].waitAndTap()
         let confirmDelete = window.sheets.firstMatch.buttons["Delete"].exists
             ? window.sheets.firstMatch.buttons["Delete"]
             : app.dialogs.firstMatch.buttons["Delete"]
-        XCTAssertTrue(confirmDelete.waitForExistence(timeout: 3))
-        confirmDelete.click()
+        confirmDelete.waitAndTap()
         XCTAssertTrue(window.staticTexts["0 shortcuts"].waitForExistence(timeout: 3))
     }
 
     @MainActor
-    func testSettingsWindowNavigation() throws {
-        let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing", "-ApplePersistenceIgnoreState", "YES"]
-        app.launch()
-
-        let mainWindow = app.windows["Shortcut Manager"]
-        XCTAssertTrue(mainWindow.waitForExistence(timeout: 5))
+    func testSettingsTabs() throws {
+        let (app, mainWindow) = launchMainWindow()
 
         mainWindow.typeKey(",", modifierFlags: .command)
         let settingsPredicate = NSPredicate(
@@ -119,34 +133,22 @@ final class ShortcutManagerUITests: XCTestCase {
         let settingsWindow = app.windows.matching(settingsPredicate).firstMatch
         XCTAssertTrue(settingsWindow.waitForExistence(timeout: 5))
 
-        let cheatSheetTab = settingsWindow.buttons["Cheat Sheet"]
-        if cheatSheetTab.waitForExistence(timeout: 2) {
-            cheatSheetTab.click()
-            XCTAssertTrue(settingsWindow.buttons["Preview Cheat Sheet"].waitForExistence(timeout: 3))
-        }
+        settingsWindow.buttons["Cheat Sheet"].waitAndTap()
+        XCTAssertTrue(settingsWindow.buttons["Preview Cheat Sheet"].waitForExistence(timeout: 3))
 
-        let backupsTab = settingsWindow.buttons["Backups"]
-        if backupsTab.exists {
-            backupsTab.click()
-            XCTAssertTrue(settingsWindow.staticTexts["Automatic & Manual Snapshots"].waitForExistence(timeout: 3))
-        }
+        settingsWindow.buttons["Backups"].waitAndTap()
+        XCTAssertTrue(settingsWindow.staticTexts["Automatic & Manual Snapshots"].waitForExistence(timeout: 3))
 
-        let permissionsTab = settingsWindow.buttons["Permissions"]
-        if permissionsTab.exists {
-            permissionsTab.click()
-        }
+        settingsWindow.buttons["Permissions"].waitAndTap()
+        XCTAssertTrue(settingsWindow.staticTexts["Accessibility"].waitForExistence(timeout: 3))
 
-        let profilesTab = settingsWindow.buttons["Profiles"]
-        if profilesTab.exists {
-            profilesTab.click()
-        }
+        settingsWindow.buttons["Profiles"].waitAndTap()
+        XCTAssertTrue(settingsWindow.buttons["Export Profile…"].waitForExistence(timeout: 3))
+        XCTAssertTrue(settingsWindow.buttons["Import Profile…"].waitForExistence(timeout: 3))
 
-        let generalTab = settingsWindow.buttons["General"]
-        if generalTab.exists {
-            generalTab.click()
-            XCTAssertTrue(settingsWindow.staticTexts["Startup & Menu Bar"].waitForExistence(timeout: 3))
-            XCTAssertGreaterThanOrEqual(settingsWindow.switches.count, 3)
-        }
+        settingsWindow.buttons["General"].waitAndTap()
+        XCTAssertTrue(settingsWindow.staticTexts["Startup & Menu Bar"].waitForExistence(timeout: 3))
+        XCTAssertGreaterThanOrEqual(settingsWindow.switches.count, 3)
 
         settingsWindow.typeKey("w", modifierFlags: .command)
     }

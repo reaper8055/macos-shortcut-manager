@@ -132,10 +132,8 @@ final class ScreenshotGeneratorTests: XCTestCase {
         let outDir = repoRoot.appendingPathComponent("docs/assets/screenshots", isDirectory: true)
         try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ShortcutManager-Screenshots-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let tempDir = try TemporaryDirectory(prefix: "ShortcutManager-Screenshots")
+        defer { tempDir.cleanup() }
 
         let store = try XCTUnwrap(AppDelegate.store)
         let ui = try XCTUnwrap(AppDelegate.ui)

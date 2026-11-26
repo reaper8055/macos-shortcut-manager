@@ -75,4 +75,32 @@ final class AppMenuShortcutsProviderTests: XCTestCase {
         XCTAssertThrowsError(try provider.replace(domain: PreferenceDomains.global, with: ["   ": "@z"]))
         XCTAssertThrowsError(try provider.replace(domain: PreferenceDomains.global, with: ["\u{1b}File\u{1b}   ": "@z"]))
     }
+
+    func testEditablePathAndParseUserInputNestedPaths() {
+        let nested = "\u{1b}File\u{1b}Export as PDF…"
+        XCTAssertEqual(AppMenuShortcutsProvider.editablePath(nested).text, "File>Export as PDF…")
+        XCTAssertTrue(AppMenuShortcutsProvider.editablePath(nested).isNested)
+        XCTAssertFalse(AppMenuShortcutsProvider.editablePath("Zoom").isNested)
+
+        XCTAssertEqual(AppMenuShortcutsProvider.parseUserInput("File >   > Export…", useFullPath: true), "\u{1b}File\u{1b}Export…")
+        XCTAssertEqual(AppMenuShortcutsProvider.parseUserInput("> >", useFullPath: true), "")
+    }
+
+    func testValidationRejectsEmptyTitleAndUnencodableCombo() {
+        let backend = InMemoryPreferencesBackend()
+        let provider = AppMenuShortcutsProvider(backend: backend, candidateDomains: { [] })
+        let layout = KeyboardLayout.usANSI
+
+        let validCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_A), modifiers: [.command])
+        XCTAssertThrowsMatching(
+            try provider.set(menuTitle: "   ", combo: validCombo, domain: PreferenceDomains.global, layout: layout),
+            as: AppMenuShortcutsProvider.ProviderError.self
+        )
+
+        let unencodable = KeyCombo(keyCode: UInt16(kVK_ANSI_KeypadClear), modifiers: [.command])
+        XCTAssertThrowsMatching(
+            try provider.set(menuTitle: "Clear", combo: unencodable, domain: PreferenceDomains.global, layout: layout),
+            as: AppMenuShortcutsProvider.ProviderError.self
+        )
+    }
 }
