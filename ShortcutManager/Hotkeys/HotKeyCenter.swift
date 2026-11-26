@@ -1,10 +1,23 @@
 import AppKit
 import Carbon.HIToolbox
 
+/// Abstraction over global hotkey registration so tests can inject a mock or no-op registry.
+@MainActor
+protocol HotKeyRegistering: AnyObject, Sendable {
+    func register(_ combo: KeyCombo, handler: @escaping () -> Void) throws -> UInt32
+    func unregister(_ token: UInt32)
+}
+
+@MainActor
+final class NoOpHotKeyRegistry: HotKeyRegistering {
+    func register(_ combo: KeyCombo, handler: @escaping () -> Void) throws -> UInt32 { 0 }
+    func unregister(_ token: UInt32) {}
+}
+
 /// Registers system-wide hotkeys with Carbon's RegisterEventHotKey.
 /// This API needs no Accessibility / Input Monitoring permission.
 @MainActor
-final class HotKeyCenter {
+final class HotKeyCenter: HotKeyRegistering {
     static let shared = HotKeyCenter()
 
     enum RegistrationError: LocalizedError {

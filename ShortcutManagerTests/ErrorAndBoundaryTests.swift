@@ -41,24 +41,35 @@ final class ErrorAndBoundaryTests: XCTestCase {
         )
 
         // 1. Attempt system shortcut write -> must fail safely without writing to backend
-        store.setSystemShortcut(id: 64, combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option]), enabled: true)
-        XCTAssertNotNil(store.lastError)
+        XCTAssertThrowsError(try store.setSystemShortcut(
+            id: 64,
+            combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option]),
+            enabled: true
+        )) { error in
+            guard case ShortcutStoreError.safetyBackupFailed = error else {
+                return XCTFail("Expected safetyBackupFailed, got \(error)")
+            }
+        }
         XCTAssertNil(backend.value(forKey: SymbolicHotKeysProvider.key, domain: PreferenceDomains.symbolicHotKeys))
 
         // 2. Attempt app menu shortcut write -> must fail safely without writing to backend
-        store.lastError = nil
-        let ok = await store.setAppMenuShortcut(
-            domain: PreferenceDomains.global,
-            menuTitle: "Test",
-            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_T), modifiers: [.command])
-        )
-        XCTAssertFalse(ok)
-        XCTAssertNotNil(store.lastError)
+        do {
+            try await store.setAppMenuShortcut(
+                domain: PreferenceDomains.global,
+                menuTitle: "Test",
+                combo: KeyCombo(keyCode: UInt16(kVK_ANSI_T), modifiers: [.command])
+            )
+            XCTFail("Expected setAppMenuShortcut to throw")
+        } catch let error as ShortcutStoreError {
+            guard case .safetyBackupFailed = error else {
+                return XCTFail("Expected safetyBackupFailed, got \(error)")
+            }
+        }
         XCTAssertNil(backend.value(forKey: AppMenuShortcutsProvider.key, domain: PreferenceDomains.global))
     }
 
     @MainActor
-    func testActivateSettingsFailureSetsNeedsLogoutBanner() async {
+    func testActivateSettingsFailureSetsNeedsLogoutBanner() async throws {
         let backend = InMemoryPreferencesBackend()
         let storage = CustomHotkeyStorage(fileURL: tempDir.appendingPathComponent("hotkeys.json"))
         let (activatedStream, activatedContinuation) = AsyncStream<Void>.makeStream()
@@ -94,7 +105,7 @@ final class ErrorAndBoundaryTests: XCTestCase {
         }
         defer { observerTask.cancel() }
 
-        store.setSystemEnabled(id: 64, enabled: false)
+        try store.setSystemEnabled(id: 64, enabled: false)
         await fulfillment(of: [done], timeout: 5.0)
         XCTAssertTrue(store.needsLogout)
     }
@@ -342,13 +353,11 @@ final class ErrorAndBoundaryTests: XCTestCase {
         let profile = ShortcutProfile(
             appMenus: [.init(domain: "com.apple.Safari", menuTitle: "Show Bookmarks", keyEquivalent: "@$b")]
         )
-        let ok = await store.applyImport(profile)
-        XCTAssertTrue(ok)
+        try await store.applyImport(profile)
         XCTAssertEqual(store.backups.count, 1, "First write via applyImport must create only one initial backup")
 
         // Second import when a backup already exists creates a dedicated pre-import snapshot
-        let ok2 = await store.applyImport(profile)
-        XCTAssertTrue(ok2)
+        try await store.applyImport(profile)
         XCTAssertEqual(store.backups.count, 2)
         XCTAssertTrue(store.backups.contains { $0.reason == "Before profile import" })
 

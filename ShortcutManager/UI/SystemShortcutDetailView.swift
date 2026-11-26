@@ -6,6 +6,7 @@ struct SystemShortcutDetailView: View {
 
     @State private var combo: KeyCombo?
     @State private var isEnabled: Bool = false
+    @State private var presentedError: PresentableError?
 
     private var systemID: Int? {
         if case .system(let id) = entry.source { return id }
@@ -49,8 +50,11 @@ struct SystemShortcutDetailView: View {
                             set: { newValue in
                                 guard newValue != isEnabled else { return }
                                 isEnabled = newValue
-                                if !store.setSystemEnabled(id: id, enabled: newValue) {
+                                do {
+                                    try store.setSystemEnabled(id: id, enabled: newValue)
+                                } catch {
                                     syncFromEntry()
+                                    presentedError = PresentableError(error)
                                 }
                             }
                         ))
@@ -62,8 +66,11 @@ struct SystemShortcutDetailView: View {
                                 excludingEntryID: entry.id,
                                 requireModifier: false
                             ) { newCombo in
-                                if !store.setSystemShortcut(id: id, combo: newCombo, enabled: isEnabled) {
+                                do {
+                                    try store.setSystemShortcut(id: id, combo: newCombo, enabled: isEnabled)
+                                } catch {
                                     syncFromEntry()
+                                    presentedError = PresentableError(error)
                                 }
                             }
                         }
@@ -79,8 +86,11 @@ struct SystemShortcutDetailView: View {
                         if entry.isCustomized {
                             HStack {
                                 Button("Reset to macOS Default") {
-                                    if !store.resetSystemShortcut(id: id) {
+                                    do {
+                                        try store.resetSystemShortcut(id: id)
+                                    } catch {
                                         syncFromEntry()
+                                        presentedError = PresentableError(error)
                                     }
                                 }
                                 Text("Currently customized in com.apple.symbolichotkeys")
@@ -96,6 +106,7 @@ struct SystemShortcutDetailView: View {
         }
         .onAppear { syncFromEntry() }
         .onChange(of: entry) { _, _ in syncFromEntry() }
+        .errorAlert($presentedError)
     }
 
     private func syncFromEntry() {

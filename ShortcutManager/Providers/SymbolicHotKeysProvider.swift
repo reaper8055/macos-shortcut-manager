@@ -16,8 +16,12 @@ struct SymbolicHotKeysProvider: Sendable {
 
     // MARK: Read
 
+    func rawHotKeysIfPresent() -> [String: Any]? {
+        backend.value(forKey: Self.key, domain: domain) as? [String: Any]
+    }
+
     func rawHotKeys() -> [String: Any] {
-        backend.value(forKey: Self.key, domain: domain) as? [String: Any] ?? [:]
+        rawHotKeysIfPresent() ?? [:]
     }
 
     func loadEntries() -> [ShortcutEntry] {

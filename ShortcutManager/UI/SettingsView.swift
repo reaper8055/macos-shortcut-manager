@@ -1,9 +1,20 @@
 import AppKit
 import SwiftUI
 
+private enum SettingsProfileSheet: Identifiable, Hashable {
+    case importProfile(URL)
+    case exportProfile
+
+    var id: String {
+        switch self {
+        case .importProfile(let url): "import.\(url.path)"
+        case .exportProfile: "export"
+        }
+    }
+}
+
 struct SettingsView: View {
     @Environment(ShortcutStore.self) private var store
-    @Environment(UIState.self) private var ui
     @Environment(\.openWindow) private var openWindow
 
     @AppStorage(AppSettingsKey.showMenuBarIcon) private var showMenuBarIcon = true
@@ -16,9 +27,8 @@ struct SettingsView: View {
     @State private var launchAtLoginError: String?
     @State private var accessibilityGranted = Permissions.accessibilityGranted
     @State private var confirmRestoreBackup: Backup?
-    @State private var presentedProfileSheet: PresentedSheet?
-    @State private var settingsWindow: NSWindow?
-    @State private var finderError: String?
+    @State private var presentedProfileSheet: SettingsProfileSheet?
+    @State private var presentedError: PresentableError?
 
     private var activeVariant: AppIconVariant {
         AppIconVariant(rawValue: iconVariantRaw) ?? .optionA
@@ -51,56 +61,16 @@ struct SettingsView: View {
             case .importProfile(let url):
                 ImportProfileSheet(fileURL: url)
                     .environment(store)
-            case .newCustomHotkey, .newAppMenuShortcut:
-                EmptyView()
             }
         }
-        .background(SettingsWindowResolver { window in
-            if settingsWindow !== window {
-                settingsWindow = window
-                ui.isSettingsWindowKey = window?.isKeyWindow ?? false
-            }
-        })
         .onAppear {
-            AppDelegate.openMainWindowAction = { openWindow(id: "main") }
-            ui.isSettingsWindowKey = settingsWindow?.isKeyWindow ?? false
+            AppDelegate.registerOpenMainWindowAction { openWindow(id: "main") }
             refreshSystemStatuses()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshSystemStatuses()
         }
-        .onDisappear {
-            ui.isSettingsWindowKey = false
-            ui.isSettingsSheetPresented = false
-        }
-        .onChange(of: presentedProfileSheet != nil) { _, isPresented in
-            ui.isSettingsSheetPresented = isPresented
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-            guard let w = note.object as? NSWindow, w === settingsWindow else { return }
-            ui.isSettingsWindowKey = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
-            guard let w = note.object as? NSWindow, w === settingsWindow else { return }
-            ui.isSettingsWindowKey = false
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
-            guard let w = note.object as? NSWindow, w === settingsWindow else { return }
-            ui.isSettingsWindowKey = false
-        }
-        .alert("Shortcut Manager", isPresented: Binding(
-            get: {
-                let mainVisible = NSApp.windows.contains {
-                    $0.identifier?.rawValue.hasPrefix("main") == true && $0.isVisible && !$0.isMiniaturized
-                }
-                return store.lastError != nil && presentedProfileSheet == nil && (ui.isSettingsWindowKey || !mainVisible)
-            },
-            set: { if !$0 { store.lastError = nil } }
-        )) {
-            Button("OK", role: .cancel) { store.lastError = nil }
-        } message: {
-            Text(store.lastError ?? "")
-        }
+        .errorAlert($presentedError)
     }
 
     private func refreshSystemStatuses() {
@@ -252,14 +222,21 @@ struct SettingsView: View {
                     do {
                         try store.backupManager.ensureDirectory()
                         if !NSWorkspace.shared.open(store.backupManager.directory) {
-                            finderError = "Couldn't open \(store.backupManager.directory.path) in Finder."
+                            presentedError = PresentableError(
+                                title: "Backups Folder",
+                                message: "Couldn't open \(store.backupManager.directory.path) in Finder."
+                            )
                         }
                     } catch {
-                        finderError = "Couldn't open backups folder: \(error.localizedDescription)"
+                        presentedError = PresentableError(error, title: "Backups Folder")
                     }
                 }
                 Button("Create Snapshot Now") {
-                    store.createBackup(reason: "Manual snapshot")
+                    do {
+                        try store.createBackup(reason: "Manual snapshot")
+                    } catch {
+                        presentedError = PresentableError(error, title: "Backup Failed")
+                    }
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -290,20 +267,18 @@ struct SettingsView: View {
                             isPresented: Binding(get: { confirmRestoreBackup != nil }, set: { if !$0 { confirmRestoreBackup = nil } }),
                             presenting: confirmRestoreBackup) { backup in
             Button("Restore Settings", role: .destructive) {
-                Task { await store.restore(backup) }
                 confirmRestoreBackup = nil
+                Task {
+                    do {
+                        try await store.restore(backup)
+                    } catch {
+                        presentedError = PresentableError(error, title: "Restore Failed")
+                    }
+                }
             }
             Button("Cancel", role: .cancel) { confirmRestoreBackup = nil }
         } message: { backup in
             Text("This will restore system and app menu shortcuts to the snapshot from \(backup.createdAt.formatted()). A new backup of your current state will be saved first.")
-        }
-        .alert("Backups Folder", isPresented: Binding(
-            get: { finderError != nil },
-            set: { if !$0 { finderError = nil } }
-        )) {
-            Button("OK", role: .cancel) { finderError = nil }
-        } message: {
-            Text(finderError ?? "")
         }
     }
 
@@ -366,31 +341,5 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-    }
-}
-
-private struct SettingsWindowResolver: NSViewRepresentable {
-    let onResolve: (NSWindow?) -> Void
-
-    func makeNSView(context: Context) -> WindowObservingNSView {
-        let view = WindowObservingNSView(frame: .zero)
-        view.onResolve = onResolve
-        return view
-    }
-
-    func updateNSView(_ nsView: WindowObservingNSView, context: Context) {
-        nsView.onResolve = onResolve
-        if nsView.window != nil {
-            onResolve(nsView.window)
-        }
-    }
-}
-
-private final class WindowObservingNSView: NSView {
-    var onResolve: ((NSWindow?) -> Void)?
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        onResolve?(window)
     }
 }

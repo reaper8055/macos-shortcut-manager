@@ -11,6 +11,7 @@ struct CustomHotkeyDetailView: View {
     @State private var isTesting = false
     @State private var testTask: Task<Void, Never>?
     @State private var confirmDelete = false
+    @State private var presentedError: PresentableError?
 
     private var current: CustomHotkey? { store.customHotkey(id: hotkeyID) }
 
@@ -67,9 +68,12 @@ struct CustomHotkeyDetailView: View {
 
                     HStack(spacing: 12) {
                         Button("Save Changes") {
-                            if store.updateCustomHotkey(draft) {
+                            do {
+                                try store.updateCustomHotkey(draft)
                                 lastSynced = draft
                                 hasExternalUpdate = false
+                            } catch {
+                                presentedError = PresentableError(error)
                             }
                         }
                         .buttonStyle(.borderedProminent)
@@ -91,12 +95,15 @@ struct CustomHotkeyDetailView: View {
                         }
                         .disabled(isTesting || draft.action.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                        if let msg = store.lastActionMessage,
-                           store.lastActionHotkeyID == nil || store.lastActionHotkeyID == hotkeyID {
-                            Text(msg)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
+                        if let feedback = store.lastActionFeedback,
+                           feedback.hotkeyID == nil || feedback.hotkeyID == hotkeyID {
+                            Label(
+                                feedback.message,
+                                systemImage: feedback.isError ? "xmark.circle.fill" : "checkmark.circle.fill"
+                            )
+                            .font(.caption)
+                            .foregroundStyle(feedback.isError ? .red : .secondary)
+                            .lineLimit(2)
                         }
                     }
                 }
@@ -108,7 +115,11 @@ struct CustomHotkeyDetailView: View {
                 ) {
                     Button("Delete", role: .destructive) {
                         cancelTestTask()
-                        store.deleteCustomHotkey(id: hotkeyID)
+                        do {
+                            try store.deleteCustomHotkey(id: hotkeyID)
+                        } catch {
+                            presentedError = PresentableError(error)
+                        }
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {
@@ -120,12 +131,13 @@ struct CustomHotkeyDetailView: View {
         .onDisappear { cancelTestTask() }
         .onChange(of: hotkeyID) { oldID, _ in
             cancelTestTask()
-            if store.lastActionHotkeyID == nil || store.lastActionHotkeyID == oldID {
-                store.lastActionMessage = nil
+            if store.lastActionFeedback?.hotkeyID == nil || store.lastActionFeedback?.hotkeyID == oldID {
+                store.lastActionFeedback = nil
             }
             confirmDelete = false
             sync()
         }
+        .errorAlert($presentedError)
         .onChange(of: current) { oldValue, newValue in
             guard let newValue else { return }
             let isDirty = lastSynced.map { draft != $0 } ?? false
@@ -199,18 +211,16 @@ struct NewCustomHotkeySheet: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) {
-                    store.lastError = nil
                     dismiss()
                 }
                 Button("Create Hotkey") {
                     errorMessage = nil
-                    if store.addCustomHotkey(draft) {
-                        store.lastError = nil
+                    do {
+                        try store.addCustomHotkey(draft)
                         ui.selectedEntryID = "custom.\(draft.id.uuidString)"
                         dismiss()
-                    } else {
-                        errorMessage = store.lastError ?? "Couldn't create custom hotkey."
-                        store.lastError = nil
+                    } catch {
+                        errorMessage = PresentableError(error).message
                     }
                 }
                 .buttonStyle(.borderedProminent)

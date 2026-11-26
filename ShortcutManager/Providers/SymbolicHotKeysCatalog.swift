@@ -14,7 +14,11 @@ struct SymbolicHotKeyInfo: Sendable {
 }
 
 enum SymbolicHotKeysCatalog {
-    private static let ctrl = 0x040000, opt = 0x080000, shift = 0x020000, cmd = 0x100000, fn = 0x800000
+    private static let ctrl = Modifiers.symbolicControl
+    private static let opt = Modifiers.symbolicOption
+    private static let shift = Modifiers.symbolicShift
+    private static let cmd = Modifiers.symbolicCommand
+    private static let fn = Modifiers.symbolicFunction
 
     private static func e(_ id: Int, _ name: String, _ cat: String, _ p: [Int]?, _ on: Bool = true) -> SymbolicHotKeyInfo {
         SymbolicHotKeyInfo(id: id, name: name, category: cat, defaultParameters: p, defaultEnabled: on)

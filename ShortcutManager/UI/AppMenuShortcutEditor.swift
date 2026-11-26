@@ -14,6 +14,7 @@ struct AppMenuShortcutDetailView: View {
     @State private var relaunchError: String?
     @State private var showMenuPicker = false
     @State private var confirmDelete = false
+    @State private var presentedError: PresentableError?
 
     private var domainAndTitle: (domain: String, title: String)? {
         if case .appMenu(let d, let t) = entry.source { return (d, t) }
@@ -98,15 +99,18 @@ struct AppMenuShortcutDetailView: View {
                                 guard !storedTitle.isEmpty else { return }
                                 let previousEntryID = entry.id
                                 Task {
-                                    if await store.setAppMenuShortcut(
-                                        domain: info.domain,
-                                        menuTitle: storedTitle,
-                                        combo: combo,
-                                        replacing: info.title
-                                    ) {
+                                    do {
+                                        try await store.setAppMenuShortcut(
+                                            domain: info.domain,
+                                            menuTitle: storedTitle,
+                                            combo: combo,
+                                            replacing: info.title
+                                        )
                                         if ui.selectedEntryID == previousEntryID {
                                             ui.selectedEntryID = "menu.\(info.domain).\(storedTitle)"
                                         }
+                                    } catch {
+                                        presentedError = PresentableError(error)
                                     }
                                 }
                             }
@@ -158,7 +162,13 @@ struct AppMenuShortcutDetailView: View {
                 ) {
                     Button("Delete", role: .destructive) {
                         cancelRelaunchTask()
-                        Task { await store.removeAppMenuShortcut(domain: info.domain, menuTitle: info.title) }
+                        Task {
+                            do {
+                                try await store.removeAppMenuShortcut(domain: info.domain, menuTitle: info.title)
+                            } catch {
+                                presentedError = PresentableError(error)
+                            }
+                        }
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {
@@ -175,6 +185,7 @@ struct AppMenuShortcutDetailView: View {
             confirmDelete = false
             sync()
         }
+        .errorAlert($presentedError)
     }
 
     private func sync() {
@@ -266,7 +277,6 @@ struct NewAppMenuShortcutSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) {
-                    store.lastError = nil
                     dismiss()
                 }
                 Button("Add Shortcut") {
@@ -275,12 +285,11 @@ struct NewAppMenuShortcutSheet: View {
                     guard !storedTitle.isEmpty else { return }
                     errorMessage = nil
                     Task {
-                        if await store.setAppMenuShortcut(domain: selectedDomain, menuTitle: storedTitle, combo: combo) {
-                            store.lastError = nil
+                        do {
+                            try await store.setAppMenuShortcut(domain: selectedDomain, menuTitle: storedTitle, combo: combo)
                             dismiss()
-                        } else {
-                            errorMessage = store.lastError
-                            store.lastError = nil
+                        } catch {
+                            errorMessage = PresentableError(error).message
                         }
                     }
                 }

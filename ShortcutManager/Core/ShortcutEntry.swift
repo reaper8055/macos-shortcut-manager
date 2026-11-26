@@ -47,14 +47,19 @@ struct ShortcutEntry: Identifiable, Hashable, Sendable {
     }
 
     /// True if this entry matches the given search query and optional key-combination filter.
-    @MainActor
-    func matches(query: String, comboFilter: KeyCombo? = nil) -> Bool {
+    func matches(query: String, comboFilter: KeyCombo? = nil, layout: KeyboardLayout) -> Bool {
         if let comboFilter, combo != comboFilter { return false }
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return true }
         return title.localizedCaseInsensitiveContains(q)
             || category.localizedCaseInsensitiveContains(q)
-            || (combo?.displayString.localizedCaseInsensitiveContains(q) ?? false)
+            || (combo?.display(layout: layout).localizedCaseInsensitiveContains(q) ?? false)
+    }
+
+    /// True if this entry matches the given search query and optional key-combination filter using the active layout.
+    @MainActor
+    func matches(query: String, comboFilter: KeyCombo? = nil) -> Bool {
+        matches(query: query, comboFilter: comboFilter, layout: KeyboardLayout.shared)
     }
 }
 

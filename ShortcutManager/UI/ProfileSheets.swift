@@ -293,13 +293,13 @@ struct ImportProfileSheet: View {
                         applyError = nil
                         isApplying = true
                         Task {
-                            let ok = await store.applyImport(profile, disableExecutableScripts: disableExecutableScripts)
-                            isApplying = false
-                            if ok {
+                            do {
+                                try await store.applyImport(profile, disableExecutableScripts: disableExecutableScripts)
+                                isApplying = false
                                 dismiss()
-                            } else {
-                                applyError = store.lastError ?? "Import failed."
-                                store.lastError = nil
+                            } catch {
+                                isApplying = false
+                                applyError = PresentableError(error).message
                             }
                         }
                     }

@@ -6,6 +6,7 @@ struct MainView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var filterCache = FilteredEntriesCache()
+    @State private var presentedError: PresentableError?
 
     private var filteredEntries: [ShortcutEntry] {
         filterCache.entries(for: store, ui: ui)
@@ -13,7 +14,6 @@ struct MainView: View {
 
     var body: some View {
         @Bindable var ui = ui
-        @Bindable var store = store
         let entries = ui.sidebar == .conflicts ? [] : filteredEntries
 
         NavigationSplitView(columnVisibility: $columnVisibility) {
@@ -21,6 +21,9 @@ struct MainView: View {
                 .navigationSplitViewColumnWidth(min: 210, ideal: 240)
         } content: {
             VStack(spacing: 0) {
+                if let backgroundError = store.backgroundError {
+                    backgroundErrorBanner(backgroundError)
+                }
                 if store.needsLogout {
                     logoutBanner
                 }
@@ -87,24 +90,34 @@ struct MainView: View {
             }
         }
         .onAppear {
-            AppDelegate.openMainWindowAction = { openWindow(id: "main") }
+            AppDelegate.registerOpenMainWindowAction { openWindow(id: "main") }
         }
-        .alert("Shortcut Manager", isPresented: Binding(
-            get: {
-                store.lastError != nil
-                    && ui.presentedSheet == nil
-                    && !ui.isSettingsSheetPresented
-                    && !ui.isSettingsWindowKey
-            },
-            set: { if !$0 { store.lastError = nil } }
-        )) {
-            Button("OK", role: .cancel) { store.lastError = nil }
-        } message: {
-            Text(store.lastError ?? "")
-        }
+        .errorAlert($presentedError)
     }
 
     // MARK: Subviews
+
+    private func backgroundErrorBanner(_ error: PresentableError) -> some View {
+        HStack {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(error.message)
+                    .font(.caption)
+                if let recovery = error.recovery, !recovery.isEmpty {
+                    Text(recovery)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Button("Dismiss") { store.backgroundError = nil }
+                .font(.caption)
+        }
+        .padding(8)
+        .background(.red.opacity(0.15))
+    }
 
     private var logoutBanner: some View {
         HStack {
@@ -235,16 +248,20 @@ struct MainView: View {
     }
 
     private func toggleEnabled(_ entry: ShortcutEntry, to value: Bool) {
-        switch entry.source {
-        case .system(let id):
-            store.setSystemEnabled(id: id, enabled: value)
-        case .custom(let uuid):
-            if var hotkey = store.customHotkey(id: uuid) {
-                hotkey.isEnabled = value
-                store.updateCustomHotkey(hotkey)
+        do {
+            switch entry.source {
+            case .system(let id):
+                try store.setSystemEnabled(id: id, enabled: value)
+            case .custom(let uuid):
+                if var hotkey = store.customHotkey(id: uuid) {
+                    hotkey.isEnabled = value
+                    try store.updateCustomHotkey(hotkey)
+                }
+            case .appMenu:
+                break
             }
-        case .appMenu:
-            break
+        } catch {
+            presentedError = PresentableError(error)
         }
     }
 }

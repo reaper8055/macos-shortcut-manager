@@ -3,6 +3,24 @@ import XCTest
 @testable import ShortcutManager
 
 @MainActor
+private final class SpyHotKeyRegistry: HotKeyRegistering {
+    private(set) var registered: [(token: UInt32, combo: KeyCombo)] = []
+    private(set) var unregistered: [UInt32] = []
+    private var nextToken: UInt32 = 1
+
+    func register(_ combo: KeyCombo, handler: @escaping () -> Void) throws -> UInt32 {
+        let token = nextToken
+        nextToken += 1
+        registered.append((token, combo))
+        return token
+    }
+
+    func unregister(_ token: UInt32) {
+        unregistered.append(token)
+    }
+}
+
+@MainActor
 final class ShortcutStoreFlowTests: XCTestCase {
     private var tempDir: URL!
     private var backend: InMemoryPreferencesBackend!
@@ -58,7 +76,7 @@ final class ShortcutStoreFlowTests: XCTestCase {
         )
     }
 
-    func testSystemShortcutFullLifecycleAndAutomaticInitialBackup() async {
+    func testSystemShortcutFullLifecycleAndAutomaticInitialBackup() async throws {
         let store = makeStore()
         await store.reloadAll()
 
@@ -66,7 +84,7 @@ final class ShortcutStoreFlowTests: XCTestCase {
 
         // 1. Rebind system shortcut #64 (Spotlight)
         let newCombo = KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option])
-        store.setSystemShortcut(id: 64, combo: newCombo, enabled: true)
+        try store.setSystemShortcut(id: 64, combo: newCombo, enabled: true)
 
         XCTAssertEqual(store.backups.count, 1, "First write must automatically create initial safety backup")
         let entryAfterSet = store.entry(id: "system.64")
@@ -75,47 +93,45 @@ final class ShortcutStoreFlowTests: XCTestCase {
         XCTAssertEqual(entryAfterSet?.isEnabled, true)
 
         // 2. Disable system shortcut #64
-        store.setSystemEnabled(id: 64, enabled: false)
+        try store.setSystemEnabled(id: 64, enabled: false)
         XCTAssertEqual(store.entry(id: "system.64")?.isEnabled, false)
         XCTAssertEqual(store.entry(id: "system.64")?.combo, newCombo)
 
         // 3. Reset system shortcut #64 to macOS default
-        store.resetSystemShortcut(id: 64)
+        try store.resetSystemShortcut(id: 64)
         let resetEntry = store.entry(id: "system.64")
         XCTAssertEqual(resetEntry?.isCustomized, false)
         XCTAssertEqual(resetEntry?.combo, resetEntry?.defaultCombo)
     }
 
-    func testAppMenuShortcutCreateRenameAndDeleteFlow() async {
+    func testAppMenuShortcutCreateRenameAndDeleteFlow() async throws {
         let store = makeStore()
         await store.reloadAll()
         XCTAssertEqual(store.appMenuEntries.count, 1) // Global "Lock Screen"
 
         // 1. Create a new shortcut in TextEdit
         let zoomCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.control, .command])
-        let added = await store.setAppMenuShortcut(
+        try await store.setAppMenuShortcut(
             domain: "com.apple.TextEdit",
             menuTitle: "Zoom",
             combo: zoomCombo
         )
-        XCTAssertTrue(added)
         XCTAssertEqual(store.appMenuEntries.count, 2)
         XCTAssertNotNil(store.entry(id: "menu.com.apple.TextEdit.Zoom"))
 
         // 2. Rename "Zoom" to "Zoom Window" and change key combo
         let newCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_M), modifiers: [.control, .option, .command])
-        let renamed = await store.setAppMenuShortcut(
+        try await store.setAppMenuShortcut(
             domain: "com.apple.TextEdit",
             menuTitle: "Zoom Window",
             combo: newCombo,
             replacing: "Zoom"
         )
-        XCTAssertTrue(renamed)
         XCTAssertNil(store.entry(id: "menu.com.apple.TextEdit.Zoom"))
         XCTAssertEqual(store.entry(id: "menu.com.apple.TextEdit.Zoom Window")?.combo, newCombo)
 
         // 3. Delete "Zoom Window"
-        await store.removeAppMenuShortcut(domain: "com.apple.TextEdit", menuTitle: "Zoom Window")
+        try await store.removeAppMenuShortcut(domain: "com.apple.TextEdit", menuTitle: "Zoom Window")
         XCTAssertNil(store.entry(id: "menu.com.apple.TextEdit.Zoom Window"))
         XCTAssertEqual(store.appMenuEntries.count, 1)
     }
@@ -132,27 +148,30 @@ final class ShortcutStoreFlowTests: XCTestCase {
             combo: combo,
             action: HotkeyAction(kind: .shellScript, value: "echo hi")
         )
-        store.addCustomHotkey(hotkey)
+        try store.addCustomHotkey(hotkey)
         XCTAssertEqual(store.customHotkeys.count, 1)
         XCTAssertEqual(try storage.load().count, 1)
 
         // 2. Update custom hotkey
         hotkey.name = "Run Echo"
-        store.updateCustomHotkey(hotkey)
+        try store.updateCustomHotkey(hotkey)
         XCTAssertEqual(store.customHotkey(id: hotkey.id)?.name, "Run Echo")
         XCTAssertEqual(try storage.load().first?.name, "Run Echo")
 
-        // 3. Run action and verify lastActionMessage
-        await store.run(hotkey.action)
-        XCTAssertEqual(store.lastActionMessage, "✓ hi")
+        // 3. Run action and verify lastActionFeedback
+        await store.run(hotkey.action, hotkeyID: hotkey.id)
+        XCTAssertEqual(
+            store.lastActionFeedback,
+            ActionFeedback(message: "hi", isError: false, hotkeyID: hotkey.id)
+        )
 
         // 4. Delete custom hotkey
-        store.deleteCustomHotkey(id: hotkey.id)
+        try store.deleteCustomHotkey(id: hotkey.id)
         XCTAssertTrue(store.customHotkeys.isEmpty)
         XCTAssertTrue(try storage.load().isEmpty)
     }
 
-    func testCrossSourceConflictDetectionAndResolution() async {
+    func testCrossSourceConflictDetectionAndResolution() async throws {
         let store = makeStore()
         await store.reloadAll()
 
@@ -166,7 +185,7 @@ final class ShortcutStoreFlowTests: XCTestCase {
             combo: moveLeftCombo,
             action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")
         )
-        store.addCustomHotkey(hotkey)
+        try store.addCustomHotkey(hotkey)
 
         XCTAssertTrue(store.conflictingIDs.contains("system.79"))
         XCTAssertTrue(store.conflictingIDs.contains("custom.\(hotkey.id.uuidString)"))
@@ -174,13 +193,13 @@ final class ShortcutStoreFlowTests: XCTestCase {
         // Disabling the custom hotkey resolves the conflict
         var disabled = hotkey
         disabled.isEnabled = false
-        store.updateCustomHotkey(disabled)
+        try store.updateCustomHotkey(disabled)
 
         XCTAssertFalse(store.conflictingIDs.contains("system.79"))
         XCTAssertFalse(store.conflictingIDs.contains("custom.\(hotkey.id.uuidString)"))
     }
 
-    func testProfileExportPreviewAndImportFlow() async {
+    func testProfileExportPreviewAndImportFlow() async throws {
         let store = makeStore()
         await store.reloadAll()
 
@@ -190,7 +209,7 @@ final class ShortcutStoreFlowTests: XCTestCase {
             combo: customCombo,
             action: HotkeyAction(kind: .launchApp, value: "com.apple.Safari")
         )
-        store.addCustomHotkey(custom)
+        try store.addCustomHotkey(custom)
 
         let profile = store.makeProfile(includeSystem: true, includeAppMenus: true, includeCustom: true)
         XCTAssertEqual(profile.system?.count, 1) // ID 79 is customized in fixture
@@ -198,9 +217,9 @@ final class ShortcutStoreFlowTests: XCTestCase {
         XCTAssertEqual(profile.custom?.count, 1)
 
         // Mutate state so previewImport shows differences across all 3 sections
-        store.setSystemEnabled(id: 79, enabled: false)
-        await store.removeAppMenuShortcut(domain: PreferenceDomains.global, menuTitle: "Lock Screen")
-        store.deleteCustomHotkey(id: custom.id)
+        try store.setSystemEnabled(id: 79, enabled: false)
+        try await store.removeAppMenuShortcut(domain: PreferenceDomains.global, menuTitle: "Lock Screen")
+        try store.deleteCustomHotkey(id: custom.id)
 
         let diff = store.previewImport(profile)
         XCTAssertEqual(diff.count, 3)
@@ -209,58 +228,56 @@ final class ShortcutStoreFlowTests: XCTestCase {
         XCTAssertTrue(diff.contains { $0.section == "Custom" && $0.kind == .add })
 
         // Apply import and verify state is restored
-        await store.applyImport(profile)
+        try await store.applyImport(profile)
         XCTAssertEqual(store.entry(id: "system.79")?.isEnabled, true)
         XCTAssertNotNil(store.entry(id: "menu.NSGlobalDomain.Lock Screen"))
         XCTAssertEqual(store.customHotkeys.count, 1)
     }
 
-    func testBackupRestoreFlowRestoresOriginalSettings() async {
+    func testBackupRestoreFlowRestoresOriginalSettings() async throws {
         let store = makeStore()
         await store.reloadAll()
 
         // First mutation creates the "Original settings" backup
-        store.setSystemShortcut(id: 64, combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.control]), enabled: true)
-        _ = await store.setAppMenuShortcut(
+        try store.setSystemShortcut(id: 64, combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.control]), enabled: true)
+        try await store.setAppMenuShortcut(
             domain: "com.apple.Safari",
             menuTitle: "Show Favorites Bar",
             combo: KeyCombo(keyCode: UInt16(kVK_ANSI_B), modifiers: [.command, .shift])
         )
 
-        let originalBackup = try! XCTUnwrap(store.backups.last)
+        let originalBackup = try XCTUnwrap(store.backups.last)
         XCTAssertEqual(store.entry(id: "system.64")?.isCustomized, true)
         XCTAssertNotNil(store.entry(id: "menu.com.apple.Safari.Show Favorites Bar"))
 
         // Restore original backup
-        await store.restore(originalBackup)
+        try await store.restore(originalBackup)
 
         XCTAssertEqual(store.entry(id: "system.64")?.isCustomized, false)
         XCTAssertNil(store.entry(id: "menu.com.apple.Safari.Show Favorites Bar"))
         XCTAssertNotNil(store.entry(id: "menu.NSGlobalDomain.Lock Screen"))
     }
 
-    func testAppMenuRenameWithTrailingWhitespacePreservesShortcut() async {
+    func testAppMenuRenameWithTrailingWhitespacePreservesShortcut() async throws {
         let store = makeStore()
         await store.reloadAll()
 
         let zoomCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.control, .command])
-        let added = await store.setAppMenuShortcut(domain: "com.apple.TextEdit", menuTitle: "Zoom", combo: zoomCombo)
-        XCTAssertTrue(added)
+        try await store.setAppMenuShortcut(domain: "com.apple.TextEdit", menuTitle: "Zoom", combo: zoomCombo)
 
         let updatedCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.control, .option, .command])
-        let updated = await store.setAppMenuShortcut(
+        try await store.setAppMenuShortcut(
             domain: "com.apple.TextEdit",
             menuTitle: "Zoom ",
             combo: updatedCombo,
             replacing: "Zoom"
         )
-        XCTAssertTrue(updated)
         let entry = store.entry(id: "menu.com.apple.TextEdit.Zoom")
         XCTAssertNotNil(entry)
         XCTAssertEqual(entry?.combo, updatedCombo)
     }
 
-    func testDamagedBackupRestoreSetsErrorWithoutApplyingAndSameSecondCollisionSuffix() async throws {
+    func testDamagedBackupRestoreThrowsWithoutApplyingAndSameSecondCollisionSuffix() async throws {
         let store = makeStore()
         await store.reloadAll()
 
@@ -277,13 +294,18 @@ final class ShortcutStoreFlowTests: XCTestCase {
         try badData.write(to: badFolder.appendingPathComponent(BackupManager.fileName))
 
         let callsBefore = activateCount
-        await store.restore(Backup(url: badFolder, createdAt: Date(), reason: "Bad"))
-        XCTAssertNotNil(store.lastError)
+        do {
+            try await store.restore(Backup(url: badFolder, createdAt: Date(), reason: "Bad"))
+            XCTFail("Expected damaged backup restore to throw")
+        } catch {
+            XCTAssertTrue(error is BackupManager.BackupError)
+        }
+        XCTAssertNil(store.backgroundError)
         XCTAssertEqual(activateCount, callsBefore, "Damaged backup restore must return before applySystemChanges")
         XCTAssertNotNil(store.entry(id: "menu.NSGlobalDomain.Lock Screen"), "Existing shortcuts must not be wiped")
     }
 
-    func testBackupRestoresCustomHotkeysAndProfileImportBatchesAndSanitizes() async {
+    func testBackupRestoresCustomHotkeysAndProfileImportBatchesAndSanitizes() async throws {
         let store = makeStore()
         await store.reloadAll()
 
@@ -293,7 +315,7 @@ final class ShortcutStoreFlowTests: XCTestCase {
             combo: KeyCombo(keyCode: UInt16(kVK_ANSI_T), modifiers: [.control, .function]),
             action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")
         )
-        store.addCustomHotkey(fnHotkey)
+        try store.addCustomHotkey(fnHotkey)
         XCTAssertEqual(store.customHotkey(id: fnHotkey.id)?.combo?.modifiers, [.control])
 
         let shortcutActionHotkey = CustomHotkey(
@@ -316,7 +338,7 @@ final class ShortcutStoreFlowTests: XCTestCase {
         XCTAssertTrue(profile.containsExecutableScripts)
 
         let syncBefore = backend.synchronizeCount
-        await store.applyImport(profile, disableExecutableScripts: true)
+        try await store.applyImport(profile, disableExecutableScripts: true)
         let syncAfter = backend.synchronizeCount
 
         // Batch symbolic updates synchronize only once for com.apple.symbolichotkeys (+1 for com.apple.Safari, +1 for universalaccess)
@@ -326,8 +348,8 @@ final class ShortcutStoreFlowTests: XCTestCase {
         XCTAssertEqual(store.customHotkey(id: shortcutActionHotkey.id)?.isEnabled, false)
 
         // Restoring pre-import backup removes imported custom hotkey
-        let preImportBackup = try! XCTUnwrap(store.backups.first { $0.reason == "Before profile import" })
-        await store.restore(preImportBackup)
+        let preImportBackup = try XCTUnwrap(store.backups.first { $0.reason == "Before profile import" })
+        try await store.restore(preImportBackup)
         XCTAssertNil(store.customHotkey(id: shortcutActionHotkey.id))
         XCTAssertNotNil(store.customHotkey(id: fnHotkey.id))
     }
@@ -355,7 +377,7 @@ final class ShortcutStoreFlowTests: XCTestCase {
         XCTAssertNil(store.activeRecorderID)
     }
 
-    func testPreviewImportNormalizesFunctionModifierDetectsCollisionsAndSurfacesSkipped() async {
+    func testPreviewImportNormalizesFunctionModifierDetectsCollisionsAndSurfacesSkipped() async throws {
         let store = makeStore()
         await store.reloadAll()
 
@@ -366,7 +388,7 @@ final class ShortcutStoreFlowTests: XCTestCase {
             combo: KeyCombo(keyCode: UInt16(kVK_ANSI_E), modifiers: [.control]),
             action: HotkeyAction(kind: .launchApp, value: "com.apple.TextEdit")
         )
-        XCTAssertTrue(store.addCustomHotkey(existing))
+        try store.addCustomHotkey(existing)
 
         // Same ID + same name/action + only .function difference -> unchanged after normalization
         let fnOnlySame = CustomHotkey(
@@ -400,8 +422,7 @@ final class ShortcutStoreFlowTests: XCTestCase {
         XCTAssertTrue(customPreview?.warning?.contains("UUID collision") == true)
         XCTAssertTrue(customPreview?.fullDetails?.contains("echo line2") == true)
 
-        let imported = await store.applyImport(profile, disableExecutableScripts: true)
-        XCTAssertTrue(imported)
+        try await store.applyImport(profile, disableExecutableScripts: true)
         XCTAssertFalse(store.lastImportWarnings.isEmpty)
         XCTAssertEqual(store.customHotkeys.count, 2)
         XCTAssertEqual(store.customHotkey(id: existingID)?.name, "Existing Hotkey")
@@ -412,62 +433,60 @@ final class ShortcutStoreFlowTests: XCTestCase {
     }
 
     func testCorruptedCustomStorageBlocksOverwriteAndFailingBackendPropagatesErrors() async throws {
-        // 1. Corrupt hotkeys.json -> reloadAll sets customStorageCorrupted & refuses writes
+        // 1. Corrupt hotkeys.json -> reloadAll sets customStorageCorrupted & backgroundError, and refuses writes
         try Data("{ bad json".utf8).write(to: storage.fileURL)
         let store = makeStore()
         await store.reloadAll()
 
         XCTAssertTrue(store.customStorageCorrupted)
-        XCTAssertNotNil(store.lastError)
+        XCTAssertNotNil(store.backgroundError)
 
-        store.lastError = nil
-        let added = store.addCustomHotkey(CustomHotkey(
+        XCTAssertThrowsError(try store.addCustomHotkey(CustomHotkey(
             name: "Should Fail",
             combo: KeyCombo(keyCode: UInt16(kVK_ANSI_S), modifiers: [.control]),
             action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")
-        ))
-        XCTAssertFalse(added)
-        XCTAssertNotNil(store.lastError)
+        ))) { error in
+            guard case ShortcutStoreError.customStorageCorrupted = error else {
+                return XCTFail("Expected customStorageCorrupted, got \(error)")
+            }
+        }
         XCTAssertEqual(try Data(contentsOf: storage.fileURL), Data("{ bad json".utf8))
 
-        // 2. Clean storage + failing PreferencesBackend -> propagates errors & returns false
+        // 2. Clean storage + failing PreferencesBackend -> propagates errors via throws
         try FileManager.default.removeItem(at: storage.fileURL)
         await store.reloadAll()
         XCTAssertFalse(store.customStorageCorrupted)
+        XCTAssertNil(store.backgroundError)
 
         backend.setFailingSynchronizeDomains([
             PreferenceDomains.symbolicHotKeys,
             "com.apple.TextEdit"
         ])
 
-        store.lastError = nil
-        XCTAssertFalse(store.setSystemShortcut(id: 64, combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option]), enabled: true))
-        XCTAssertNotNil(store.lastError)
+        XCTAssertThrowsError(try store.setSystemShortcut(
+            id: 64,
+            combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option]),
+            enabled: true
+        ))
+        XCTAssertThrowsError(try store.setSystemEnabled(id: 64, enabled: false))
+        XCTAssertThrowsError(try store.resetSystemShortcut(id: 64))
 
-        store.lastError = nil
-        XCTAssertFalse(store.setSystemEnabled(id: 64, enabled: false))
-        XCTAssertNotNil(store.lastError)
+        do {
+            try await store.setAppMenuShortcut(
+                domain: "com.apple.TextEdit",
+                menuTitle: "Zoom",
+                combo: KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command])
+            )
+            XCTFail("Expected setAppMenuShortcut to throw")
+        } catch {}
 
-        store.lastError = nil
-        XCTAssertFalse(store.resetSystemShortcut(id: 64))
-        XCTAssertNotNil(store.lastError)
-
-        store.lastError = nil
-        let menuSetOK = await store.setAppMenuShortcut(
-            domain: "com.apple.TextEdit",
-            menuTitle: "Zoom",
-            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command])
-        )
-        XCTAssertFalse(menuSetOK)
-        XCTAssertNotNil(store.lastError)
-
-        store.lastError = nil
-        let menuRemoveOK = await store.removeAppMenuShortcut(domain: "com.apple.TextEdit", menuTitle: "Zoom")
-        XCTAssertFalse(menuRemoveOK)
-        XCTAssertNotNil(store.lastError)
+        do {
+            try await store.removeAppMenuShortcut(domain: "com.apple.TextEdit", menuTitle: "Zoom")
+            XCTFail("Expected removeAppMenuShortcut to throw")
+        } catch {}
     }
 
-    func testApplyImportRollsBackOnMidwayFailure() async {
+    func testApplyImportRollsBackOnMidwayFailure() async throws {
         let store = makeStore()
         await store.reloadAll()
 
@@ -478,14 +497,19 @@ final class ShortcutStoreFlowTests: XCTestCase {
             appMenus: [.init(domain: "com.apple.TextEdit", menuTitle: "Zoom", keyEquivalent: "@z")]
         )
 
-        let ok = await store.applyImport(profile)
-        XCTAssertFalse(ok)
-        XCTAssertNotNil(store.lastError)
+        do {
+            try await store.applyImport(profile)
+            XCTFail("Expected applyImport to throw on midway failure")
+        } catch let error as ShortcutStoreError {
+            guard case .profileImportRolledBack = error else {
+                return XCTFail("Expected profileImportRolledBack, got \(error)")
+            }
+        }
         // Symbolic #64 must have rolled back to uncustomized
         XCTAssertEqual(store.entry(id: "system.64")?.isCustomized, false)
     }
 
-    func testConcurrentAppMenuMutationsAreSerializedAndLatestApplySystemGenerationWins() async {
+    func testConcurrentAppMenuMutationsAreSerializedAndLatestApplySystemGenerationWins() async throws {
         var activateCallIndex = 0
         var firstActivateStarted: CheckedContinuation<Void, Never>?
         var releaseFirstActivate: CheckedContinuation<Void, Never>?
@@ -520,18 +544,17 @@ final class ShortcutStoreFlowTests: XCTestCase {
         await store.reloadAll()
 
         // Concurrent app menu writes must serialize cleanly without losing any entry
-        async let r1 = store.setAppMenuShortcut(
+        async let r1: Void = store.setAppMenuShortcut(
             domain: "com.apple.TextEdit",
             menuTitle: "Zoom",
             combo: KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command])
         )
-        async let r2 = store.setAppMenuShortcut(
+        async let r2: Void = store.setAppMenuShortcut(
             domain: "com.apple.TextEdit",
             menuTitle: "Export",
             combo: KeyCombo(keyCode: UInt16(kVK_ANSI_E), modifiers: [.command])
         )
-        let results = await [r1, r2]
-        XCTAssertEqual(results, [true, true])
+        _ = try await (r1, r2)
         XCTAssertFalse(store.isLoadingAppMenus)
         XCTAssertNotNil(store.entry(id: "menu.com.apple.TextEdit.Zoom"))
         XCTAssertNotNil(store.entry(id: "menu.com.apple.TextEdit.Export"))
@@ -540,10 +563,10 @@ final class ShortcutStoreFlowTests: XCTestCase {
         // generation 2 supersedes it while generation 1 is in flight and returns true -> needsLogout must end false.
         await withCheckedContinuation { continuation in
             firstActivateStarted = continuation
-            store.setSystemEnabled(id: 79, enabled: false)
+            try? store.setSystemEnabled(id: 79, enabled: false)
         }
         store.needsLogout = true
-        store.setSystemEnabled(id: 79, enabled: true)
+        try store.setSystemEnabled(id: 79, enabled: true)
         await withCheckedContinuation { continuation in
             secondActivateFinished = continuation
             releaseFirstActivate?.resume()
@@ -566,19 +589,18 @@ final class ShortcutStoreFlowTests: XCTestCase {
         let baseline = try store.backupManager.createSnapshot(reason: "Baseline")
 
         // Mutate symbolic, app menus (adding a new domain), and custom hotkeys
-        XCTAssertTrue(store.setSystemShortcut(id: 64, combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option]), enabled: true))
-        let setMenuOK = await store.setAppMenuShortcut(
+        try store.setSystemShortcut(id: 64, combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option]), enabled: true)
+        try await store.setAppMenuShortcut(
             domain: "com.apple.TextEdit",
             menuTitle: "Zoom",
             combo: KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command])
         )
-        XCTAssertTrue(setMenuOK)
         let preRestoreCustom = CustomHotkey(
             name: "Pre-Restore Custom",
             combo: KeyCombo(keyCode: UInt16(kVK_ANSI_P), modifiers: [.control, .option]),
             action: HotkeyAction(kind: .launchApp, value: "com.apple.TextEdit")
         )
-        XCTAssertTrue(store.addCustomHotkey(preRestoreCustom))
+        try store.addCustomHotkey(preRestoreCustom)
 
         // Inject failure on universalAccess after symbolic & TextEdit were overwritten
         backend.setFailingSynchronizeDomains([PreferenceDomains.universalAccess])
@@ -589,10 +611,11 @@ final class ShortcutStoreFlowTests: XCTestCase {
         XCTAssertTrue(store.appMenus.registeredDomains().contains("com.apple.TextEdit"))
         XCTAssertEqual(try storage.load().map(\.name), [initialCustom.name, preRestoreCustom.name])
 
-        // Also verify ShortcutStore.restore surfaces error and leaves store state intact on midway failure
-        store.lastError = nil
-        await store.restore(baseline)
-        XCTAssertNotNil(store.lastError)
+        // Also verify ShortcutStore.restore throws error and leaves store state intact on midway failure
+        do {
+            try await store.restore(baseline)
+            XCTFail("Expected restore to throw on midway failure")
+        } catch {}
         XCTAssertEqual(store.entry(id: "system.64")?.isCustomized, true)
         XCTAssertNotNil(store.entry(id: "menu.com.apple.TextEdit.Zoom"))
         XCTAssertEqual(store.customHotkeys.count, 2)
@@ -626,16 +649,20 @@ final class ShortcutStoreFlowTests: XCTestCase {
             custom: [importedCustom]
         )
 
-        store.lastError = nil
-        let midwayOK = await store.applyImport(profile)
-        XCTAssertFalse(midwayOK)
-        XCTAssertTrue(store.lastError?.contains("rolled back") == true)
+        do {
+            try await store.applyImport(profile)
+            XCTFail("Expected applyImport to throw on midway save failure")
+        } catch let error as ShortcutStoreError {
+            guard case .profileImportRolledBack = error else {
+                return XCTFail("Expected profileImportRolledBack, got \(error)")
+            }
+        }
         XCTAssertEqual(store.entry(id: "system.64")?.isCustomized, false)
         XCTAssertTrue(store.appMenus.shortcuts(in: "com.apple.TextEdit").isEmpty)
         XCTAssertEqual(store.appMenus.registeredDomains(), [PreferenceDomains.global])
         XCTAssertTrue(store.customHotkeys.isEmpty)
 
-        // 2. Snapshot failure before import returns false without mutating any store
+        // 2. Snapshot failure before import throws safetyBackupFailed without mutating any store
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: readOnlyParent.path)
         let backupFailDir = tempDir.appendingPathComponent("ReadOnlyBackupDir", isDirectory: true)
         backupDir = backupFailDir
@@ -649,10 +676,14 @@ final class ShortcutStoreFlowTests: XCTestCase {
             try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: backupFailDir.path)
         }
 
-        backupFailStore.lastError = nil
-        let snapshotFailOK = await backupFailStore.applyImport(profile)
-        XCTAssertFalse(snapshotFailOK)
-        XCTAssertEqual(backupFailStore.lastError, "Couldn't create a safety backup, import cancelled.")
+        do {
+            try await backupFailStore.applyImport(profile)
+            XCTFail("Expected applyImport to throw when safety backup fails")
+        } catch let error as ShortcutStoreError {
+            guard case .safetyBackupFailed = error else {
+                return XCTFail("Expected safetyBackupFailed, got \(error)")
+            }
+        }
         XCTAssertEqual(backupFailStore.entry(id: "system.64")?.isCustomized, false)
         XCTAssertTrue(backupFailStore.appMenus.shortcuts(in: "com.apple.TextEdit").isEmpty)
 
@@ -664,14 +695,18 @@ final class ShortcutStoreFlowTests: XCTestCase {
         XCTAssertTrue(backupFailStore.customStorageCorrupted)
 
         let backupCountBefore = backupFailStore.backups.count
-        backupFailStore.lastError = nil
-        let corruptOK = await backupFailStore.applyImport(profile)
-        XCTAssertFalse(corruptOK)
-        XCTAssertNotNil(backupFailStore.lastError)
+        do {
+            try await backupFailStore.applyImport(profile)
+            XCTFail("Expected applyImport to throw when custom storage is corrupted")
+        } catch let error as ShortcutStoreError {
+            guard case .customStorageCorrupted = error else {
+                return XCTFail("Expected customStorageCorrupted, got \(error)")
+            }
+        }
         XCTAssertEqual(backupFailStore.backups.count, backupCountBefore)
     }
 
-    func testProfileImportSkipsInvalidKeyEquivalentAndEmptyTitleWhileImportingValidEntries() async {
+    func testProfileImportSkipsInvalidKeyEquivalentAndEmptyTitleWhileImportingValidEntries() async throws {
         let store = makeStore()
         await store.reloadAll()
 
@@ -694,8 +729,7 @@ final class ShortcutStoreFlowTests: XCTestCase {
         XCTAssertEqual(preview.first(where: { $0.section == "com.apple.universalaccess" })?.kind, .skipped)
         XCTAssertEqual(preview.first(where: { $0.title == "Zoom" })?.kind, .add)
 
-        let ok = await store.applyImport(profile)
-        XCTAssertTrue(ok)
+        try await store.applyImport(profile)
         XCTAssertEqual(store.lastImportWarnings.count, 5)
         XCTAssertEqual(store.appMenus.shortcuts(in: "com.apple.TextEdit"), ["Zoom": "@z"])
         XCTAssertNotNil(store.entry(id: "menu.com.apple.TextEdit.Zoom"))
@@ -719,22 +753,22 @@ final class ShortcutStoreFlowTests: XCTestCase {
         let validBackup = try store.backupManager.createSnapshot(reason: "Valid baseline")
         store.refreshBackups()
 
-        // Corrupt hotkeys.json on disk and reload -> store enters corrupted state
+        // Corrupt hotkeys.json on disk and reload -> store enters corrupted state with backgroundError
         try Data("{ bad json".utf8).write(to: storage.fileURL)
         await store.reloadAll()
         XCTAssertTrue(store.customStorageCorrupted)
-        XCTAssertNotNil(store.lastError)
+        XCTAssertNotNil(store.backgroundError)
 
         let corruptedFilesBefore = try FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)
             .filter { $0.lastPathComponent.hasSuffix(".corrupted") }
             .count
 
         // Restoring the valid backup must succeed (creating a pre-restore safety snapshot without re-quarantining),
-        // recover customHotkeys, and clear customStorageCorrupted + lastError.
-        await store.restore(validBackup)
+        // recover customHotkeys, and clear customStorageCorrupted + backgroundError.
+        try await store.restore(validBackup)
 
         XCTAssertFalse(store.customStorageCorrupted)
-        XCTAssertNil(store.lastError)
+        XCTAssertNil(store.backgroundError)
         XCTAssertEqual(store.customHotkeys, [savedHotkey])
         XCTAssertEqual(try storage.load(), [savedHotkey])
         XCTAssertTrue(store.backups.contains { $0.reason == "Before restoring \(validBackup.id)" })
@@ -743,5 +777,57 @@ final class ShortcutStoreFlowTests: XCTestCase {
             .filter { $0.lastPathComponent.hasSuffix(".corrupted") }
             .count
         XCTAssertEqual(corruptedFilesAfter, corruptedFilesBefore)
+    }
+
+    func testInjectedHotKeyRegistryUserDefaultsAndEmptyBackupNameValidation() throws {
+        let suiteName = "ShortcutStoreFlowTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let spy = SpyHotKeyRegistry()
+        var didShutdown = false
+        let store = ShortcutStore(
+            backend: backend,
+            storage: storage,
+            backupDirectory: backupDir,
+            candidateDomains: { [] },
+            liveHotkeys: true,
+            hotKeyRegistry: spy,
+            userDefaults: defaults,
+            activateSettings: { true },
+            onShutdown: { didShutdown = true }
+        )
+
+        let combo = KeyCombo(keyCode: UInt16(kVK_ANSI_K), modifiers: [.control, .option])
+        try store.addCustomHotkey(CustomHotkey(
+            name: "Spy Hotkey",
+            combo: combo,
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")
+        ))
+        XCTAssertEqual(spy.registered.count, 1)
+
+        store.customHotkeysPaused = true
+        XCTAssertTrue(defaults.bool(forKey: AppSettingsKey.customHotkeysPaused))
+        XCTAssertEqual(spy.unregistered, [1])
+
+        XCTAssertThrowsError(try store.createBackup(reason: "   ")) { error in
+            XCTAssertEqual(error as? ShortcutStoreError, .emptyBackupName)
+        }
+
+        store.shutdown()
+        XCTAssertTrue(didShutdown)
+        XCTAssertThrowsError(try store.createBackup(reason: "After shutdown"))
+        XCTAssertThrowsError(try store.setSystemEnabled(id: 64, enabled: false)) { error in
+            XCTAssertEqual(error as? ShortcutStoreError, .shutDown)
+        }
+
+        let entry = ShortcutEntry(
+            source: .system(id: 64),
+            title: "Spotlight",
+            category: "Spotlight",
+            combo: combo,
+            isEnabled: true
+        )
+        XCTAssertTrue(entry.matches(query: "spotlight", comboFilter: combo, layout: .usANSI))
     }
 }

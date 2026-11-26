@@ -20,22 +20,16 @@ final class ShortcutStore {
     private(set) var customStorageCorrupted = false
     var lastImportWarnings: [String] = []
 
-    /// Shown in an alert when non-nil.
-    var lastError: String?
+    /// Shown in a non-modal dismissible banner for unprompted/background failures (startup load, async system apply).
+    var backgroundError: PresentableError?
     /// Set when activateSettings failed: changes apply after logout.
     var needsLogout = false
     /// Last result of "Test action" / hotkey run.
-    var lastActionMessage: String? {
-        didSet {
-            if lastActionMessage == nil { lastActionHotkeyID = nil }
-        }
-    }
-    /// ID of the custom hotkey that produced `lastActionMessage`, when triggered for a specific hotkey.
-    private(set) var lastActionHotkeyID: UUID?
+    var lastActionFeedback: ActionFeedback?
 
-    var customHotkeysPaused: Bool = UserDefaults.standard.bool(forKey: AppSettingsKey.customHotkeysPaused) {
+    var customHotkeysPaused: Bool {
         didSet {
-            UserDefaults.standard.set(customHotkeysPaused, forKey: AppSettingsKey.customHotkeysPaused)
+            userDefaults.set(customHotkeysPaused, forKey: AppSettingsKey.customHotkeysPaused)
             registerHotkeys()
         }
     }
@@ -68,11 +62,15 @@ final class ShortcutStore {
     let storage: CustomHotkeyStorage
     let backupManager: BackupManager
     private let liveHotkeys: Bool
+    private let hotKeyRegistry: any HotKeyRegistering
+    private let userDefaults: UserDefaults
     private let activateSettings: @MainActor () async -> Bool
-    private var hotkeyTokens: [UInt32] = []
+    private var onShutdown: (@MainActor () -> Void)?
     private let registeredTokenBox = OSAllocatedUnfairLock<[UInt32]>(initialState: [])
     private var isShutDown = false
-    private var appMenuOperationTask: Task<Void, Never>?
+    private var customStorageErrorDetail: String?
+    private var startupTasks: [Task<Void, Never>] = []
+    private var storeOperationTask: Task<Void, Never>?
     private var systemApplyGeneration: UInt64 = 0
     private var systemApplyTask: Task<Void, Never>?
 
@@ -83,9 +81,9 @@ final class ShortcutStore {
             return copy
         }
         if !tokens.isEmpty {
+            let registry = hotKeyRegistry
             Task { @MainActor in
-                let center = HotKeyCenter.shared
-                tokens.forEach(center.unregister)
+                tokens.forEach(registry.unregister)
             }
         }
     }
@@ -95,7 +93,10 @@ final class ShortcutStore {
          backupDirectory: URL = BackupManager.defaultDirectory,
          candidateDomains: @escaping @Sendable () -> [String] = AppMenuShortcutsProvider.defaultCandidateDomains,
          liveHotkeys: Bool = true,
-         activateSettings: @escaping @MainActor () async -> Bool = { await SettingsActivator.activate() }) {
+         hotKeyRegistry: (any HotKeyRegistering)? = nil,
+         userDefaults: UserDefaults = .standard,
+         activateSettings: @escaping @MainActor () async -> Bool = { await SettingsActivator.activate() },
+         onShutdown: (@MainActor () -> Void)? = nil) {
         self.backend = backend
         self.symbolic = SymbolicHotKeysProvider(backend: backend)
         self.appMenus = AppMenuShortcutsProvider(backend: backend, candidateDomains: candidateDomains)
@@ -107,7 +108,11 @@ final class ShortcutStore {
             customStorage: storage
         )
         self.liveHotkeys = liveHotkeys
+        self.hotKeyRegistry = hotKeyRegistry ?? (liveHotkeys ? HotKeyCenter.shared : NoOpHotKeyRegistry())
+        self.userDefaults = userDefaults
+        self.customHotkeysPaused = userDefaults.bool(forKey: AppSettingsKey.customHotkeysPaused)
         self.activateSettings = activateSettings
+        self.onShutdown = onShutdown
     }
 
     // MARK: Derived
@@ -134,40 +139,54 @@ final class ShortcutStore {
         ConflictDetector.conflicts(for: combo, scope: scope, excluding: id, in: allEntries)
     }
 
-    /// Tears down active tasks and unregisters any Carbon hotkeys owned by this store.
+    /// Tears down active tasks, unregisters Carbon hotkeys, and invokes optional teardown hooks.
     func shutdown() {
         isShutDown = true
+        cancelStartupTasks()
         systemApplyTask?.cancel()
         systemApplyTask = nil
-        appMenuOperationTask?.cancel()
-        appMenuOperationTask = nil
+        storeOperationTask?.cancel()
+        storeOperationTask = nil
         unregisterHotkeys()
+        let shutdownHandler = onShutdown
+        onShutdown = nil
+        shutdownHandler?()
+    }
+
+    private func cancelStartupTasks() {
+        for task in startupTasks { task.cancel() }
+        startupTasks.removeAll()
     }
 
     private func unregisterHotkeys() {
-        guard !hotkeyTokens.isEmpty else { return }
-        let center = HotKeyCenter.shared
-        hotkeyTokens.forEach(center.unregister)
-        hotkeyTokens.removeAll()
-        registeredTokenBox.withLock { $0.removeAll() }
+        let tokens = registeredTokenBox.withLock { tokens -> [UInt32] in
+            let copy = tokens
+            tokens.removeAll()
+            return copy
+        }
+        guard !tokens.isEmpty else { return }
+        tokens.forEach(hotKeyRegistry.unregister)
     }
 
     // MARK: Loading
 
     func start() {
         isShutDown = false
+        cancelStartupTasks()
         loadCustomHotkeys()
         reloadSystem()
         registerHotkeys()
         refreshBackups()
-        Task {
-            guard !isShutDown else { return }
-            await reloadAppMenus()
-        }
-        Task {
-            guard !isShutDown else { return }
-            await refreshInstalledApps()
-        }
+        startupTasks = [
+            Task { [weak self] in
+                guard let self, !self.isShutDown, !Task.isCancelled else { return }
+                await self.reloadAppMenus()
+            },
+            Task { [weak self] in
+                guard let self, !self.isShutDown, !Task.isCancelled else { return }
+                await self.refreshInstalledApps()
+            }
+        ]
     }
 
     func reloadAll() async {
@@ -184,16 +203,22 @@ final class ShortcutStore {
         let apps = await Task.detached(priority: .utility) {
             InstalledApps.scan()
         }.value
+        guard !isShutDown, !Task.isCancelled else { return }
         installedApps = apps
     }
 
     func loadCustomHotkeys() {
         do {
             customHotkeys = try storage.load()
+            if customStorageCorrupted {
+                backgroundError = nil
+            }
             customStorageCorrupted = false
+            customStorageErrorDetail = nil
         } catch {
             customStorageCorrupted = true
-            lastError = error.localizedDescription
+            customStorageErrorDetail = error.localizedDescription
+            backgroundError = PresentableError(error, title: "Custom Hotkeys Unavailable")
         }
     }
 
@@ -202,18 +227,19 @@ final class ShortcutStore {
         recomputeConflicts()
     }
 
-    func enqueueAppMenuOperation<T: Sendable>(_ operation: @MainActor @Sendable @escaping () async -> T) async -> T {
-        let previous = appMenuOperationTask
+    @discardableResult
+    func enqueueStoreOperation<T: Sendable>(_ operation: @MainActor @Sendable @escaping () async throws -> T) async throws -> T {
+        let previous = storeOperationTask
         let task = Task { @MainActor in
             await previous?.value
-            return await operation()
+            return try await operation()
         }
-        appMenuOperationTask = Task { _ = await task.value }
-        return await task.value
+        storeOperationTask = Task { _ = try? await task.value }
+        return try await task.value
     }
 
     func reloadAppMenus() async {
-        await enqueueAppMenuOperation {
+        try? await enqueueStoreOperation {
             await self.performReloadAppMenus()
         }
     }
@@ -225,6 +251,10 @@ final class ShortcutStore {
         let entries = await Task.detached(priority: .userInitiated) {
             provider.loadEntries(layout: layout, appName: InstalledApps.displayName(for:))
         }.value
+        guard !isShutDown, !Task.isCancelled else {
+            isLoadingAppMenus = false
+            return
+        }
         appMenuEntries = entries
         isLoadingAppMenus = false
         recomputeConflicts()
@@ -237,22 +267,48 @@ final class ShortcutStore {
 
     func refreshBackups() { backups = backupManager.list() }
 
-    // MARK: Safety
+    // MARK: Safety & Write Guards
 
     /// Every write goes through here: guarantees a backup exists first.
-    func prepareForWrite() -> Bool {
-        prepareForWriteWithStatus().succeeded
+    func prepareForWrite() throws {
+        _ = try prepareForWriteWithStatus()
     }
 
-    /// Guarantees an initial backup exists and reports whether this call created it.
-    func prepareForWriteWithStatus() -> (succeeded: Bool, createdInitialBackup: Bool) {
+    /// Guarantees an initial backup exists and returns whether this call created it.
+    @discardableResult
+    func prepareForWriteWithStatus() throws -> Bool {
+        guard !isShutDown else {
+            throw ShortcutStoreError.shutDown
+        }
         do {
             let created = try backupManager.ensureInitialBackup() != nil
             if created { refreshBackups() }
-            return (true, created)
+            return created
         } catch {
-            lastError = "Couldn't create a safety backup, so no changes were made.\n\(error.localizedDescription)"
-            return (false, false)
+            throw ShortcutStoreError.safetyBackupFailed(detail: error.localizedDescription)
+        }
+    }
+
+    private func performWrite(_ body: () throws -> Void) throws {
+        try prepareForWrite()
+        try body()
+    }
+
+    func ensureCustomStorageWritable() throws {
+        guard !customStorageCorrupted else {
+            throw ShortcutStoreError.customStorageCorrupted(detail: customStorageErrorDetail ?? "")
+        }
+    }
+
+    private func mutateCustomHotkeys(_ transform: ([CustomHotkey]) throws -> [CustomHotkey]) throws {
+        try ensureCustomStorageWritable()
+        try performWrite {
+            let next = try transform(customHotkeys)
+            do {
+                try applyCommittedCustomHotkeys(next)
+            } catch {
+                throw ShortcutStoreError.customHotkeySaveFailed(detail: error.localizedDescription)
+            }
         }
     }
 
@@ -283,154 +339,112 @@ final class ShortcutStore {
 
     // MARK: System shortcuts
 
-    @discardableResult
-    func setSystemShortcut(id: Int, combo: KeyCombo?, enabled: Bool) -> Bool {
-        guard prepareForWrite() else { return false }
-        do {
+    func setSystemShortcut(id: Int, combo: KeyCombo?, enabled: Bool) throws {
+        try performWrite {
             try symbolic.setShortcut(id: id, combo: combo, enabled: enabled, layout: KeyboardLayout.shared)
-        } catch {
-            lastError = error.localizedDescription
-            return false
         }
         applySystemChanges()
-        return true
     }
 
-    @discardableResult
-    func setSystemEnabled(id: Int, enabled: Bool) -> Bool {
-        guard prepareForWrite() else { return false }
-        do {
+    func setSystemEnabled(id: Int, enabled: Bool) throws {
+        try performWrite {
             try symbolic.setEnabled(id: id, enabled: enabled)
-        } catch {
-            lastError = error.localizedDescription
-            return false
         }
         applySystemChanges()
-        return true
     }
 
-    @discardableResult
-    func resetSystemShortcut(id: Int) -> Bool {
-        guard prepareForWrite() else { return false }
-        do {
+    func resetSystemShortcut(id: Int) throws {
+        try performWrite {
             try symbolic.resetToDefault(id: id)
-        } catch {
-            lastError = error.localizedDescription
-            return false
         }
         applySystemChanges()
-        return true
     }
 
     // MARK: App menu shortcuts
 
     /// Adds or updates an app menu shortcut. If `oldTitle` differs, the old entry is removed.
-    @discardableResult
-    func setAppMenuShortcut(domain: String, menuTitle: String, combo: KeyCombo, replacing oldTitle: String? = nil) async -> Bool {
-        await enqueueAppMenuOperation {
+    func setAppMenuShortcut(domain: String, menuTitle: String, combo: KeyCombo, replacing oldTitle: String? = nil) async throws {
+        try await enqueueStoreOperation {
             let trimmedTitle = menuTitle.trimmingCharacters(in: .whitespaces)
-            guard self.prepareForWrite() else { return false }
+            try self.prepareForWrite()
             do {
                 try self.appMenus.set(menuTitle: trimmedTitle, combo: combo, domain: domain, layout: KeyboardLayout.shared)
                 if let oldTitle, oldTitle != trimmedTitle {
                     try self.appMenus.remove(menuTitle: oldTitle, domain: domain)
                 }
             } catch {
-                self.lastError = error.localizedDescription
                 await self.performReloadAppMenus()
-                return false
+                throw error
             }
             await self.performReloadAppMenus()
-            return true
         }
     }
 
-    @discardableResult
-    func removeAppMenuShortcut(domain: String, menuTitle: String) async -> Bool {
-        await enqueueAppMenuOperation {
-            guard self.prepareForWrite() else { return false }
+    func removeAppMenuShortcut(domain: String, menuTitle: String) async throws {
+        try await enqueueStoreOperation {
+            try self.prepareForWrite()
             do {
                 try self.appMenus.remove(menuTitle: menuTitle, domain: domain)
             } catch {
-                self.lastError = error.localizedDescription
                 await self.performReloadAppMenus()
-                return false
+                throw error
             }
             await self.performReloadAppMenus()
-            return true
         }
     }
 
     // MARK: Custom hotkeys
 
     func normalizedCustomHotkey(_ hotkey: CustomHotkey) -> CustomHotkey {
-        var copy = hotkey
-        copy.combo?.modifiers.remove(.function)
-        copy.combo?.modifiers.remove(.numericPad)
-        return copy
+        ProfileImportPlanner.normalizedCustomHotkey(hotkey)
     }
 
-    @discardableResult
-    func addCustomHotkey(_ hotkey: CustomHotkey) -> Bool {
-        guard !customStorageCorrupted else {
-            lastError = "Custom hotkeys file is corrupted. Resolve or restore it before making changes."
-            return false
+    func addCustomHotkey(_ hotkey: CustomHotkey) throws {
+        try mutateCustomHotkeys { current in
+            var next = current
+            next.append(normalizedCustomHotkey(hotkey))
+            return next
         }
-        guard prepareForWrite() else { return false }
-        var next = customHotkeys
-        next.append(normalizedCustomHotkey(hotkey))
-        return commitCustomHotkeys(next)
     }
 
-    @discardableResult
-    func updateCustomHotkey(_ hotkey: CustomHotkey) -> Bool {
-        guard !customStorageCorrupted else {
-            lastError = "Custom hotkeys file is corrupted. Resolve or restore it before making changes."
-            return false
-        }
-        guard let i = customHotkeys.firstIndex(where: { $0.id == hotkey.id }) else { return false }
-        guard prepareForWrite() else { return false }
-        var next = customHotkeys
-        next[i] = normalizedCustomHotkey(hotkey)
-        return commitCustomHotkeys(next)
-    }
-
-    @discardableResult
-    func deleteCustomHotkey(id: UUID) -> Bool {
-        guard !customStorageCorrupted else {
-            lastError = "Custom hotkeys file is corrupted. Resolve or restore it before making changes."
-            return false
-        }
-        guard prepareForWrite() else { return false }
-        let next = customHotkeys.filter { $0.id != id }
-        return commitCustomHotkeys(next)
-    }
-
-    @discardableResult
-    func upsertCustomHotkeys(_ items: [CustomHotkey]) -> Bool {
-        guard !customStorageCorrupted else {
-            lastError = "Custom hotkeys file is corrupted. Resolve or restore it before making changes."
-            return false
-        }
-        guard prepareForWrite() else { return false }
-        var next = customHotkeys
-        for rawItem in items {
-            let item = normalizedCustomHotkey(rawItem)
-            if let i = next.firstIndex(where: { $0.id == item.id }) {
-                next[i] = item
-            } else {
-                next.append(item)
+    func updateCustomHotkey(_ hotkey: CustomHotkey) throws {
+        try mutateCustomHotkeys { current in
+            guard let i = current.firstIndex(where: { $0.id == hotkey.id }) else {
+                throw ShortcutStoreError.customHotkeyNotFound(hotkey.id)
             }
+            var next = current
+            next[i] = normalizedCustomHotkey(hotkey)
+            return next
         }
-        return commitCustomHotkeys(next)
+    }
+
+    func deleteCustomHotkey(id: UUID) throws {
+        try mutateCustomHotkeys { current in
+            current.filter { $0.id != id }
+        }
+    }
+
+    func upsertCustomHotkeys(_ items: [CustomHotkey]) throws {
+        try mutateCustomHotkeys { current in
+            var next = current
+            for rawItem in items {
+                let item = normalizedCustomHotkey(rawItem)
+                if let i = next.firstIndex(where: { $0.id == item.id }) {
+                    next[i] = item
+                } else {
+                    next.append(item)
+                }
+            }
+            return next
+        }
     }
 
     func run(_ action: HotkeyAction, hotkeyID: UUID? = nil) async {
         let result = await ActionRunner.run(action)
-        lastActionHotkeyID = hotkeyID
-        lastActionMessage = result.success
-            ? (result.output.isEmpty ? "✓ \(action.kind.label) succeeded" : "✓ \(result.output)")
-            : "✗ \(result.output.isEmpty ? "Action failed" : result.output)"
+        let message = result.success
+            ? (result.output.isEmpty ? "\(action.kind.label) succeeded" : result.output)
+            : (result.output.isEmpty ? "Action failed" : result.output)
+        lastActionFeedback = ActionFeedback(message: message, isError: !result.success, hotkeyID: hotkeyID)
         if !result.success { ActionRunner.logger.error("Action failed: \(result.output, privacy: .public)") }
     }
 
@@ -441,52 +455,54 @@ final class ShortcutStore {
         recomputeConflicts()
     }
 
-    @discardableResult
-    func commitCustomHotkeys(_ next: [CustomHotkey]) -> Bool {
-        do {
-            try applyCommittedCustomHotkeys(next)
-        } catch {
-            lastError = "Couldn't save hotkeys: \(error.localizedDescription)"
-            return false
-        }
-        return true
-    }
-
     /// (Re)registers all enabled custom hotkeys with Carbon.
     func registerHotkeys() {
         unregisterHotkeys()
         hotkeyErrors.removeAll()
         guard liveHotkeys, !isShutDown, !customHotkeysPaused, !isRecording else { return }
-        let center = HotKeyCenter.shared
+        var registered: [UInt32] = []
         for hotkey in customHotkeys where hotkey.isEnabled {
             guard let combo = hotkey.combo else { continue }
             let action = hotkey.action
             let hotkeyID = hotkey.id
             do {
-                let token = try center.register(combo) { [weak self] in
+                let token = try hotKeyRegistry.register(combo) { [weak self] in
                     Task { await self?.run(action, hotkeyID: hotkeyID) }
                 }
-                hotkeyTokens.append(token)
-                registeredTokenBox.withLock { $0.append(token) }
+                registered.append(token)
             } catch {
                 hotkeyErrors[hotkey.id] = error.localizedDescription
             }
+        }
+        if !registered.isEmpty {
+            let tokensToStore = registered
+            registeredTokenBox.withLock { $0.append(contentsOf: tokensToStore) }
         }
     }
 
     // MARK: Backups
 
-    func createBackup(reason: String = "Manual snapshot") {
+    func createBackup(reason: String = "Manual snapshot") throws {
+        guard !isShutDown else {
+            throw ShortcutStoreError.shutDown
+        }
+        let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw ShortcutStoreError.emptyBackupName
+        }
         do {
-            try backupManager.createSnapshot(reason: reason)
+            try backupManager.createSnapshot(reason: trimmed)
             refreshBackups()
         } catch {
-            lastError = "Backup failed: \(error.localizedDescription)"
+            throw ShortcutStoreError.backupFailed(detail: error.localizedDescription)
         }
     }
 
-    func restore(_ backup: Backup) async {
-        await enqueueAppMenuOperation {
+    func restore(_ backup: Backup) async throws {
+        try await enqueueStoreOperation {
+            guard !self.isShutDown else {
+                throw ShortcutStoreError.shutDown
+            }
             do {
                 try self.backupManager.createSnapshot(
                     reason: "Before restoring \(backup.id)",
@@ -494,11 +510,10 @@ final class ShortcutStore {
                 )
                 try self.backupManager.restore(backup)
             } catch {
-                self.lastError = error.localizedDescription
                 self.refreshBackups()
-                return
+                throw error
             }
-            self.lastError = nil
+            self.backgroundError = nil
             self.loadCustomHotkeys()
             self.registerHotkeys()
             self.refreshBackups()

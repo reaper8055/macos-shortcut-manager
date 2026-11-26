@@ -142,12 +142,12 @@ final class ScreenshotGeneratorTests: XCTestCase {
         await store.reloadAll()
 
         // Seed Custom Global Hotkeys
-        store.addCustomHotkey(CustomHotkey(
+        try store.addCustomHotkey(CustomHotkey(
             name: "Quick Launch Terminal",
             combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.command]),
             action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")
         ))
-        store.addCustomHotkey(CustomHotkey(
+        try store.addCustomHotkey(CustomHotkey(
             name: "Toggle macOS Dark Mode",
             combo: KeyCombo(keyCode: UInt16(kVK_ANSI_D), modifiers: [.control, .option, .command]),
             action: HotkeyAction(
@@ -155,7 +155,7 @@ final class ScreenshotGeneratorTests: XCTestCase {
                 value: "tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode"
             )
         ))
-        store.addCustomHotkey(CustomHotkey(
+        try store.addCustomHotkey(CustomHotkey(
             name: "Copy Git Commit SHA",
             combo: KeyCombo(keyCode: UInt16(kVK_ANSI_G), modifiers: [.control, .option, .command]),
             action: HotkeyAction(
@@ -163,7 +163,7 @@ final class ScreenshotGeneratorTests: XCTestCase {
                 value: "git rev-parse --short HEAD | pbcopy\necho \"Copied HEAD SHA to clipboard\""
             )
         ))
-        store.createBackup(reason: "Automatic snapshot before first change")
+        try store.createBackup(reason: "Automatic snapshot before first change")
 
         pumpRunLoop(seconds: 0.4)
         let mainWindow = try XCTUnwrap(
@@ -277,7 +277,7 @@ final class ScreenshotGeneratorTests: XCTestCase {
 
         // 7. Custom Global Hotkey Inspector
         let scriptHK = try XCTUnwrap(store.customHotkeys.last)
-        store.lastActionMessage = "✓ Copied HEAD SHA to clipboard"
+        store.lastActionFeedback = ActionFeedback(message: "Copied HEAD SHA to clipboard", isError: false, hotkeyID: scriptHK.id)
         try await captureStandaloneView(
             rootView: CustomHotkeyDetailView(hotkeyID: scriptHK.id)
                 .environment(store)

@@ -117,18 +117,18 @@ struct MenuBarView: View {
                 Divider()
             }
 
-            if let error = store.lastError {
+            if let error = store.backgroundError {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
                         .accessibilityHidden(true)
-                    Text(error)
+                    Text(error.message)
                         .font(.caption)
                         .foregroundStyle(.red)
                         .lineLimit(2)
                     Spacer()
                     Button {
-                        store.lastError = nil
+                        store.backgroundError = nil
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
@@ -137,16 +137,18 @@ struct MenuBarView: View {
                     .accessibilityLabel("Dismiss error")
                 }
                 Divider()
-            } else if let status = store.lastActionMessage {
-                let isFailure = status.hasPrefix("✗")
+            } else if let feedback = store.lastActionFeedback {
                 HStack(spacing: 6) {
-                    Text(status)
+                    Image(systemName: feedback.isError ? "xmark.circle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(feedback.isError ? .red : .secondary)
+                        .accessibilityHidden(true)
+                    Text(feedback.message)
                         .font(.caption)
-                        .foregroundStyle(isFailure ? .red : .secondary)
+                        .foregroundStyle(feedback.isError ? .red : .secondary)
                         .lineLimit(2)
                     Spacer()
                     Button {
-                        store.lastActionMessage = nil
+                        store.lastActionFeedback = nil
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
@@ -169,18 +171,7 @@ struct MenuBarView: View {
                 }
                 Spacer()
                 Button("Settings…") {
-                    NSApp.setActivationPolicy(.regular)
-                    AppDelegate.applyApplicationIcon(variant: activeVariant)
-                    openSettings()
-                    NSApp.activate()
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated {
-                            for window in NSApp.windows where window.isMiniaturized && window.identifier?.rawValue.hasPrefix("main") == false {
-                                window.deminiaturize(nil)
-                            }
-                            NSApp.activate()
-                        }
-                    }
+                    AppDelegate.showSettingsWindow(using: { openSettings() })
                 }
                 Button("Quit") {
                     NSApplication.shared.terminate(nil)
@@ -190,7 +181,7 @@ struct MenuBarView: View {
         .padding(14)
         .frame(width: 310)
         .onAppear {
-            AppDelegate.openMainWindowAction = { openWindow(id: "main") }
+            AppDelegate.registerOpenMainWindowAction { openWindow(id: "main") }
         }
     }
 
@@ -201,7 +192,7 @@ struct MenuBarView: View {
             ui.comboFilter = nil
             ui.selectedEntryID = id
         }
-        AppDelegate.openMainWindowAction = { openWindow(id: "main") }
+        AppDelegate.registerOpenMainWindowAction { openWindow(id: "main") }
         AppDelegate.showMainWindow(using: { openWindow(id: "main") })
     }
 }

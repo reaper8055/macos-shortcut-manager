@@ -3,7 +3,6 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var store: ShortcutStore?
     @MainActor static var ui: UIState?
-    @MainActor static var tempTestDirectory: URL?
     @MainActor static var openMainWindowAction: (@MainActor () -> Void)?
     @MainActor private static var pendingShowMainWindow = false
 
@@ -19,7 +18,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !AppEnvironment.isRunningTests else { return }
-        AppSettingsKey.registerDefaults()
         NSApp.setActivationPolicy(.regular)
         Self.applyApplicationIcon()
         Self.store?.start()
@@ -76,10 +74,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         removeObservers()
         CheatSheetController.shared.stop()
         Self.store?.shutdown()
-        if let dir = Self.tempTestDirectory {
-            try? FileManager.default.removeItem(at: dir)
-            Self.tempTestDirectory = nil
-        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -118,19 +112,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Focuses and deminiaturizes the main window if it is already present.
+    @discardableResult
+    @MainActor static func focusMainWindowIfPresent() -> Bool {
+        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }) else {
+            return false
+        }
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        return true
+    }
+
     /// Brings the main window forward, deminiaturizing or opening it via SwiftUI when needed.
     @MainActor static func showMainWindow(using openWindow: (() -> Void)? = nil) {
         NSApp.setActivationPolicy(.regular)
         applyApplicationIcon()
         let action = openWindow ?? openMainWindowAction
-        if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }) {
-            if window.isMiniaturized {
-                window.deminiaturize(nil)
-            } else if !window.isVisible {
-                action?()
-            }
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate()
+        if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }),
+           window.isVisible || window.isMiniaturized {
+            focusMainWindowIfPresent()
         } else {
             if let action {
                 pendingShowMainWindow = false
@@ -141,14 +144,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.activate()
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }) {
-                        if window.isMiniaturized {
-                            window.deminiaturize(nil)
-                        }
-                        window.makeKeyAndOrderFront(nil)
+                    if !focusMainWindowIfPresent() {
+                        NSApp.activate()
                     }
-                    NSApp.activate()
                 }
+            }
+        }
+    }
+
+    /// Opens and activates the Settings window, deminiaturizing any minimized non-main window.
+    @MainActor static func showSettingsWindow(using openSettings: () -> Void) {
+        NSApp.setActivationPolicy(.regular)
+        applyApplicationIcon()
+        openSettings()
+        NSApp.activate()
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                for window in NSApp.windows where window.isMiniaturized && window.identifier?.rawValue.hasPrefix("main") == false {
+                    window.deminiaturize(nil)
+                }
+                NSApp.activate()
             }
         }
     }

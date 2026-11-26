@@ -35,8 +35,6 @@ final class UIState {
     var presentedSheet: PresentedSheet?
     var searchText = ""
     var comboFilter: KeyCombo?
-    var isSettingsWindowKey = false
-    var isSettingsSheetPresented = false
 }
 
 @main
@@ -51,88 +49,9 @@ struct ShortcutManagerApp: App {
         AppIconVariant(rawValue: iconVariantRaw) ?? .optionA
     }
 
-    private static var uiTestInitialDomains: [String: [String: Any]] {
-        guard AppEnvironment.isUITesting else { return [:] }
-        return [
-            PreferenceDomains.global: [
-                AppMenuShortcutsProvider.key: ["Lock Screen": "@\u{238b}"]
-            ],
-            PreferenceDomains.universalAccess: [
-                AppMenuShortcutsProvider.customMenuAppsKey: [PreferenceDomains.global]
-            ]
-        ]
-    }
-
     init() {
         AppSettingsKey.registerDefaults()
-        let store: ShortcutStore
-        #if DEBUG
-        let isScreenshots = ProcessInfo.processInfo.environment["EXPORT_SCREENSHOTS"] == "1"
-        #else
-        let isScreenshots = false
-        #endif
-        if AppEnvironment.isUITesting || AppEnvironment.isRunningTests || isScreenshots {
-            let tempRoot = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ShortcutManager-Test-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
-            AppDelegate.tempTestDirectory = tempRoot
-            let initialDomains: [String: [String: Any]]
-            let candidateDomains: @Sendable () -> [String]
-            #if DEBUG
-            if isScreenshots {
-                initialDomains = [
-                    PreferenceDomains.symbolicHotKeys: [
-                        SymbolicHotKeysProvider.key: [
-                            "184": [
-                                "enabled": true,
-                                "value": ["type": "standard", "parameters": [53, 23, 0x1A0000]] as [String: Any]
-                            ] as [String: Any],
-                            "64": [
-                                "enabled": true,
-                                "value": ["type": "standard", "parameters": [32, 49, 0x100000]] as [String: Any]
-                            ] as [String: Any]
-                        ]
-                    ],
-                    PreferenceDomains.global: [
-                        AppMenuShortcutsProvider.key: ["Tile Window to Left of Screen": "^~\u{f702}"]
-                    ],
-                    "com.apple.Safari": [
-                        AppMenuShortcutsProvider.key: [
-                            "\u{1b}File\u{1b}Export as PDF…": "@$e",
-                            "Show Web Inspector": "~@i"
-                        ]
-                    ],
-                    "com.apple.finder": [
-                        AppMenuShortcutsProvider.key: ["Show Path Bar": "~@p"]
-                    ],
-                    PreferenceDomains.universalAccess: [
-                        AppMenuShortcutsProvider.customMenuAppsKey: [
-                            PreferenceDomains.global,
-                            "com.apple.Safari",
-                            "com.apple.finder"
-                        ]
-                    ]
-                ]
-                candidateDomains = { ["com.apple.Safari", "com.apple.finder"] }
-            } else {
-                initialDomains = Self.uiTestInitialDomains
-                candidateDomains = { [] }
-            }
-            #else
-            initialDomains = Self.uiTestInitialDomains
-            candidateDomains = { [] }
-            #endif
-            let backend = InMemoryPreferencesBackend(initialDomains)
-            store = ShortcutStore(
-                backend: backend,
-                storage: CustomHotkeyStorage(fileURL: tempRoot.appendingPathComponent("hotkeys.json")),
-                backupDirectory: tempRoot.appendingPathComponent("Backups", isDirectory: true),
-                candidateDomains: candidateDomains,
-                liveHotkeys: false,
-                activateSettings: { true }
-            )
-        } else {
-            store = ShortcutStore(liveHotkeys: true)
-        }
+        let store = AppStoreFactory.makeStore()
         let ui = UIState()
         _store = State(initialValue: store)
         _ui = State(initialValue: ui)
@@ -147,6 +66,7 @@ struct ShortcutManagerApp: App {
                 .environment(ui)
         }
         .defaultSize(width: 1150, height: 720)
+        .presentedByDefaultIfSupported()
         .commands {
             ShortcutCommands(store: store, ui: ui)
         }
@@ -166,6 +86,16 @@ struct ShortcutManagerApp: App {
     }
 }
 
+private extension Scene {
+    func presentedByDefaultIfSupported() -> some Scene {
+        if #available(macOS 15.0, *) {
+            return defaultLaunchBehavior(.presented)
+        } else {
+            return self
+        }
+    }
+}
+
 private struct ShortcutCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     let store: ShortcutStore
@@ -178,12 +108,6 @@ private struct ShortcutCommands: Commands {
     }
 
     var body: some Commands {
-        let open = openWindow
-        let _ = Task { @MainActor in
-            if AppDelegate.openMainWindowAction == nil {
-                AppDelegate.registerOpenMainWindowAction { open(id: "main") }
-            }
-        }
         CommandGroup(replacing: .newItem) {
             Button("New Custom Hotkey…") {
                 ensureMainWindow()
