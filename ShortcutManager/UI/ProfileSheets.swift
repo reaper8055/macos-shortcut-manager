@@ -29,25 +29,36 @@ struct ExportProfileSheet: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Export Shortcut Profile")
-                .font(.title3.bold())
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Export Shortcut Profile")
+                    .font(.title3.bold())
 
-            Text("Choose which sections to include in the exported JSON file:")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                Text("Choose which sections to include in the exported JSON file:")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(20)
+
+            Divider()
 
             Form {
-                Toggle("Customized System Shortcuts (\(store.systemEntries.filter(\.isCustomized).count))", isOn: $includeSystem)
-                Toggle("App Menu Shortcuts (\(store.appMenuEntries.count))", isOn: $includeAppMenus)
-                Toggle("Custom Global Hotkeys (\(store.customHotkeys.count))", isOn: $includeCustom)
+                Section {
+                    Toggle("Customized System Shortcuts (\(store.systemEntries.filter(\.isCustomized).count))", isOn: $includeSystem)
+                    Toggle("App Menu Shortcuts (\(store.appMenuEntries.count))", isOn: $includeAppMenus)
+                    Toggle("Custom Global Hotkeys (\(store.customHotkeys.count))", isOn: $includeCustom)
+                }
             }
             .formStyle(.grouped)
 
             if let errorMessage {
                 StatusBanner(severity: .error, message: errorMessage, tintText: true)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
             }
+
+            Divider()
 
             SheetFooterButtons(
                 primaryTitle: "Export…",
@@ -55,8 +66,8 @@ struct ExportProfileSheet: View {
                 onCancel: { dismiss() },
                 onPrimary: exportFile
             )
+            .padding(20)
         }
-        .padding(20)
         .frame(width: 440)
     }
 
@@ -111,6 +122,14 @@ struct ImportProfileSheet: View {
         changes.contains { $0.kind == .skipped }
     }
 
+    static func hasApplicableChanges(in changes: [ProfileChange]) -> Bool {
+        changes.contains { $0.kind == .add || $0.kind == .change }
+    }
+
+    private var hasApplicableChanges: Bool {
+        Self.hasApplicableChanges(in: changes)
+    }
+
     private var showWarningsBanner: Bool {
         profile?.containsExecutableScripts == true || hasMultiLineScripts || hasCollisions || hasSkippedItems
     }
@@ -139,6 +158,7 @@ struct ImportProfileSheet: View {
                     systemImage: "exclamationmark.triangle",
                     description: Text(loadError)
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if profile == nil {
                 VStack(spacing: 10) {
                     ProgressView()
@@ -153,6 +173,7 @@ struct ImportProfileSheet: View {
                     systemImage: "doc",
                     description: Text("This profile does not contain any changes.")
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 if showWarningsBanner {
                     ImportWarningsBanner(
@@ -186,6 +207,7 @@ struct ImportProfileSheet: View {
 
             SheetFooterButtons(
                 primaryTitle: (profile != nil && !changes.isEmpty) ? (isApplying ? "Applying…" : "Apply Import") : nil,
+                isPrimaryDisabled: !hasApplicableChanges,
                 isBusy: isApplying,
                 onCancel: { dismiss() },
                 onPrimary: applyImport
@@ -222,7 +244,7 @@ struct ImportProfileSheet: View {
     }
 
     private func applyImport() {
-        guard let profile, !isApplying else { return }
+        guard let profile, hasApplicableChanges, !isApplying else { return }
         applyError = nil
         isApplying = true
         Task {

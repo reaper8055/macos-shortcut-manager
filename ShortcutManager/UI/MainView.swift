@@ -15,6 +15,12 @@ struct MainView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var filterCache = FilteredEntriesCache()
     @State private var presentedError: PresentableError?
+    @State private var ownedFilterRecorderSession = RecorderSession()
+    var filterRecorderSession: RecorderSession? = nil
+
+    private var activeFilterRecorderSession: RecorderSession {
+        filterRecorderSession ?? ownedFilterRecorderSession
+    }
 
     private var filteredEntries: [ShortcutEntry] {
         filterCache.entries(for: store, ui: ui)
@@ -42,6 +48,7 @@ struct MainView: View {
         let entries = isConflicts ? [] : filteredEntries
         let filterCount = isConflicts ? conflictGroups.count : entries.count
         let visibleEntryIDs = Set((isConflicts ? conflictGroups.flatMap(\.entries) : entries).map(\.id))
+        let existingEntryIDs = Set(store.allEntries.map(\.id))
 
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView()
@@ -58,6 +65,7 @@ struct MainView: View {
                     ) {
                         store.backgroundError = nil
                     }
+                    Divider()
                 }
                 if store.needsLogout {
                     StatusBanner(
@@ -68,6 +76,7 @@ struct MainView: View {
                     ) {
                         store.needsLogout = false
                     }
+                    Divider()
                 }
                 if store.customHotkeysPaused {
                     StatusBanner(
@@ -78,6 +87,7 @@ struct MainView: View {
                     ) {
                         store.customHotkeysPaused = false
                     }
+                    Divider()
                 }
                 if !store.lastImportWarnings.isEmpty {
                     StatusBanner(
@@ -89,6 +99,7 @@ struct MainView: View {
                     ) {
                         store.lastImportWarnings = []
                     }
+                    Divider()
                 }
 
                 filterBar(count: filterCount, isConflicts: isConflicts)
@@ -159,7 +170,7 @@ struct MainView: View {
         .onAppear {
             AppDelegate.registerOpenMainWindowAction { openWindow(id: "main") }
             AppDelegate.registerOpenSettingsWindowAction { openSettings() }
-            ui.reconcileSelection(visibleEntryIDs: visibleEntryIDs)
+            ui.reconcileSelection(visibleEntryIDs: visibleEntryIDs, existingEntryIDs: existingEntryIDs)
         }
         .onChange(of: reconcileKey) { _, _ in
             let currentIsConflicts = ui.sidebar == .conflicts
@@ -173,7 +184,10 @@ struct MainView: View {
             } else {
                 currentVisibleIDs = Set(filteredEntries.map(\.id))
             }
-            ui.reconcileSelection(visibleEntryIDs: currentVisibleIDs)
+            ui.reconcileSelection(
+                visibleEntryIDs: currentVisibleIDs,
+                existingEntryIDs: Set(store.allEntries.map(\.id))
+            )
         }
         .confirmationDialog(
             "Discard Unsaved Changes?",
@@ -214,24 +228,25 @@ struct MainView: View {
 
     private func filterBar(count: Int, isConflicts: Bool) -> some View {
         @Bindable var ui = ui
-        return HStack(spacing: 12) {
-            LabeledContent {
-                ShortcutRecorderView(
-                    combo: $ui.comboFilter,
-                    requireModifier: false,
-                    showConflicts: false,
-                    showReservedHint: false,
-                    accessibilityLabel: "Filter by key"
-                )
-            } label: {
-                Text("Filter by key:")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
+        return HStack(spacing: 8) {
+            Text("Filter by key:")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            ShortcutRecorderView(
+                combo: $ui.comboFilter,
+                requireModifier: false,
+                showConflicts: false,
+                showReservedHint: false,
+                showInlineFeedback: false,
+                session: activeFilterRecorderSession,
+                accessibilityLabel: "Filter by key"
+            )
+            Spacer(minLength: 8)
             Text(Self.filterCountLabel(count: count, isConflicts: isConflicts))
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .fixedSize()
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -268,6 +283,7 @@ struct MainView: View {
                     if let combo = entry.combo {
                         Text(combo.displayString)
                             .font(.system(.body, design: .monospaced))
+                            .lineLimit(1)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
@@ -279,7 +295,7 @@ struct MainView: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            .width(min: 115, ideal: 140, max: 175)
+            .width(min: 120, ideal: 150, max: 185)
 
             TableColumn("Name") { entry in
                 HStack(spacing: 6) {
@@ -304,6 +320,8 @@ struct MainView: View {
             TableColumn("Source") { entry in
                 Text(entry.source.kindName)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
             .width(min: 62, ideal: 72, max: 90)
 
@@ -321,6 +339,7 @@ struct MainView: View {
                 .accessibilityHint(isAppMenu ? "App menu shortcuts are always enabled while defined" : "")
                 .disabled(isToggleDisabled(for: entry))
                 .help(isAppMenu ? "App menu shortcuts are always enabled while defined" : "")
+                .frame(maxWidth: .infinity, alignment: .center)
             }
             .width(44)
         }

@@ -73,25 +73,36 @@ struct ImportChangesTable: View {
         Table(changes, selection: $selectedChangeID) {
             TableColumn("Action") { item in
                 Text(item.kind.rawValue)
+                    .lineLimit(1)
                     .foregroundStyle(item.kind == .skipped ? .orange : (item.kind == .unchanged ? .secondary : .primary))
             }
             .width(75)
-            TableColumn("Section", value: \.section)
-                .width(110)
-            TableColumn("Shortcut", value: \.title)
+            TableColumn("Section") { item in
+                Text(item.section)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .width(min: 90, ideal: 110, max: 140)
+            TableColumn("Shortcut") { item in
+                Text(item.title)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
             TableColumn("Current") { item in
                 Text(item.from ?? "—")
                     .font(.system(.callout, design: .monospaced))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            .width(95)
+            .width(min: 85, ideal: 95, max: 120)
             TableColumn("New") { item in
                 Text(item.to)
                     .font(.system(.callout, design: .monospaced))
+                    .lineLimit(1)
             }
-            .width(95)
+            .width(min: 85, ideal: 95, max: 120)
             TableColumn("Details") { item in
-                HStack(spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if item.warning != nil {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
@@ -103,10 +114,11 @@ struct ImportChangesTable: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
         }
-        .frame(minHeight: 200)
+        .frame(minHeight: 160, maxHeight: .infinity)
     }
 }
 

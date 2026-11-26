@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Carbon.HIToolbox
 import OSLog
 import SwiftUI
@@ -1015,5 +1016,257 @@ final class UIEndToEndFlowTests: XCTestCase {
         XCTAssertTrue(restoreCopy.contains("system shortcuts"))
         XCTAssertTrue(restoreCopy.contains("app menu shortcuts"))
         XCTAssertTrue(restoreCopy.contains("custom global hotkeys"))
+    }
+
+    func testFlow16_ImportDisabledOnNoOpDiffDirtyDraftSearchGuardAndStaleTestTask() async throws {
+        let store = makeStore()
+        await store.reloadAll()
+
+        // 1. ImportProfileSheet disables "Apply Import" when all changes are .skipped / .unchanged
+        let noOpProfile = ShortcutProfile(
+            appMenus: [
+                .init(domain: "com.apple.TextEdit", menuTitle: "Bad Prefix", keyEquivalent: "?k"),
+                .init(domain: PreferenceDomains.global, menuTitle: "Lock Screen", keyEquivalent: "@\u{238b}")
+            ]
+        )
+        let profileURL = tempDir.appendingPathComponent("noop-profile.json")
+        try ProfileCodec.encode(noOpProfile).write(to: profileURL)
+        XCTAssertNoThrow(try ProfileCodec.decode(fileURL: profileURL))
+
+        let previewChanges = store.previewImport(noOpProfile)
+        XCTAssertFalse(previewChanges.isEmpty)
+        XCTAssertTrue(previewChanges.contains { $0.kind == .skipped })
+        XCTAssertTrue(previewChanges.contains { $0.kind == .unchanged })
+        XCTAssertTrue(previewChanges.allSatisfy { $0.kind == .skipped || $0.kind == .unchanged })
+        XCTAssertFalse(ImportProfileSheet.hasApplicableChanges(in: previewChanges))
+
+        let importHost = NSHostingView(rootView: ImportProfileSheet(fileURL: profileURL).environment(store))
+        importHost.frame = NSRect(origin: .zero, size: NSSize(width: 660, height: 480))
+        let importWindow = NSWindow(
+            contentRect: NSRect(origin: NSPoint(x: 80, y: 80), size: NSSize(width: 660, height: 480)),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        importWindow.contentView = importHost
+        importWindow.setContentSize(NSSize(width: 660, height: 480))
+        importWindow.orderBack(nil)
+        importWindow.layoutIfNeeded()
+        importWindow.displayIfNeeded()
+        defer { importWindow.orderOut(nil) }
+        for _ in 0..<10 {
+            pumpRunLoop(seconds: 0.08)
+            try await Task.sleep(for: .milliseconds(40))
+            if allSubviews(in: importWindow.contentView).contains(where: { $0 is NSTableView }) {
+                break
+            }
+        }
+        importWindow.layoutIfNeeded()
+        importWindow.displayIfNeeded()
+
+        XCTAssertNotNil(
+            allSubviews(in: importWindow.contentView).compactMap { $0 as? NSTableView }.first,
+            "ImportProfileSheet should have finished loading and rendered ImportChangesTable. Subviews: \(allSubviews(in: importWindow.contentView).map(\.className))"
+        )
+
+        // When Apply Import is disabled vs enabled, verify via AXUIElement on this process if available,
+        // and verify footer renders both Cancel and Apply Import buttons after loading completes.
+        let disabledFooterFocusRings = allSubviews(in: importWindow.contentView)
+            .filter { String(describing: type(of: $0)) == "_FocusRingView" }
+            .map { $0.convert($0.bounds, to: importWindow.contentView) }
+            .filter { $0.minY >= 400 }
+        XCTAssertEqual(disabledFooterFocusRings.count, 2)
+        XCTAssertTrue(store.backups.isEmpty, "No-op import preview must not create any backup")
+
+        // Contrast with an applicable profile -> Apply Import becomes enabled
+        let applicableProfile = ShortcutProfile(
+            appMenus: [.init(domain: "com.apple.Safari", menuTitle: "Show Bookmarks", keyEquivalent: "@$b")]
+        )
+        XCTAssertTrue(ImportProfileSheet.hasApplicableChanges(in: store.previewImport(applicableProfile)))
+        let applicableURL = tempDir.appendingPathComponent("applicable-profile.json")
+        try ProfileCodec.encode(applicableProfile).write(to: applicableURL)
+        XCTAssertNoThrow(try ProfileCodec.decode(fileURL: applicableURL))
+        let applicableHost = NSHostingView(rootView: ImportProfileSheet(fileURL: applicableURL).environment(store))
+        applicableHost.frame = NSRect(origin: .zero, size: NSSize(width: 660, height: 480))
+        let applicableWindow = NSWindow(
+            contentRect: NSRect(origin: NSPoint(x: 80, y: 80), size: NSSize(width: 660, height: 480)),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        applicableWindow.contentView = applicableHost
+        applicableWindow.setContentSize(NSSize(width: 660, height: 480))
+        applicableWindow.orderBack(nil)
+        applicableWindow.layoutIfNeeded()
+        applicableWindow.displayIfNeeded()
+        defer { applicableWindow.orderOut(nil) }
+        for _ in 0..<10 {
+            pumpRunLoop(seconds: 0.08)
+            try await Task.sleep(for: .milliseconds(40))
+            if allSubviews(in: applicableWindow.contentView).contains(where: { $0 is NSTableView }) {
+                break
+            }
+        }
+        applicableWindow.layoutIfNeeded()
+        applicableWindow.displayIfNeeded()
+
+        XCTAssertNotNil(
+            allSubviews(in: applicableWindow.contentView).compactMap { $0 as? NSTableView }.first,
+            "Applicable ImportProfileSheet should have finished loading and rendered ImportChangesTable"
+        )
+        let enabledFooterFocusRings = allSubviews(in: applicableWindow.contentView)
+            .filter { String(describing: type(of: $0)) == "_FocusRingView" }
+            .map { $0.convert($0.bounds, to: applicableWindow.contentView) }
+            .filter { $0.minY >= 400 }
+        XCTAssertEqual(enabledFooterFocusRings.count, 2, "Applicable import must render Apply Import alongside Cancel")
+
+        func findAXButtonEnabled(titled targetTitle: String, inTitle windowTitle: String) -> Bool? {
+            let appAX = AXUIElementCreateApplication(getpid())
+            var windowsRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(appAX, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+                  let windows = windowsRef as? [AXUIElement] else { return nil }
+            func search(_ el: AXUIElement) -> Bool? {
+                var roleRef: CFTypeRef?
+                var titleRef: CFTypeRef?
+                _ = AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef)
+                _ = AXUIElementCopyAttributeValue(el, kAXTitleAttribute as CFString, &titleRef)
+                if (roleRef as? String) == (kAXButtonRole as String),
+                   (titleRef as? String) == targetTitle {
+                    var enabledRef: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(el, kAXEnabledAttribute as CFString, &enabledRef) == .success,
+                       let enabled = enabledRef as? Bool {
+                        return enabled
+                    }
+                }
+                var childrenRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+                   let children = childrenRef as? [AXUIElement] {
+                    for child in children {
+                        if let found = search(child) { return found }
+                    }
+                }
+                return nil
+            }
+            for win in windows {
+                if let result = search(win) { return result }
+            }
+            _ = windowTitle
+            return nil
+        }
+        if let disabledAXState = findAXButtonEnabled(titled: "Apply Import", inTitle: "") {
+            XCTAssertFalse(disabledAXState, "Apply Import AXEnabled must be false for skipped/unchanged-only profile")
+        }
+        importWindow.orderOut(nil)
+        if let enabledAXState = findAXButtonEnabled(titled: "Apply Import", inTitle: "") {
+            XCTAssertTrue(enabledAXState, "Apply Import AXEnabled must be true for applicable profile")
+        }
+
+        // 2. Dirty draft preserved across search/comboFilter hiding when selected entry still exists in store
+        let hk = CustomHotkey(
+            name: "Keep My Draft",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_K), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .shellScript, value: "echo keep")
+        )
+        try store.addCustomHotkey(hk)
+        let hkID = ShortcutEntry.id(forCustom: hk.id)
+
+        let ui = UIState()
+        ui.selectedEntryID = hkID
+        let (mainWindow, _) = hostInWindow(
+            MainView()
+                .environment(store)
+                .environment(ui)
+        )
+        defer { mainWindow.orderOut(nil) }
+
+        ui.hasUnsavedDetailEdits = true
+        ui.searchText = "zzz_definitely_hides_selected"
+        pumpRunLoop()
+        XCTAssertEqual(ui.selectedEntryID, hkID, "Filtering must not drop a dirty selected entry that still exists")
+        XCTAssertTrue(ui.hasUnsavedDetailEdits, "Filtering must preserve hasUnsavedDetailEdits")
+
+        ui.comboFilter = KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.control, .option, .command])
+        pumpRunLoop()
+        XCTAssertEqual(ui.selectedEntryID, hkID)
+        XCTAssertTrue(ui.hasUnsavedDetailEdits)
+
+        // When the entry is actually removed from store, reconciliation still clears stale selection & dirty flag
+        try store.deleteCustomHotkey(id: hk.id)
+        pumpRunLoop()
+        XCTAssertNil(ui.selectedEntryID)
+        XCTAssertFalse(ui.hasUnsavedDetailEdits)
+
+        // 3. Cancelled or deleted-entry ShortcutStore.run task does not overwrite lastActionFeedback
+        let slowHK = CustomHotkey(
+            name: "Slow Script",
+            combo: nil,
+            action: HotkeyAction(kind: .shellScript, value: "sleep 1; echo stale")
+        )
+        try store.addCustomHotkey(slowHK)
+        store.lastActionFeedback = nil
+
+        let cancelledTask = Task {
+            await store.run(slowHK.action, hotkeyID: slowHK.id)
+        }
+        cancelledTask.cancel()
+        await cancelledTask.value
+        XCTAssertNil(store.lastActionFeedback, "Cancelled testTask must not populate lastActionFeedback")
+
+        // Deleting target hotkey before completion also suppresses stale feedback
+        let deletedTargetTask = Task {
+            await store.run(HotkeyAction(kind: .shellScript, value: "sleep 0.2; echo ghost"), hotkeyID: slowHK.id)
+        }
+        try store.deleteCustomHotkey(id: slowHK.id)
+        await deletedTargetTask.value
+        XCTAssertNil(store.lastActionFeedback, "Deleted hotkey task must not populate lastActionFeedback")
+
+        // 4. Delete error guards keep ui.hasUnsavedDetailEdits true when delete throws, and clear only on success
+        let failingBackend = InMemoryPreferencesBackend.seededBaseline(failingSynchronizeDomains: ["com.apple.Safari"])
+        let deleteTestStore = makeStore(backend: failingBackend)
+        await deleteTestStore.reloadAll()
+        try await deleteTestStore.setAppMenuShortcut(
+            domain: "com.apple.TextEdit",
+            menuTitle: "Zoom",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command])
+        )
+        let deleteUI = UIState()
+        deleteUI.hasUnsavedDetailEdits = true
+
+        // Inject failing domain before delete -> throws -> hasUnsavedDetailEdits must stay true
+        failingBackend.setFailingSynchronizeDomains(["com.apple.TextEdit"])
+        let appMenuDeleteErr = await AppMenuShortcutDetailView.performDelete(
+            domain: "com.apple.TextEdit",
+            menuTitle: "Zoom",
+            store: deleteTestStore,
+            ui: deleteUI
+        )
+        XCTAssertNotNil(appMenuDeleteErr)
+        XCTAssertTrue(deleteUI.hasUnsavedDetailEdits, "Failed AppMenu delete must NOT clear hasUnsavedDetailEdits")
+
+        // Clear failing domain -> delete succeeds -> hasUnsavedDetailEdits becomes false
+        failingBackend.setFailingSynchronizeDomains([])
+        let appMenuDeleteOK = await AppMenuShortcutDetailView.performDelete(
+            domain: "com.apple.TextEdit",
+            menuTitle: "Zoom",
+            store: deleteTestStore,
+            ui: deleteUI
+        )
+        XCTAssertNil(appMenuDeleteOK)
+        XCTAssertFalse(deleteUI.hasUnsavedDetailEdits, "Successful AppMenu delete must clear hasUnsavedDetailEdits")
+
+        // CustomHotkey delete error when storage is corrupted preserves hasUnsavedDetailEdits
+        let hkToDelete = CustomHotkey(
+            name: "Delete Guard HK",
+            combo: nil,
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")
+        )
+        try deleteTestStore.addCustomHotkey(hkToDelete)
+        try Data("{ corrupted".utf8).write(to: deleteTestStore.storage.fileURL)
+        await deleteTestStore.reloadAll()
+        deleteUI.hasUnsavedDetailEdits = true
+
+        let customDeleteErr = CustomHotkeyDetailView.performDelete(id: hkToDelete.id, store: deleteTestStore, ui: deleteUI)
+        XCTAssertNotNil(customDeleteErr)
+        XCTAssertTrue(deleteUI.hasUnsavedDetailEdits, "Failed CustomHotkey delete must NOT clear hasUnsavedDetailEdits")
     }
 }

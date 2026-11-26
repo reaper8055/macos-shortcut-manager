@@ -30,21 +30,22 @@ struct GeneralSettingsTab: View {
                     }
                 ))
                 if launchAtLoginStatus == .requiresApproval {
-                    HStack(spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Label("Approval required in System Settings → General → Login Items.",
                               systemImage: "exclamationmark.triangle.fill")
                             .font(.caption)
                             .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
+                        Spacer(minLength: 8)
                         Button("Open Login Items…") {
                             LaunchAtLogin.openLoginItemsSettings()
                         }
-                        .font(.caption)
+                        .controlSize(.small)
+                        .fixedSize()
                     }
                 }
                 if let launchAtLoginError {
-                    Text(launchAtLoginError)
+                    Label(launchAtLoginError, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)

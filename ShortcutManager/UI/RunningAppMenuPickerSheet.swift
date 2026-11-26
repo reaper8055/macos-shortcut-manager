@@ -31,72 +31,90 @@ struct RunningAppMenuPickerSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Select a Menu Item")
-                    .font(.headline)
+                    .font(.title3.bold())
                 Spacer()
                 Toggle("Store full menu path", isOn: $includeFullPath)
                     .font(.caption)
+                    .fixedSize()
             }
+            .padding(20)
 
-            if !accessibilityGranted {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("Accessibility permission is required to read another app's menu bar.",
-                          systemImage: "hand.raised.fill")
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        Button("Grant Accessibility Permission") {
-                            Permissions.requestAccessibility()
-                        }
-                        Button("Refresh") {
-                            refreshNonce &+= 1
+            Divider()
+
+            Group {
+                if !accessibilityGranted {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("Accessibility permission is required to read another app's menu bar.",
+                              systemImage: "hand.raised.fill")
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            Button("Grant Accessibility Permission") {
+                                Permissions.requestAccessibility()
+                            }
+                            .fixedSize()
+                            Button("Refresh") {
+                                refreshNonce &+= 1
+                            }
+                            .fixedSize()
                         }
                     }
-                }
-                .padding()
-            } else if isLoading {
-                ProgressView("Reading menu bar…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if items.isEmpty {
-                ContentUnavailableView(
-                    "No Menu Items Found",
-                    systemImage: "menubar.rectangle",
-                    description: Text("Make sure the application is running and has a standard menu bar.")
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                TextField("Filter menu items…", text: $search)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($isSearchFocused)
-                    .onAppear {
-                        DispatchQueue.main.async {
-                            isSearchFocused = true
-                        }
-                    }
-
-                if filtered.isEmpty {
-                    ContentUnavailableView.search(text: search)
+                    .padding(20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                } else if isLoading {
+                    ProgressView("Reading menu bar…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if items.isEmpty {
+                    ContentUnavailableView(
+                        "No Menu Items Found",
+                        systemImage: "menubar.rectangle",
+                        description: Text("Make sure the application is running and has a standard menu bar.")
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    List(filtered, selection: $selectedItemID) { item in
-                        HStack {
-                            Text(item.displayPath)
-                            Spacer()
-                            if let combo = item.combo {
-                                Text(combo.displayString)
-                                    .font(.system(.caption, design: .monospaced))
-                                    .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 12) {
+                        TextField("Filter menu items…", text: $search)
+                            .textFieldStyle(.roundedBorder)
+                            .focused($isSearchFocused)
+                            .onAppear {
+                                DispatchQueue.main.async {
+                                    isSearchFocused = true
+                                }
+                            }
+
+                        if filtered.isEmpty {
+                            ContentUnavailableView.search(text: search)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            List(filtered, selection: $selectedItemID) { item in
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(item.displayPath)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer(minLength: 8)
+                                    if let combo = item.combo {
+                                        Text(combo.displayString)
+                                            .font(.system(.caption, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                            .fixedSize()
+                                    }
+                                }
+                                .tag(item.id)
+                                .contentShape(Rectangle())
+                                .onTapGesture(count: 2) {
+                                    pick(item)
+                                }
                             }
                         }
-                        .tag(item.id)
-                        .contentShape(Rectangle())
-                        .onTapGesture(count: 2) {
-                            pick(item)
-                        }
                     }
+                    .padding(20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+
+            Divider()
 
             SheetFooterButtons(
                 primaryTitle: (accessibilityGranted && !isLoading && !items.isEmpty) ? "Select" : nil,
@@ -108,8 +126,8 @@ struct RunningAppMenuPickerSheet: View {
                     }
                 }
             )
+            .padding(20)
         }
-        .padding(16)
         .frame(width: 520, height: 420)
         .onChange(of: search) { _, _ in
             syncSelectionToFiltered()

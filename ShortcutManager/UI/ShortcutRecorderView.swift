@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Interactive control for capturing a `KeyCombo` directly from the keyboard,
-/// with live conflict warnings and a Clear button.
+/// with optional inline feedback or decoupled footer feedback via `ShortcutRecorderFeedbackView`.
 struct ShortcutRecorderView: View {
     @Environment(ShortcutStore.self) private var store
     @Binding var combo: KeyCombo?
@@ -12,12 +12,18 @@ struct ShortcutRecorderView: View {
     var allowFunctionModifier: Bool = true
     var showConflicts: Bool = true
     var showReservedHint: Bool = true
+    var showInlineFeedback: Bool = true
+    var session: RecorderSession? = nil
     var accessibilityLabel: String = "Shortcut recorder"
     var onChange: ((KeyCombo?) -> Void)? = nil
     var isValidCombo: ((KeyCombo) -> String?)? = nil
 
-    @State private var session = RecorderSession()
+    @State private var ownedSession = RecorderSession()
     @FocusState private var isRecorderButtonFocused: Bool
+
+    private var activeSession: RecorderSession {
+        session ?? ownedSession
+    }
 
     private var interpreter: KeyEventInterpreter {
         KeyEventInterpreter(
@@ -33,91 +39,154 @@ struct ShortcutRecorderView: View {
     }
 
     private var labelText: String {
-        if session.isRecording { return "Press shortcut…" }
+        if activeSession.isRecording { return "Press shortcut…" }
         return combo?.displayString ?? "Record Shortcut"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+        Group {
+            if showInlineFeedback {
+                VStack(alignment: .leading, spacing: 6) {
+                    controlRow
+                    ShortcutRecorderFeedbackView(
+                        combo: combo,
+                        session: activeSession,
+                        conflictScope: conflictScope,
+                        excludingEntryID: excludingEntryID,
+                        showConflicts: showConflicts,
+                        showReservedHint: showReservedHint
+                    )
+                }
+            } else {
+                controlRow
+            }
+        }
+        .onChange(of: conflicts.map(\.id)) { oldIDs, newIDs in
+            guard !newIDs.isEmpty, newIDs != oldIDs else { return }
+            let summary = conflicts.map { "\($0.title) (\($0.category))" }.joined(separator: ", ")
+            RecorderSession.postAnnouncement(
+                "Shortcut conflicts with \(summary)",
+                window: activeSession.anchorBox.view?.window
+            )
+        }
+        .onChange(of: store.activeRecorderID) { _, activeID in
+            if activeSession.isRecording && activeID != activeSession.recorderID {
+                activeSession.stop(store: store)
+            }
+        }
+        .onChange(of: excludingEntryID) { _, _ in
+            activeSession.stop(store: store)
+            activeSession.clearValidation()
+        }
+        .onDisappear {
+            activeSession.stop(store: store)
+        }
+    }
+
+    private var controlRow: some View {
+        HStack(spacing: 8) {
+            Button {
+                let willStart = !activeSession.isRecording
+                activeSession.toggle(store: store, interpreter: interpreter) { updated in
+                    combo = updated
+                    onChange?(updated)
+                }
+                if willStart && activeSession.isRecording {
+                    isRecorderButtonFocused = true
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: activeSession.isRecording ? "record.circle.fill" : "keyboard")
+                        .foregroundStyle(activeSession.isRecording ? .red : .secondary)
+                        .frame(width: 18, alignment: .center)
+                        .accessibilityHidden(true)
+                    Text(labelText)
+                        .lineLimit(1)
+                        .font(.system(.body, design: combo != nil && !activeSession.isRecording ? .monospaced : .default))
+                        .foregroundStyle(activeSession.isRecording ? .primary : (combo == nil ? .secondary : .primary))
+                }
+                .frame(minWidth: 150, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(activeSession.isRecording ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.12))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(
+                            activeSession.isRecording || isRecorderButtonFocused
+                                ? Color.accentColor
+                                : Color.secondary.opacity(0.3),
+                            lineWidth: activeSession.isRecording || isRecorderButtonFocused ? 2 : 1
+                        )
+                )
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .focused($isRecorderButtonFocused)
+            .background(RecorderAnchorView(anchorBox: activeSession.anchorBox))
+            .help("Click to record a shortcut. Press Escape or Return to cancel, or Delete to clear. OS-reserved shortcuts (e.g., ⌘Space, ⌘Tab, ⌥⌘⎋) are intercepted by macOS before reaching local monitors.")
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityValue(activeSession.isRecording ? "Recording" : (combo?.displayString ?? "None"))
+            .accessibilityHint("Activate to record a key combination. Press Escape or Return to cancel, or Delete to clear. OS-reserved shortcuts such as Command-Space, Command-Tab, or Option-Command-Escape are intercepted by macOS.")
+
+            if combo != nil {
                 Button {
-                    let willStart = !session.isRecording
-                    session.toggle(store: store, interpreter: interpreter) { updated in
-                        combo = updated
-                        onChange?(updated)
-                    }
-                    if willStart && session.isRecording {
-                        isRecorderButtonFocused = true
-                    }
+                    activeSession.stop(store: store)
+                    activeSession.clearValidation()
+                    combo = nil
+                    onChange?(nil)
+                    RecorderSession.postAnnouncement("Shortcut cleared", window: activeSession.anchorBox.view?.window)
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: session.isRecording ? "record.circle.fill" : "keyboard")
-                            .foregroundStyle(session.isRecording ? .red : .secondary)
-                            .accessibilityHidden(true)
-                        Text(labelText)
-                            .lineLimit(1)
-                            .font(.system(.body, design: combo != nil && !session.isRecording ? .monospaced : .default))
-                            .foregroundStyle(session.isRecording ? .primary : (combo == nil ? .secondary : .primary))
-                    }
-                    .frame(minWidth: 150, alignment: .leading)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(session.isRecording ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.12))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(
-                                session.isRecording || isRecorderButtonFocused
-                                    ? Color.accentColor
-                                    : Color.secondary.opacity(0.3),
-                                lineWidth: session.isRecording || isRecorderButtonFocused ? 2 : 1
-                            )
-                    )
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .padding(4)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .focused($isRecorderButtonFocused)
-                .background(RecorderAnchorView(anchorBox: session.anchorBox))
-                .help("Click to record a shortcut. Press Escape or Return to cancel, or Delete to clear. OS-reserved shortcuts (e.g., ⌘Space, ⌘Tab, ⌥⌘⎋) are intercepted by macOS before reaching local monitors.")
-                .accessibilityLabel(accessibilityLabel)
-                .accessibilityValue(session.isRecording ? "Recording" : (combo?.displayString ?? "None"))
-                .accessibilityHint("Activate to record a key combination. Press Escape or Return to cancel, or Delete to clear. OS-reserved shortcuts such as Command-Space, Command-Tab, or Option-Command-Escape are intercepted by macOS.")
+                .fixedSize()
+                .help("Clear shortcut")
+                .accessibilityLabel("Clear shortcut")
+            }
+        }
+    }
+}
 
-                if combo != nil {
-                    Button {
-                        session.stop(store: store)
-                        session.clearValidation()
-                        combo = nil
-                        onChange?(nil)
-                        RecorderSession.postAnnouncement("Shortcut cleared", window: session.anchorBox.view?.window)
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .contentShape(Rectangle())
-                    .help("Clear shortcut")
-                    .accessibilityLabel("Clear shortcut")
+/// Full-width feedback view for `ShortcutRecorderView` (recording hint, validation errors, and conflicts)
+/// designed to sit in its own `Form` row/footer without shifting the recorder control.
+struct ShortcutRecorderFeedbackView: View {
+    @Environment(ShortcutStore.self) private var store
+    let combo: KeyCombo?
+    let session: RecorderSession
+    var conflictScope: String? = nil
+    var excludingEntryID: String? = nil
+    var showConflicts: Bool = true
+    var showReservedHint: Bool = true
+
+    private var conflicts: [ShortcutEntry] {
+        guard showConflicts, let combo else { return [] }
+        return store.conflicts(for: combo, scope: conflictScope, excluding: excludingEntryID)
+    }
+
+    var body: some View {
+        if (session.isRecording && showReservedHint) || session.validationMessage != nil || !conflicts.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                if session.isRecording && showReservedHint {
+                    Text("OS-reserved shortcuts (e.g., ⌘Space, ⌘Tab, ⌥⌘⎋) are intercepted by macOS.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-            }
 
-            if session.isRecording && showReservedHint {
-                Text("OS-reserved shortcuts (e.g., ⌘Space, ⌘Tab, ⌥⌘⎋) are intercepted by macOS.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+                if let validationMessage = session.validationMessage {
+                    Label(validationMessage, systemImage: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
-            if let validationMessage = session.validationMessage {
-                Label(validationMessage, systemImage: "info.circle")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if !conflicts.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
+                if !conflicts.isEmpty {
                     ForEach(conflicts) { entry in
                         Label("Conflicts with \(entry.source.kindName): “\(entry.title)” (\(entry.category))",
                               systemImage: "exclamationmark.triangle.fill")
@@ -127,26 +196,7 @@ struct ShortcutRecorderView: View {
                     }
                 }
             }
-        }
-        .onChange(of: conflicts.map(\.id)) { oldIDs, newIDs in
-            guard !newIDs.isEmpty, newIDs != oldIDs else { return }
-            let summary = conflicts.map { "\($0.title) (\($0.category))" }.joined(separator: ", ")
-            RecorderSession.postAnnouncement(
-                "Shortcut conflicts with \(summary)",
-                window: session.anchorBox.view?.window
-            )
-        }
-        .onChange(of: store.activeRecorderID) { _, activeID in
-            if session.isRecording && activeID != session.recorderID {
-                session.stop(store: store)
-            }
-        }
-        .onChange(of: excludingEntryID) { _, _ in
-            session.stop(store: store)
-            session.clearValidation()
-        }
-        .onDisappear {
-            session.stop(store: store)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

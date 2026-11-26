@@ -400,4 +400,63 @@ final class ShortcutManagerUITests: XCTestCase {
         XCTAssertTrue(settingsWindow.staticTexts["No Backups Yet"].waitForExistence(timeout: 3))
         settingsWindow.typeKey("w", modifierFlags: .command)
     }
+
+    @MainActor
+    func testRecorderStabilityAndDirtyDraftPreservedAcrossSearch() throws {
+        let (_, window) = launchMainWindow()
+
+        // 1. Filter by key recorder does not jump horizontally when clicked
+        let filterRecorder = window.buttons["Filter by key"]
+        XCTAssertTrue(filterRecorder.waitForExistence(timeout: 3))
+        let filterFrameBefore = filterRecorder.frame
+        filterRecorder.click()
+        XCTAssertEqual(filterRecorder.value as? String, "Recording")
+        let filterFrameDuring = filterRecorder.frame
+        XCTAssertEqual(filterFrameDuring.minX, filterFrameBefore.minX, accuracy: 1.0)
+        XCTAssertEqual(filterFrameDuring.minY, filterFrameBefore.minY, accuracy: 1.0)
+        window.typeKey(.escape, modifierFlags: [])
+        XCTAssertEqual(filterRecorder.value as? String, "None")
+
+        // 2. New Custom Hotkey sheet recorder does not jump horizontally when recording starts
+        window.buttons["New Custom Hotkey"].waitAndTap()
+        let newSheet = window.sheets.firstMatch
+        XCTAssertTrue(newSheet.waitForExistence(timeout: 3))
+        let sheetRecorder = newSheet.buttons["Shortcut recorder"]
+        XCTAssertTrue(sheetRecorder.waitForExistence(timeout: 3))
+        let sheetFrameBefore = sheetRecorder.frame
+        sheetRecorder.click()
+        XCTAssertEqual(sheetRecorder.value as? String, "Recording")
+        let sheetFrameDuring = sheetRecorder.frame
+        XCTAssertEqual(sheetFrameDuring.minX, sheetFrameBefore.minX, accuracy: 1.0)
+        XCTAssertEqual(sheetFrameDuring.minY, sheetFrameBefore.minY, accuracy: 1.0)
+        newSheet.typeKey(.escape, modifierFlags: [])
+        XCTAssertEqual(sheetRecorder.value as? String, "None")
+
+        // 3. Create custom hotkey, make dirty edit, filter it out via search, then clear search -> draft preserved
+        let nameField = newSheet.textFields["Name"].exists
+            ? newSheet.textFields["Name"]
+            : newSheet.textFields.firstMatch
+        nameField.clearAndType("Draft Survival Hotkey")
+        newSheet.buttons["Create Hotkey"].waitAndTap()
+        XCTAssertTrue(newSheet.waitForNonExistence(timeout: 3))
+
+        let detailNameField = window.textFields["Name"].exists
+            ? window.textFields["Name"]
+            : window.textFields.firstMatch
+        detailNameField.clearAndType("Edited Unsaved Draft")
+        let saveButton = window.buttons["Save Changes"]
+        XCTAssertTrue(saveButton.waitForExistence(timeout: 3))
+        XCTAssertTrue(saveButton.isEnabled)
+
+        let searchField = window.searchFields.firstMatch
+        searchField.clearAndType("zzz_no_match_zzz")
+        XCTAssertTrue(window.staticTexts["0 shortcuts"].waitForExistence(timeout: 3))
+        XCTAssertTrue(saveButton.exists)
+        XCTAssertTrue(saveButton.isEnabled)
+        XCTAssertEqual(detailNameField.value as? String, "Edited Unsaved Draft")
+
+        window.buttons["Clear Filters"].waitAndTap()
+        XCTAssertTrue(window.staticTexts["Draft Survival Hotkey"].waitForExistence(timeout: 3))
+        XCTAssertTrue(saveButton.isEnabled)
+    }
 }

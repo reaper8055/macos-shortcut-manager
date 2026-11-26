@@ -46,6 +46,8 @@ struct MenuBarView: View {
                         Label("\(store.conflictGroups.count)", systemImage: "exclamationmark.triangle.fill")
                             .font(.caption)
                             .foregroundStyle(.orange)
+                            .padding(2)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .help("\(store.conflictGroups.count) shortcut conflict(s)")
@@ -158,16 +160,20 @@ struct MenuBarView: View {
                                 query = ""
                                 openMainWindow(selecting: entry.id)
                             } label: {
-                                HStack {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
                                     Text(entry.title)
                                         .lineLimit(1)
-                                    Spacer()
+                                        .truncationMode(.tail)
+                                    Spacer(minLength: 4)
                                     if let combo = entry.combo {
                                         Text(combo.displayString)
                                             .font(.system(.caption, design: .monospaced))
                                             .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .fixedSize()
                                     }
                                 }
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
@@ -222,6 +228,8 @@ struct MenuBarView: View {
                         Text("+\(store.customHotkeys.count - 6) more")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Show all \(store.customHotkeys.count) custom hotkeys in main window")

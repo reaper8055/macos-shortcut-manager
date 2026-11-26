@@ -81,23 +81,25 @@ struct AppMenuShortcutDetailView: View {
             if let info = domainAndTitle {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 12) {
-                        HStack(alignment: .top) {
+                        HStack(alignment: .top, spacing: 12) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Label("App Menu Shortcut", systemImage: "menubar.rectangle")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 Text(entry.title)
                                     .font(.title2.bold())
+                                    .fixedSize(horizontal: false, vertical: true)
                                 Text(entry.category)
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             }
-                            Spacer()
+                            Spacer(minLength: 8)
                             Button(role: .destructive) {
                                 confirmDelete = true
                             } label: {
                                 Label(isDeleting ? "Deleting…" : "Delete", systemImage: "trash")
                             }
+                            .fixedSize()
                             .disabled(isBusy)
                         }
 
@@ -155,13 +157,10 @@ struct AppMenuShortcutDetailView: View {
                     guard !isBusy else { return }
                     relaunchRequest = nil
                     isDeleting = true
-                    ui.hasUnsavedDetailEdits = false
                     Task {
                         defer { isDeleting = false }
-                        do {
-                            try await store.removeAppMenuShortcut(domain: info.domain, menuTitle: info.title)
-                        } catch {
-                            presentedError = PresentableError(error)
+                        if let error = await Self.performDelete(domain: info.domain, menuTitle: info.title, store: store, ui: ui) {
+                            presentedError = error
                         }
                     }
                 }
@@ -210,6 +209,7 @@ struct AppMenuShortcutDetailView: View {
             saveChanges(info: info)
         }
         .buttonStyle(.borderedProminent)
+        .fixedSize()
         .disabled(!isDirty || !isComboEncodable || parsedMenuTitle.isEmpty || menuTitleValidationError != nil || isBusy)
     }
 
@@ -225,6 +225,7 @@ struct AppMenuShortcutDetailView: View {
                 Label(isRelaunching ? "Relaunching…" : "Relaunch \(entry.category)",
                       systemImage: "arrow.clockwise")
             }
+            .fixedSize()
             .disabled(isBusy)
         }
     }
@@ -260,6 +261,21 @@ struct AppMenuShortcutDetailView: View {
             } catch {
                 presentedError = PresentableError(error)
             }
+        }
+    }
+
+    static func performDelete(
+        domain: String,
+        menuTitle: String,
+        store: ShortcutStore,
+        ui: UIState
+    ) async -> PresentableError? {
+        do {
+            try await store.removeAppMenuShortcut(domain: domain, menuTitle: menuTitle)
+            ui.hasUnsavedDetailEdits = false
+            return nil
+        } catch {
+            return PresentableError(error)
         }
     }
 
@@ -314,9 +330,10 @@ struct NewAppMenuShortcutSheet: View {
     @State private var errorMessage: String?
     @State private var isSaving = false
 
-    init(initialDomain: String?) {
+    init(initialDomain: String?, initialErrorMessage: String? = nil) {
         self.initialDomain = initialDomain
         _selectedDomain = State(initialValue: initialDomain ?? PreferenceDomains.global)
+        _errorMessage = State(initialValue: initialErrorMessage)
     }
 
     private var parsedMenuTitle: String {
@@ -355,7 +372,7 @@ struct NewAppMenuShortcutSheet: View {
             if let errorMessage {
                 StatusBanner(severity: .error, message: errorMessage, tintText: true)
                     .padding(.horizontal, 20)
-                    .padding(.top, 12)
+                    .padding(.vertical, 12)
             }
 
             Divider()
@@ -370,7 +387,7 @@ struct NewAppMenuShortcutSheet: View {
             )
             .padding(20)
         }
-        .frame(minWidth: 480, idealWidth: 540, minHeight: 340, idealHeight: 400, maxHeight: 520)
+        .frame(minWidth: 480, idealWidth: 540, minHeight: 340, idealHeight: 420, maxHeight: 540)
         .interactiveDismissDisabled(isSaving)
         .sheet(isPresented: $showMenuPicker) {
             RunningAppMenuPickerSheet(bundleID: selectedDomain) { pickedTitle in

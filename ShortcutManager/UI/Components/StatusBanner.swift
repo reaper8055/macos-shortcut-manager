@@ -50,9 +50,16 @@ struct StatusBanner: View {
         return "\(severity.accessibilityPrefix)\(base)"
     }
 
+    private var hasRecovery: Bool {
+        guard let recovery else { return false }
+        return !recovery.isEmpty
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: hasRecovery ? .firstTextBaseline : .firstTextBaseline, spacing: 8) {
             Image(systemName: systemImage ?? severity.defaultSystemImage)
+                .font(.caption)
+                .imageScale(.small)
                 .foregroundStyle(severity.color)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -69,13 +76,15 @@ struct StatusBanner: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(accessibilityText)
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
-                    .font(.caption)
+                    .controlSize(.small)
+                    .fixedSize()
             }
         }
-        .padding(8)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .background(severity.color.opacity(0.12), in: RoundedRectangle(cornerRadius: cornerRadius))
     }
 }

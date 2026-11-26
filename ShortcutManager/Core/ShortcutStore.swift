@@ -543,6 +543,8 @@ final class ShortcutStore {
 
     func run(_ action: HotkeyAction, hotkeyID: UUID? = nil) async {
         let result = await ActionRunner.run(action)
+        guard !Task.isCancelled, !isShutDown else { return }
+        if let hotkeyID, customHotkey(id: hotkeyID) == nil { return }
         let message = result.success
             ? (result.output.isEmpty ? "\(action.kind.label) succeeded" : result.output)
             : (result.output.isEmpty ? "Action failed" : result.output)

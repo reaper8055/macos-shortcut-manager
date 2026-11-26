@@ -45,9 +45,15 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
     var pickerButtonTitle: String = "Pick from Running App…"
     var shortcutFieldLabel: String = "Key Combination"
     var autoFocusPrimaryField: Bool = false
+    let recorderSession: RecorderSession?
     let onPickFromRunningApp: () -> Void
     @ViewBuilder let footer: () -> Footer
+    @State private var ownedRecorderSession = RecorderSession()
     @FocusState private var isMenuTitleFocused: Bool
+
+    private var activeRecorderSession: RecorderSession {
+        recorderSession ?? ownedRecorderSession
+    }
 
     init(
         domain: Binding<String>,
@@ -60,6 +66,7 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
         pickerButtonTitle: String = "Pick from Running App…",
         shortcutFieldLabel: String = "Key Combination",
         autoFocusPrimaryField: Bool = false,
+        recorderSession: RecorderSession? = nil,
         onPickFromRunningApp: @escaping () -> Void,
         @ViewBuilder footer: @escaping () -> Footer = { EmptyView() }
     ) {
@@ -73,6 +80,7 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
         self.pickerButtonTitle = pickerButtonTitle
         self.shortcutFieldLabel = shortcutFieldLabel
         self.autoFocusPrimaryField = autoFocusPrimaryField
+        self.recorderSession = recorderSession
         self.onPickFromRunningApp = onPickFromRunningApp
         self.footer = footer
     }
@@ -81,64 +89,86 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
         let pickerApps = AppMenuShortcutFormValidation.selectableApps(from: store.installedApps)
         let titleError = AppMenuShortcutFormValidation.menuTitleValidationError(menuTitle: menuTitle, useFullPath: useFullPath)
         Form {
-            if let readOnlyTargetCategory {
-                LabeledContent("Target Application") {
-                    Text("\(readOnlyTargetCategory) (\(domain))")
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-                Picker("Application", selection: $domain) {
-                    Text("All Applications (Global)").tag(PreferenceDomains.global)
-                    Divider()
-                    if domain != PreferenceDomains.global,
-                       !pickerApps.contains(where: { $0.bundleID == domain }) {
-                        let display = InstalledApps.displayName(for: domain)
-                        Text(display == domain ? domain : "\(display) (\(domain))")
-                            .tag(domain)
-                    }
-                    ForEach(pickerApps) { app in
-                        Text("\(app.name) (\(app.bundleID))").tag(app.bundleID)
-                    }
-                }
-            }
-
-            LabeledContent("Menu Title") {
-                VStack(alignment: .leading, spacing: 6) {
-                    TextField(useFullPath ? "File>Export>PDF…" : menuTitlePrompt, text: $menuTitle)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($isMenuTitleFocused)
-                    Toggle("Use nested path separated by '>' (e.g. File>Export…)", isOn: $useFullPath)
-                        .font(.caption)
-                    if let titleError {
-                        Label(titleError, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.red)
+            Section {
+                if let readOnlyTargetCategory {
+                    LabeledContent("Target Application") {
+                        Text("\(readOnlyTargetCategory) (\(domain))")
+                            .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if domain != PreferenceDomains.global,
-                       AppRelauncher.isRunning(domain) {
-                        Button(pickerButtonTitle, action: onPickFromRunningApp)
+                } else {
+                    Picker("Application", selection: $domain) {
+                        Text("All Applications (Global)").tag(PreferenceDomains.global)
+                        Divider()
+                        if domain != PreferenceDomains.global,
+                           !pickerApps.contains(where: { $0.bundleID == domain }) {
+                            let display = InstalledApps.displayName(for: domain)
+                            Text(display == domain ? domain : "\(display) (\(domain))")
+                                .tag(domain)
+                        }
+                        ForEach(pickerApps) { app in
+                            Text("\(app.name) (\(app.bundleID))").tag(app.bundleID)
+                        }
                     }
                 }
             }
 
-            LabeledContent(shortcutFieldLabel) {
-                ShortcutRecorderView(
-                    combo: $combo,
-                    conflictScope: domain == PreferenceDomains.global ? nil : domain,
-                    excludingEntryID: excludingEntryID,
-                    requireModifier: false,
-                    allowFunctionModifier: false,
-                    isValidCombo: { candidate in
-                        candidate.isEncodableForAppMenu(layout: KeyboardLayout.shared)
-                            ? nil
-                            : "This key can't be used for an app menu shortcut."
+            Section {
+                LabeledContent("Menu Title") {
+                    HStack(spacing: 8) {
+                        TextField(useFullPath ? "File>Export>PDF…" : menuTitlePrompt, text: $menuTitle)
+                            .textFieldStyle(.roundedBorder)
+                            .focused($isMenuTitleFocused)
+                            .accessibilityLabel("Menu Title")
+                        if domain != PreferenceDomains.global,
+                           AppRelauncher.isRunning(domain) {
+                            Button(pickerButtonTitle, action: onPickFromRunningApp)
+                                .fixedSize()
+                        }
                     }
+                }
+
+                Toggle("Use nested path separated by '>' (e.g. File>Export…)", isOn: $useFullPath)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+
+                if let titleError {
+                    Label(titleError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                LabeledContent(shortcutFieldLabel) {
+                    ShortcutRecorderView(
+                        combo: $combo,
+                        conflictScope: domain == PreferenceDomains.global ? nil : domain,
+                        excludingEntryID: excludingEntryID,
+                        requireModifier: false,
+                        allowFunctionModifier: false,
+                        showInlineFeedback: false,
+                        session: activeRecorderSession,
+                        isValidCombo: { candidate in
+                            candidate.isEncodableForAppMenu(layout: KeyboardLayout.shared)
+                                ? nil
+                                : "This key can't be used for an app menu shortcut."
+                        }
+                    )
+                }
+
+                ShortcutRecorderFeedbackView(
+                    combo: combo,
+                    session: activeRecorderSession,
+                    conflictScope: domain == PreferenceDomains.global ? nil : domain,
+                    excludingEntryID: excludingEntryID
                 )
             }
 
-            footer()
+            if Footer.self != EmptyView.self {
+                Section {
+                    footer()
+                }
+            }
         }
         .formStyle(.grouped)
         .onAppear {

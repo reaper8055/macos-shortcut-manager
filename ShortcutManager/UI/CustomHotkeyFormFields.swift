@@ -55,9 +55,15 @@ struct CustomHotkeyFormFields<Footer: View>: View {
     let shortcutsList: [String]
     let autoFocusPrimaryField: Bool
     let isScriptEditorFocused: Binding<Bool>?
+    let recorderSession: RecorderSession?
     @ViewBuilder let footer: () -> Footer
     @State private var draftValuesByKind: [HotkeyAction.Kind: String] = [:]
+    @State private var ownedRecorderSession = RecorderSession()
     @FocusState private var isNameFocused: Bool
+
+    private var activeRecorderSession: RecorderSession {
+        recorderSession ?? ownedRecorderSession
+    }
 
     init(
         hotkey: Binding<CustomHotkey>,
@@ -65,6 +71,7 @@ struct CustomHotkeyFormFields<Footer: View>: View {
         shortcutsList: [String],
         autoFocusPrimaryField: Bool = false,
         isScriptEditorFocused: Binding<Bool>? = nil,
+        recorderSession: RecorderSession? = nil,
         @ViewBuilder footer: @escaping () -> Footer = { EmptyView() }
     ) {
         self._hotkey = hotkey
@@ -72,6 +79,7 @@ struct CustomHotkeyFormFields<Footer: View>: View {
         self.shortcutsList = shortcutsList
         self.autoFocusPrimaryField = autoFocusPrimaryField
         self.isScriptEditorFocused = isScriptEditorFocused
+        self.recorderSession = recorderSession
         self.footer = footer
     }
 
@@ -103,126 +111,144 @@ struct CustomHotkeyFormFields<Footer: View>: View {
         let nameError = CustomHotkeyFormValidation.nameValidationError(for: hotkey.name)
         let actionError = CustomHotkeyFormValidation.actionValidationError(for: hotkey.action)
         Form {
-            VStack(alignment: .leading, spacing: 4) {
+            Section {
                 TextField("Name", text: $hotkey.name, prompt: Text("e.g. Open Terminal"))
                     .focused($isNameFocused)
+
                 if let nameError {
                     Label(nameError, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-            }
 
-            Toggle("Enabled", isOn: $hotkey.isEnabled)
+                Toggle("Enabled", isOn: $hotkey.isEnabled)
 
-            LabeledContent("Key Combination") {
-                VStack(alignment: .leading, spacing: 6) {
+                LabeledContent("Key Combination") {
                     ShortcutRecorderView(
                         combo: $hotkey.combo,
                         conflictScope: nil,
                         excludingEntryID: excludingEntryID,
                         requireModifier: true,
                         allowFunctionModifier: false,
-                        showConflicts: hotkey.isEnabled
+                        showConflicts: hotkey.isEnabled,
+                        showInlineFeedback: false,
+                        session: activeRecorderSession
                     )
-                    if hotkey.isEnabled && hotkey.combo == nil {
-                        Label("This hotkey is enabled without a key combination and won't trigger globally.",
-                              systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                }
+
+                ShortcutRecorderFeedbackView(
+                    combo: hotkey.combo,
+                    session: activeRecorderSession,
+                    conflictScope: nil,
+                    excludingEntryID: excludingEntryID,
+                    showConflicts: hotkey.isEnabled
+                )
+
+                if hotkey.isEnabled && hotkey.combo == nil {
+                    Label("This hotkey is enabled without a key combination and won't trigger globally.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
-            Picker("Action Type", selection: actionKindBinding) {
-                ForEach(HotkeyAction.Kind.allCases) { kind in
-                    Label(kind.label, systemImage: kind.systemImage).tag(kind)
-                }
-            }
-
-            Group {
-                switch hotkey.action.kind {
-                case .launchApp:
-                    Picker("Application", selection: $hotkey.action.value) {
-                        if hotkey.action.value.isEmpty {
-                            Text("Select Application…").tag("")
-                        } else if !store.installedApps.contains(where: { $0.bundleID == hotkey.action.value }) {
-                            let display = InstalledApps.displayName(for: hotkey.action.value)
-                            Text(display == hotkey.action.value ? hotkey.action.value : "\(display) (\(hotkey.action.value))")
-                                .tag(hotkey.action.value)
-                        }
-                        ForEach(store.installedApps) { app in
-                            Text("\(app.name) (\(app.bundleID))").tag(app.bundleID)
-                        }
+            Section {
+                Picker("Action Type", selection: actionKindBinding) {
+                    ForEach(HotkeyAction.Kind.allCases) { kind in
+                        Label(kind.label, systemImage: kind.systemImage).tag(kind)
                     }
+                }
 
-                case .openURL:
-                    LabeledContent("URL or Path") {
+                Group {
+                    switch hotkey.action.kind {
+                    case .launchApp:
+                        Picker("Application", selection: $hotkey.action.value) {
+                            if hotkey.action.value.isEmpty {
+                                Text("Select Application…").tag("")
+                            } else if !store.installedApps.contains(where: { $0.bundleID == hotkey.action.value }) {
+                                let display = InstalledApps.displayName(for: hotkey.action.value)
+                                Text(display == hotkey.action.value ? hotkey.action.value : "\(display) (\(hotkey.action.value))")
+                                    .tag(hotkey.action.value)
+                            }
+                            ForEach(store.installedApps) { app in
+                                Text("\(app.name) (\(app.bundleID))").tag(app.bundleID)
+                            }
+                        }
+
+                    case .openURL:
+                        LabeledContent("URL or Path") {
+                            HStack(spacing: 8) {
+                                TextField("https://example.com or ~/Documents/Notes.pdf", text: $hotkey.action.value)
+                                    .textFieldStyle(.roundedBorder)
+                                    .accessibilityLabel("URL or Path")
+                                Button("Choose File…") {
+                                    let panel = NSOpenPanel()
+                                    panel.canChooseFiles = true
+                                    panel.canChooseDirectories = true
+                                    if panel.runModal() == .OK, let url = panel.url {
+                                        hotkey.action.value = url.path
+                                    }
+                                }
+                                .fixedSize()
+                            }
+                        }
+
+                    case .shellScript:
                         VStack(alignment: .leading, spacing: 6) {
-                            TextField("https://example.com or ~/Documents/Notes.pdf", text: $hotkey.action.value)
-                                .textFieldStyle(.roundedBorder)
-                            Button("Choose File…") {
-                                let panel = NSOpenPanel()
-                                panel.canChooseFiles = true
-                                panel.canChooseDirectories = true
-                                if panel.runModal() == .OK, let url = panel.url {
-                                    hotkey.action.value = url.path
+                            Text("Shell Script (/bin/zsh)")
+                                .font(.callout)
+                            MonospacedScriptEditor(
+                                text: $hotkey.action.value,
+                                accessibilityLabel: "Shell script",
+                                onFocusChange: { isScriptEditorFocused?.wrappedValue = $0 }
+                            )
+                        }
+
+                    case .appleScript:
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("AppleScript")
+                                .font(.callout)
+                            MonospacedScriptEditor(
+                                text: $hotkey.action.value,
+                                accessibilityLabel: "AppleScript",
+                                onFocusChange: { isScriptEditorFocused?.wrappedValue = $0 }
+                            )
+                        }
+
+                    case .runShortcut:
+                        if shortcutsList.isEmpty {
+                            TextField("Shortcut Name", text: $hotkey.action.value)
+                        } else {
+                            Picker("Shortcut", selection: $hotkey.action.value) {
+                                if hotkey.action.value.isEmpty {
+                                    Text("Select Shortcut…").tag("")
+                                } else if !shortcutsList.contains(hotkey.action.value) {
+                                    Text("\(hotkey.action.value) (Not Installed)").tag(hotkey.action.value)
+                                }
+                                ForEach(shortcutsList, id: \.self) { name in
+                                    Text(name).tag(name)
                                 }
                             }
                         }
                     }
+                }
+                .id(hotkey.action.kind)
 
-                case .shellScript:
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Shell Script (/bin/zsh)")
-                            .font(.callout)
-                        MonospacedScriptEditor(
-                            text: $hotkey.action.value,
-                            accessibilityLabel: "Shell script",
-                            onFocusChange: { isScriptEditorFocused?.wrappedValue = $0 }
-                        )
-                    }
-
-                case .appleScript:
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("AppleScript")
-                            .font(.callout)
-                        MonospacedScriptEditor(
-                            text: $hotkey.action.value,
-                            accessibilityLabel: "AppleScript",
-                            onFocusChange: { isScriptEditorFocused?.wrappedValue = $0 }
-                        )
-                    }
-
-                case .runShortcut:
-                    if shortcutsList.isEmpty {
-                        TextField("Shortcut Name", text: $hotkey.action.value)
-                    } else {
-                        Picker("Shortcut", selection: $hotkey.action.value) {
-                            if hotkey.action.value.isEmpty {
-                                Text("Select Shortcut…").tag("")
-                            } else if !shortcutsList.contains(hotkey.action.value) {
-                                Text("\(hotkey.action.value) (Not Installed)").tag(hotkey.action.value)
-                            }
-                            ForEach(shortcutsList, id: \.self) { name in
-                                Text(name).tag(name)
-                            }
-                        }
-                    }
+                if let actionError {
+                    Label(actionError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .id(hotkey.action.kind)
 
-            if let actionError {
-                Label(actionError, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
+            if Footer.self != EmptyView.self {
+                Section {
+                    footer()
+                }
             }
-
-            footer()
         }
         .formStyle(.grouped)
         .onAppear {

@@ -15,6 +15,10 @@ struct NewCustomHotkeySheet: View {
     @State private var isCreating = false
     @State private var isScriptEditorFocused = false
 
+    init(initialErrorMessage: String? = nil) {
+        _errorMessage = State(initialValue: initialErrorMessage)
+    }
+
     private var isEditingMultiLineScript: Bool {
         isScriptEditorFocused && (draft.action.kind == .shellScript || draft.action.kind == .appleScript)
     }
@@ -38,7 +42,7 @@ struct NewCustomHotkeySheet: View {
             if let errorMessage {
                 StatusBanner(severity: .error, message: errorMessage, tintText: true)
                     .padding(.horizontal, 20)
-                    .padding(.top, 12)
+                    .padding(.vertical, 12)
             }
 
             Divider()
@@ -54,7 +58,7 @@ struct NewCustomHotkeySheet: View {
             )
             .padding(20)
         }
-        .frame(minWidth: 500, idealWidth: 560, minHeight: 380, idealHeight: 460, maxHeight: 520)
+        .frame(minWidth: 500, idealWidth: 560, minHeight: 380, idealHeight: 460, maxHeight: 540)
         .interactiveDismissDisabled(isCreating)
         .task {
             shortcutsList = await ActionRunner.listShortcuts()

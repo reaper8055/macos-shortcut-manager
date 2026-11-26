@@ -114,8 +114,12 @@ final class UIState {
         pendingNavigation = nil
     }
 
-    func reconcileSelection(visibleEntryIDs: Set<String>) {
+    func reconcileSelection(visibleEntryIDs: Set<String>, existingEntryIDs: Set<String>? = nil) {
         if let selectedEntryID, !visibleEntryIDs.contains(selectedEntryID) {
+            let stillExists = existingEntryIDs?.contains(selectedEntryID) ?? false
+            if hasUnsavedDetailEdits && stillExists {
+                return
+            }
             self.selectedEntryID = nil
             hasUnsavedDetailEdits = false
             if case .selectEntry = pendingNavigation {

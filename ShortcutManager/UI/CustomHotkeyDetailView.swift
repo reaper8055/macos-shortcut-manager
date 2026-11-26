@@ -11,6 +11,7 @@ struct CustomHotkeyDetailView: View {
     @State private var shortcutsList: [String] = []
     @State private var isTesting = false
     @State private var testTask: Task<Void, Never>?
+    @State private var activeTestToken: UUID?
     @State private var confirmDelete = false
     @State private var presentedError: PresentableError?
 
@@ -29,24 +30,26 @@ struct CustomHotkeyDetailView: View {
             if let current {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 12) {
-                        HStack(alignment: .top) {
+                        HStack(alignment: .top, spacing: 12) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Label("Custom Global Hotkey", systemImage: "bolt.fill")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                 Text(current.name.isEmpty ? "Untitled Hotkey" : current.name)
                                     .font(.title2.bold())
+                                    .fixedSize(horizontal: false, vertical: true)
                                 Text(current.action.summary)
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            Spacer()
+                            Spacer(minLength: 8)
                             Button(role: .destructive) {
                                 confirmDelete = true
                             } label: {
                                 Label("Delete", systemImage: "trash")
                             }
+                            .fixedSize()
                         }
 
                         if hasExternalUpdate {
@@ -61,10 +64,7 @@ struct CustomHotkeyDetailView: View {
                         }
 
                         if let regError = store.hotkeyErrors[hotkeyID] {
-                            Label(regError, systemImage: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                                .font(.callout)
-                                .fixedSize(horizontal: false, vertical: true)
+                            StatusBanner(severity: .error, message: regError, tintText: true)
                         }
                     }
                     .padding(20)
@@ -77,35 +77,15 @@ struct CustomHotkeyDetailView: View {
                         shortcutsList: shortcutsList
                     ) {
                         VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 12) {
-                                Button("Save Changes") {
-                                    do {
-                                        try store.updateCustomHotkey(draft)
-                                        lastSynced = draft
-                                        hasExternalUpdate = false
-                                        ui.hasUnsavedDetailEdits = false
-                                    } catch {
-                                        presentedError = PresentableError(error)
-                                    }
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 12) {
+                                    saveChangesButton
+                                    testActionButton
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(!isDirty || !CustomHotkeyFormValidation.canSave(draft))
-
-                                Button {
-                                    cancelTestTask()
-                                    isTesting = true
-                                    let action = draft.action
-                                    let targetID = hotkeyID
-                                    testTask = Task {
-                                        await store.run(action, hotkeyID: targetID)
-                                        guard !Task.isCancelled else { return }
-                                        isTesting = false
-                                        testTask = nil
-                                    }
-                                } label: {
-                                    Label(isTesting ? "Running…" : "Test Action", systemImage: "play.fill")
+                                VStack(alignment: .leading, spacing: 8) {
+                                    saveChangesButton
+                                    testActionButton
                                 }
-                                .disabled(isTesting || !CustomHotkeyFormValidation.canTest(draft.action))
                             }
 
                             if let feedback = store.lastActionFeedback,
@@ -129,12 +109,7 @@ struct CustomHotkeyDetailView: View {
                     message: "Are you sure you want to delete “\(current.name.isEmpty ? "Untitled Hotkey" : current.name)”?"
                 ) {
                     cancelTestTask()
-                    ui.hasUnsavedDetailEdits = false
-                    do {
-                        try store.deleteCustomHotkey(id: hotkeyID)
-                    } catch {
-                        presentedError = PresentableError(error)
-                    }
+                    presentedError = Self.performDelete(id: hotkeyID, store: store, ui: ui)
                 }
             }
         }
@@ -188,6 +163,57 @@ struct CustomHotkeyDetailView: View {
         }
     }
 
+    private var saveChangesButton: some View {
+        Button("Save Changes") {
+            do {
+                try store.updateCustomHotkey(draft)
+                lastSynced = draft
+                hasExternalUpdate = false
+                ui.hasUnsavedDetailEdits = false
+            } catch {
+                presentedError = PresentableError(error)
+            }
+        }
+        .buttonStyle(.borderedProminent)
+        .fixedSize()
+        .disabled(!isDirty || !CustomHotkeyFormValidation.canSave(draft))
+    }
+
+    private var testActionButton: some View {
+        Button {
+            cancelTestTask()
+            isTesting = true
+            let action = draft.action
+            let targetID = hotkeyID
+            let taskID = UUID()
+            activeTestToken = taskID
+            testTask = Task {
+                await store.run(action, hotkeyID: targetID)
+                guard !Task.isCancelled, activeTestToken == taskID else { return }
+                isTesting = false
+                testTask = nil
+                activeTestToken = nil
+            }
+        } label: {
+            Label(isTesting ? "Running…" : "Test Action", systemImage: "play.fill")
+        }
+        .fixedSize()
+        .disabled(isTesting || !CustomHotkeyFormValidation.canTest(draft.action))
+    }
+
+    static func performDelete(id: UUID, store: ShortcutStore, ui: UIState) -> PresentableError? {
+        do {
+            try store.deleteCustomHotkey(id: id)
+            ui.hasUnsavedDetailEdits = false
+            if store.lastActionFeedback?.hotkeyID == id {
+                store.lastActionFeedback = nil
+            }
+            return nil
+        } catch {
+            return PresentableError(error)
+        }
+    }
+
     private func sync(from source: CustomHotkey? = nil) {
         let target = source ?? current ?? hotkey
         draft = target
@@ -197,6 +223,7 @@ struct CustomHotkeyDetailView: View {
     }
 
     private func cancelTestTask() {
+        activeTestToken = nil
         testTask?.cancel()
         testTask = nil
         isTesting = false

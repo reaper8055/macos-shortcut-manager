@@ -32,23 +32,29 @@ struct CheatSheetView: View {
                 Text("\(appName) Shortcuts")
                     .font(.title3.bold())
                     .lineLimit(1)
-                    .layoutPriority(1)
+                    .truncationMode(.tail)
+                    .frame(minWidth: 0, alignment: .leading)
                 if isPreview {
                     Text("Preview")
                         .font(.caption2.weight(.semibold))
+                        .fixedSize()
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Color.accentColor.opacity(0.18), in: Capsule())
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 Text(isPreview ? "Press Esc or click × to close" : "Release ⌘ to close")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize()
                 Button(action: onClose) {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
+                        .padding(4)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .fixedSize()
                 .accessibilityLabel("Close cheat sheet")
             }
             .padding(.bottom, 4)
@@ -69,12 +75,14 @@ struct CheatSheetView: View {
                                     Text(menuPath)
                                         .font(.callout)
                                         .lineLimit(1)
+                                        .truncationMode(.tail)
                                         .help(menuPath)
                                     Spacer(minLength: 8)
                                     if let combo = item.combo {
                                         Text(combo.displayString)
                                             .font(.system(.callout, design: .monospaced))
                                             .foregroundStyle(.secondary)
+                                            .fixedSize()
                                     }
                                 }
                                 .accessibilityElement(children: .combine)
