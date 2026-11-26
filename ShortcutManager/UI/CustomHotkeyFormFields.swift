@@ -6,18 +6,22 @@ struct CustomHotkeyFormFields<Footer: View>: View {
     @Binding var hotkey: CustomHotkey
     let excludingEntryID: String?
     let shortcutsList: [String]
+    let autoFocusPrimaryField: Bool
     @ViewBuilder let footer: () -> Footer
     @State private var draftValuesByKind: [HotkeyAction.Kind: String] = [:]
+    @FocusState private var isNameFocused: Bool
 
     init(
         hotkey: Binding<CustomHotkey>,
         excludingEntryID: String?,
         shortcutsList: [String],
+        autoFocusPrimaryField: Bool = false,
         @ViewBuilder footer: @escaping () -> Footer = { EmptyView() }
     ) {
         self._hotkey = hotkey
         self.excludingEntryID = excludingEntryID
         self.shortcutsList = shortcutsList
+        self.autoFocusPrimaryField = autoFocusPrimaryField
         self.footer = footer
     }
 
@@ -48,6 +52,7 @@ struct CustomHotkeyFormFields<Footer: View>: View {
     var body: some View {
         Form {
             TextField("Name", text: $hotkey.name, prompt: Text("e.g. Open Terminal"))
+                .focused($isNameFocused)
 
             Toggle("Enabled", isOn: $hotkey.isEnabled)
 
@@ -58,7 +63,8 @@ struct CustomHotkeyFormFields<Footer: View>: View {
                         conflictScope: nil,
                         excludingEntryID: excludingEntryID,
                         requireModifier: true,
-                        allowFunctionModifier: false
+                        allowFunctionModifier: false,
+                        showConflicts: hotkey.isEnabled
                     )
                     if hotkey.isEnabled && hotkey.combo == nil {
                         Label("This hotkey is enabled without a key combination and won't trigger globally.",
@@ -145,6 +151,11 @@ struct CustomHotkeyFormFields<Footer: View>: View {
         .formStyle(.grouped)
         .onAppear {
             draftValuesByKind[hotkey.action.kind] = hotkey.action.value
+            if autoFocusPrimaryField {
+                DispatchQueue.main.async {
+                    isNameFocused = true
+                }
+            }
         }
         .onChange(of: hotkey.action.value) { _, newValue in
             draftValuesByKind[hotkey.action.kind] = newValue

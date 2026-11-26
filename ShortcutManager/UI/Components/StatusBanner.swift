@@ -22,6 +22,14 @@ struct StatusBanner: View {
             case .error: "exclamationmark.triangle.fill"
             }
         }
+
+        var accessibilityPrefix: String {
+            switch self {
+            case .info: ""
+            case .warning: "Warning: "
+            case .error: "Error: "
+            }
+        }
     }
 
     let severity: Severity
@@ -32,6 +40,15 @@ struct StatusBanner: View {
     var tintText: Bool = false
     var actionTitle: String? = nil
     var action: (() -> Void)? = nil
+
+    private var accessibilityText: String {
+        let base = if let recovery, !recovery.isEmpty {
+            "\(message) \(recovery)"
+        } else {
+            message
+        }
+        return "\(severity.accessibilityPrefix)\(base)"
+    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -48,6 +65,8 @@ struct StatusBanner: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(accessibilityText)
             Spacer(minLength: 0)
             if let actionTitle, let action {
                 Button(actionTitle, action: action)

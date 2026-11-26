@@ -31,6 +31,8 @@ struct CheatSheetView: View {
                 }
                 Text("\(appName) Shortcuts")
                     .font(.title3.bold())
+                    .lineLimit(1)
+                    .layoutPriority(1)
                 if isPreview {
                     Text("Preview")
                         .font(.caption2.weight(.semibold))
@@ -60,11 +62,14 @@ struct CheatSheetView: View {
                             Text(group.menu)
                                 .font(.headline)
                                 .foregroundStyle(.primary)
+                                .accessibilityAddTraits(.isHeader)
                             ForEach(group.items) { item in
+                                let menuPath = item.path.dropFirst().joined(separator: " ▸ ")
                                 HStack(alignment: .firstTextBaseline) {
-                                    Text(item.path.dropFirst().joined(separator: " ▸ "))
+                                    Text(menuPath)
                                         .font(.callout)
                                         .lineLimit(1)
+                                        .help(menuPath)
                                     Spacer(minLength: 8)
                                     if let combo = item.combo {
                                         Text(combo.displayString)
@@ -72,6 +77,7 @@ struct CheatSheetView: View {
                                             .foregroundStyle(.secondary)
                                     }
                                 }
+                                .accessibilityElement(children: .combine)
                             }
                         }
                         .padding(10)

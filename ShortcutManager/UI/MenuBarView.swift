@@ -82,6 +82,7 @@ struct MenuBarView: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                         .lineLimit(2)
+                        .accessibilityLabel("Error: \(error.message)")
                     Spacer()
                     Button {
                         store.backgroundError = nil
@@ -103,6 +104,7 @@ struct MenuBarView: View {
                         .font(.caption)
                         .foregroundStyle(feedback.isError ? .red : .secondary)
                         .lineLimit(2)
+                        .accessibilityLabel(feedback.isError ? "Error: \(feedback.message)" : feedback.message)
                     Spacer()
                     Button {
                         store.lastActionFeedback = nil
@@ -186,23 +188,24 @@ struct MenuBarView: View {
                     .foregroundStyle(.secondary)
 
                 ForEach(store.customHotkeys.prefix(6)) { hotkey in
-                    HStack {
-                        Button {
-                            Task { await store.run(hotkey.action, hotkeyID: hotkey.id) }
-                        } label: {
+                    Button {
+                        Task { await store.run(hotkey.action, hotkeyID: hotkey.id) }
+                    } label: {
+                        HStack {
                             Label(hotkey.name, systemImage: hotkey.action.kind.systemImage)
                                 .lineLimit(1)
+                            Spacer()
+                            if let combo = hotkey.combo {
+                                Text(combo.displayString)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .disabled(!hotkey.isEnabled)
-
-                        Spacer()
-                        if let combo = hotkey.combo {
-                            Text(combo.displayString)
-                                .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                        }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .disabled(!hotkey.isEnabled)
+                    .accessibilityHint("Runs custom hotkey action")
                 }
 
                 if store.customHotkeys.count > 6 {
@@ -219,6 +222,7 @@ struct MenuBarView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Show all \(store.customHotkeys.count) custom hotkeys in main window")
                 }
             }
         }

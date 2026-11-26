@@ -56,6 +56,31 @@ final class ShortcutManagerUITests: XCTestCase {
     }
 
     @MainActor
+    func testWindowMinSizeAndScopeSelectionSync() throws {
+        let (_, window) = launchMainWindow()
+
+        XCTAssertGreaterThanOrEqual(window.frame.width, 1020)
+        XCTAssertGreaterThanOrEqual(window.frame.height, 560)
+
+        let lockScreenRow = window.staticTexts["Lock Screen"]
+        lockScreenRow.waitAndTap()
+        XCTAssertTrue(window.staticTexts["App Menu Shortcut"].waitForExistence(timeout: 3))
+
+        let customItem = window.descendants(matching: .any)["sidebar.custom"]
+        customItem.waitAndTap()
+        XCTAssertTrue(window.staticTexts["Select a Shortcut"].waitForExistence(timeout: 3))
+
+        let allItem = window.descendants(matching: .any)["sidebar.all"]
+        allItem.waitAndTap()
+        lockScreenRow.waitAndTap()
+        XCTAssertTrue(window.staticTexts["App Menu Shortcut"].waitForExistence(timeout: 3))
+
+        let systemAllItem = window.descendants(matching: .any)["sidebar.systemAll"]
+        systemAllItem.waitAndTap()
+        XCTAssertTrue(window.staticTexts["Select a Shortcut"].waitForExistence(timeout: 3))
+    }
+
+    @MainActor
     func testSearchFiltering() throws {
         let (_, window) = launchMainWindow()
 
@@ -133,6 +158,20 @@ final class ShortcutManagerUITests: XCTestCase {
         )
         let settingsWindow = app.windows.matching(settingsPredicate).firstMatch
         XCTAssertTrue(settingsWindow.waitForExistence(timeout: 5))
+
+        let overflowButtons = settingsWindow.buttons.matching(NSPredicate(format: "label CONTAINS '>>' OR title CONTAINS '>>'"))
+        XCTAssertEqual(overflowButtons.count, 0)
+        let clippedIndicators = settingsWindow.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier CONTAINS 'Clipped'"))
+            .allElementsBoundByIndex
+            .filter { $0.isHittable }
+        XCTAssertTrue(clippedIndicators.isEmpty)
+
+        for tabTitle in ["General", "Cheat Sheet", "Backups", "Permissions", "Profiles"] {
+            let tabButton = settingsWindow.buttons[tabTitle]
+            XCTAssertTrue(tabButton.waitForExistence(timeout: 3), "Expected Settings tab '\(tabTitle)'")
+            XCTAssertTrue(tabButton.isHittable, "Settings tab '\(tabTitle)' should not be hidden in >> overflow")
+        }
 
         settingsWindow.buttons["Cheat Sheet"].waitAndTap()
         XCTAssertTrue(settingsWindow.buttons["Preview Cheat Sheet"].waitForExistence(timeout: 3))

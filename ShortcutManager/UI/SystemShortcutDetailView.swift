@@ -73,7 +73,8 @@ struct SystemShortcutDetailView: View {
                             combo: $combo,
                             conflictScope: nil,
                             excludingEntryID: entry.id,
-                            requireModifier: false
+                            requireModifier: false,
+                            showConflicts: isEnabled
                         ) { newCombo in
                             do {
                                 try store.setSystemShortcut(id: id, combo: newCombo, enabled: isEnabled)

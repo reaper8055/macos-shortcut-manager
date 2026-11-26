@@ -73,4 +73,36 @@ final class CheatSheetControllerTests: XCTestCase {
         XCTAssertFalse(controller.isShowing)
         XCTAssertFalse(controller.isPreviewMode)
     }
+
+    func testShouldDismissOnLocalMouseDownInsideVsOutsidePanelFrame() {
+        let panelFrame = NSRect(x: 100, y: 100, width: 820, height: 520)
+
+        // Clicking inside panel content or on its scrollbar edge must not dismiss.
+        XCTAssertFalse(CheatSheetController.shouldDismissOnLocalMouseDown(
+            screenPoint: NSPoint(x: 500, y: 300),
+            panelFrame: panelFrame
+        ))
+        XCTAssertFalse(CheatSheetController.shouldDismissOnLocalMouseDown(
+            screenPoint: NSPoint(x: 915, y: 300),
+            panelFrame: panelFrame
+        ))
+
+        // Clicking outside panel frame or when panel frame is nil dismisses.
+        XCTAssertTrue(CheatSheetController.shouldDismissOnLocalMouseDown(
+            screenPoint: NSPoint(x: 50, y: 300),
+            panelFrame: panelFrame
+        ))
+        XCTAssertTrue(CheatSheetController.shouldDismissOnLocalMouseDown(
+            screenPoint: NSPoint(x: 950, y: 300),
+            panelFrame: panelFrame
+        ))
+        XCTAssertTrue(CheatSheetController.shouldDismissOnLocalMouseDown(
+            screenPoint: NSPoint(x: 500, y: 50),
+            panelFrame: panelFrame
+        ))
+        XCTAssertTrue(CheatSheetController.shouldDismissOnLocalMouseDown(
+            screenPoint: NSPoint(x: 500, y: 300),
+            panelFrame: nil
+        ))
+    }
 }

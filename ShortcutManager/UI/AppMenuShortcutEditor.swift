@@ -329,6 +329,7 @@ struct NewAppMenuShortcutSheet: View {
                 menuTitlePrompt: "Exact menu item name (e.g. Zoom)",
                 pickerButtonTitle: "Pick from Menu…",
                 shortcutFieldLabel: "Shortcut",
+                autoFocusPrimaryField: true,
                 onPickFromRunningApp: { showMenuPicker = true }
             )
 

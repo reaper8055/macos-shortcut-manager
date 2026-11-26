@@ -13,8 +13,10 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
     var menuTitlePrompt: String = "Exact menu item title"
     var pickerButtonTitle: String = "Pick from Running App…"
     var shortcutFieldLabel: String = "Key Combination"
+    var autoFocusPrimaryField: Bool = false
     let onPickFromRunningApp: () -> Void
     @ViewBuilder let footer: () -> Footer
+    @FocusState private var isMenuTitleFocused: Bool
 
     init(
         domain: Binding<String>,
@@ -26,6 +28,7 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
         menuTitlePrompt: String = "Exact menu item title",
         pickerButtonTitle: String = "Pick from Running App…",
         shortcutFieldLabel: String = "Key Combination",
+        autoFocusPrimaryField: Bool = false,
         onPickFromRunningApp: @escaping () -> Void,
         @ViewBuilder footer: @escaping () -> Footer = { EmptyView() }
     ) {
@@ -38,6 +41,7 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
         self.menuTitlePrompt = menuTitlePrompt
         self.pickerButtonTitle = pickerButtonTitle
         self.shortcutFieldLabel = shortcutFieldLabel
+        self.autoFocusPrimaryField = autoFocusPrimaryField
         self.onPickFromRunningApp = onPickFromRunningApp
         self.footer = footer
     }
@@ -69,6 +73,7 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
                 VStack(alignment: .leading, spacing: 6) {
                     TextField(useFullPath ? "File>Export>PDF…" : menuTitlePrompt, text: $menuTitle)
                         .textFieldStyle(.roundedBorder)
+                        .focused($isMenuTitleFocused)
                     Toggle("Use nested path separated by '>' (e.g. File>Export…)", isOn: $useFullPath)
                         .font(.caption)
                     if domain != PreferenceDomains.global,
@@ -96,5 +101,12 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
             footer()
         }
         .formStyle(.grouped)
+        .onAppear {
+            if autoFocusPrimaryField {
+                DispatchQueue.main.async {
+                    isMenuTitleFocused = true
+                }
+            }
+        }
     }
 }

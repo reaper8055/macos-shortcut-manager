@@ -45,6 +45,7 @@ struct ConflictsListView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
+                            .accessibilityElement(children: .combine)
                             .tag(entry.id)
                         }
                     } header: {

@@ -19,6 +19,7 @@ struct RunningAppMenuPickerSheet: View {
     @State private var includeFullPath = false
     @State private var accessibilityGranted = Permissions.accessibilityGranted
     @State private var refreshNonce = 0
+    @FocusState private var isSearchFocused: Bool
 
     private var filtered: [MenuItemInfo] {
         guard !search.isEmpty else { return items }
@@ -66,6 +67,12 @@ struct RunningAppMenuPickerSheet: View {
             } else {
                 TextField("Filter menu items…", text: $search)
                     .textFieldStyle(.roundedBorder)
+                    .focused($isSearchFocused)
+                    .onAppear {
+                        DispatchQueue.main.async {
+                            isSearchFocused = true
+                        }
+                    }
 
                 if filtered.isEmpty {
                     ContentUnavailableView.search(text: search)

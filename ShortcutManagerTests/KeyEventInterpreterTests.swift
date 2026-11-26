@@ -49,36 +49,47 @@ final class KeyEventInterpreterTests: XCTestCase {
         )
     }
 
-    func testBareTabReturnKeypadEnterPassThroughOnlyWhenModifierNotRequired() {
-        let optionalMods = KeyEventInterpreter(requireModifier: false, allowFunctionModifier: true)
-        XCTAssertEqual(
-            optionalMods.interpret(KeyEventInput(keyCode: UInt16(kVK_Tab), modifiers: [])),
-            .passThrough
-        )
-        XCTAssertEqual(
-            optionalMods.interpret(KeyEventInput(keyCode: UInt16(kVK_Return), modifiers: [])),
-            .passThrough
-        )
-        XCTAssertEqual(
-            optionalMods.interpret(KeyEventInput(keyCode: UInt16(kVK_ANSI_KeypadEnter), modifiers: [])),
-            .passThrough
-        )
+    func testTabAndShiftTabAlwaysPassThroughAndBareReturnCancels() {
+        for requireModifier in [false, true] {
+            let interpreter = KeyEventInterpreter(requireModifier: requireModifier, allowFunctionModifier: true)
+            XCTAssertEqual(
+                interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_Tab), modifiers: [])),
+                .passThrough
+            )
+            XCTAssertEqual(
+                interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_Tab), modifiers: [.shift])),
+                .passThrough
+            )
+            XCTAssertEqual(
+                interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_Return), modifiers: [])),
+                .cancel
+            )
+            XCTAssertEqual(
+                interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_ANSI_KeypadEnter), modifiers: [])),
+                .cancel
+            )
 
-        let cmdReturn = KeyCombo(keyCode: UInt16(kVK_Return), modifiers: [.command])
-        XCTAssertEqual(
-            optionalMods.interpret(KeyEventInput(keyCode: UInt16(kVK_Return), modifiers: [.command])),
-            .capture(cmdReturn)
-        )
-
-        let requiredMods = KeyEventInterpreter(requireModifier: true, allowFunctionModifier: true)
-        XCTAssertEqual(
-            requiredMods.interpret(KeyEventInput(keyCode: UInt16(kVK_Tab), modifiers: [])),
-            .invalid(KeyEventInterpreter.missingModifierMessage)
-        )
-        XCTAssertEqual(
-            requiredMods.interpret(KeyEventInput(keyCode: UInt16(kVK_Return), modifiers: [])),
-            .invalid(KeyEventInterpreter.missingModifierMessage)
-        )
+            let cmdTab = KeyCombo(keyCode: UInt16(kVK_Tab), modifiers: [.command])
+            XCTAssertEqual(
+                interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_Tab), modifiers: [.command])),
+                .capture(cmdTab)
+            )
+            let cmdReturn = KeyCombo(keyCode: UInt16(kVK_Return), modifiers: [.command])
+            XCTAssertEqual(
+                interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_Return), modifiers: [.command])),
+                .capture(cmdReturn)
+            )
+            let optReturn = KeyCombo(keyCode: UInt16(kVK_Return), modifiers: [.option])
+            XCTAssertEqual(
+                interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_Return), modifiers: [.option])),
+                .capture(optReturn)
+            )
+            let cmdKeypadEnter = KeyCombo(keyCode: UInt16(kVK_ANSI_KeypadEnter), modifiers: [.command])
+            XCTAssertEqual(
+                interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_ANSI_KeypadEnter), modifiers: [.command])),
+                .capture(cmdKeypadEnter)
+            )
+        }
     }
 
     func testModifierRequirementsAndFunctionKeyExceptions() {
@@ -239,6 +250,41 @@ final class KeyEventInterpreterTests: XCTestCase {
         XCTAssertFalse(session.isRecording)
         XCTAssertEqual(committed.count, 2)
         XCTAssertNil(committed[1])
+
+        // Cancel clears validationMessage and stops recording
+        session.start(store: store, interpreter: interpreter) { committed.append($0) }
+        XCTAssertTrue(session.handleKeyInput(
+            KeyEventInput(keyCode: UInt16(kVK_ANSI_A), modifiers: []),
+            store: store,
+            interpreter: interpreter,
+            beep: { beepCount += 1 },
+            onCommit: { committed.append($0) }
+        ))
+        XCTAssertEqual(session.validationMessage, KeyEventInterpreter.missingModifierMessage)
+        XCTAssertTrue(session.handleKeyInput(
+            KeyEventInput(keyCode: UInt16(kVK_Return), modifiers: []),
+            store: store,
+            interpreter: interpreter,
+            beep: { beepCount += 1 },
+            onCommit: { committed.append($0) }
+        ))
+        XCTAssertFalse(session.isRecording)
+        XCTAssertNil(session.validationMessage)
+        XCTAssertEqual(committed.count, 2)
+
+        // stop(store:) clears validationMessage
+        session.start(store: store, interpreter: interpreter) { committed.append($0) }
+        XCTAssertTrue(session.handleKeyInput(
+            KeyEventInput(keyCode: UInt16(kVK_ANSI_A), modifiers: []),
+            store: store,
+            interpreter: interpreter,
+            beep: { beepCount += 1 },
+            onCommit: { committed.append($0) }
+        ))
+        XCTAssertEqual(session.validationMessage, KeyEventInterpreter.missingModifierMessage)
+        session.stop(store: store)
+        XCTAssertFalse(session.isRecording)
+        XCTAssertNil(session.validationMessage)
     }
 
     @MainActor

@@ -58,17 +58,16 @@ struct KeyEventInterpreter {
         }
         let keyCode = input.keyCode
 
-        // Bare Escape cancels recording; bare Delete/ForwardDelete clears the shortcut.
-        if mods.isEmpty && keyCode == UInt16(kVK_Escape) {
+        // Bare Escape, Return, and KeypadEnter cancel recording; bare Delete/ForwardDelete clears the shortcut.
+        if mods.isEmpty && (keyCode == UInt16(kVK_Escape) || keyCode == UInt16(kVK_Return) || keyCode == UInt16(kVK_ANSI_KeypadEnter)) {
             return .cancel
         }
         if mods.isEmpty && (keyCode == UInt16(kVK_Delete) || keyCode == UInt16(kVK_ForwardDelete)) {
             return .clear
         }
 
-        // When modifiers are optional, let bare Tab/Return/KeypadEnter pass through for focus/form submission.
-        if !requireModifier && mods.isEmpty &&
-            (keyCode == UInt16(kVK_Tab) || keyCode == UInt16(kVK_Return) || keyCode == UInt16(kVK_ANSI_KeypadEnter)) {
+        // Always allow bare Tab and ⇧Tab to pass through for keyboard focus navigation.
+        if (mods.isEmpty || mods == [.shift]) && keyCode == UInt16(kVK_Tab) {
             return .passThrough
         }
 
@@ -124,6 +123,19 @@ final class RecorderSession {
     @ObservationIgnored private var mouseMonitor: Any?
     @ObservationIgnored private var resignObserver: NSObjectProtocol?
 
+    static func postAnnouncement(_ message: String, window: NSWindow? = nil) {
+        guard !message.isEmpty else { return }
+        let element: Any = window ?? (NSApp as Any)
+        NSAccessibility.post(
+            element: element,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: message,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue
+            ]
+        )
+    }
+
     func clearValidation() {
         validationMessage = nil
     }
@@ -147,6 +159,7 @@ final class RecorderSession {
     ) {
         guard !isRecording else { return }
         validationMessage = nil
+        anchorBox.view?.window?.makeFirstResponder(nil)
         isRecording = true
         store.beginRecording(recorderID)
 
@@ -154,6 +167,9 @@ final class RecorderSession {
             guard let self, let store else { return event }
             guard store.activeRecorderID == self.recorderID else {
                 self.stop(store: store)
+                return event
+            }
+            if let anchorWindow = self.anchorBox.view?.window, let eventWindow = event.window, eventWindow !== anchorWindow {
                 return event
             }
             let input = KeyEventInput(event: event)
@@ -205,6 +221,7 @@ final class RecorderSession {
     }
 
     func stop(store: ShortcutStore) {
+        validationMessage = nil
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
@@ -246,6 +263,7 @@ final class RecorderSession {
         case .ignoreRepeat:
             return true
         case .cancel:
+            validationMessage = nil
             stop(store: store)
             return true
         case .clear:
@@ -258,6 +276,7 @@ final class RecorderSession {
             return false
         case .invalid(let message):
             validationMessage = message
+            Self.postAnnouncement(message, window: anchorBox.view?.window)
             beep()
             return true
         case .capture(let captured):

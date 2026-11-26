@@ -11,11 +11,13 @@ struct ShortcutRecorderView: View {
     var requireModifier: Bool = true
     var allowFunctionModifier: Bool = true
     var showConflicts: Bool = true
+    var showReservedHint: Bool = true
     var accessibilityLabel: String = "Shortcut recorder"
     var onChange: ((KeyCombo?) -> Void)? = nil
     var isValidCombo: ((KeyCombo) -> String?)? = nil
 
     @State private var session = RecorderSession()
+    @FocusState private var isRecorderButtonFocused: Bool
 
     private var interpreter: KeyEventInterpreter {
         KeyEventInterpreter(
@@ -31,7 +33,7 @@ struct ShortcutRecorderView: View {
     }
 
     private var labelText: String {
-        if session.isRecording { return "Type shortcut… (Esc to cancel)" }
+        if session.isRecording { return "Press shortcut…" }
         return combo?.displayString ?? "Record Shortcut"
     }
 
@@ -61,10 +63,16 @@ struct ShortcutRecorderView: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(session.isRecording ? Color.accentColor : Color.secondary.opacity(0.3), lineWidth: 1)
+                            .strokeBorder(
+                                session.isRecording || isRecorderButtonFocused
+                                    ? Color.accentColor
+                                    : Color.secondary.opacity(0.3),
+                                lineWidth: session.isRecording || isRecorderButtonFocused ? 2 : 1
+                            )
                     )
                 }
                 .buttonStyle(.plain)
+                .focused($isRecorderButtonFocused)
                 .background(RecorderAnchorView(anchorBox: session.anchorBox))
                 .help("Click to record a shortcut. OS-reserved shortcuts (e.g., ⌘Space, ⌘Tab) are intercepted by macOS before reaching local monitors.")
                 .accessibilityLabel(accessibilityLabel)
@@ -87,7 +95,7 @@ struct ShortcutRecorderView: View {
                 }
             }
 
-            if session.isRecording {
+            if session.isRecording && showReservedHint {
                 Text("OS-reserved shortcuts (e.g., ⌘Space, ⌘Tab) are intercepted by macOS.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -109,6 +117,14 @@ struct ShortcutRecorderView: View {
                     }
                 }
             }
+        }
+        .onChange(of: conflicts.map(\.id)) { oldIDs, newIDs in
+            guard !newIDs.isEmpty, newIDs != oldIDs else { return }
+            let summary = conflicts.map { "\($0.title) (\($0.category))" }.joined(separator: ", ")
+            RecorderSession.postAnnouncement(
+                "Shortcut conflicts with \(summary)",
+                window: session.anchorBox.view?.window
+            )
         }
         .onChange(of: store.activeRecorderID) { _, activeID in
             if session.isRecording && activeID != session.recorderID {

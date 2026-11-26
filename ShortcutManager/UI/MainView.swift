@@ -217,6 +217,7 @@ struct MainView: View {
                     combo: $ui.comboFilter,
                     requireModifier: false,
                     showConflicts: false,
+                    showReservedHint: false,
                     accessibilityLabel: "Filter by key"
                 )
             } label: {
@@ -263,6 +264,7 @@ struct MainView: View {
                             .accessibilityLabel("No shortcut assigned")
                     }
                 }
+                .accessibilityElement(children: .combine)
             }
             .width(min: 105, ideal: 130, max: 170)
 
@@ -279,8 +281,10 @@ struct MainView: View {
                             .padding(.vertical, 1)
                             .background(Color.accentColor.opacity(0.15), in: Capsule())
                             .fixedSize()
+                            .accessibilityLabel("Modified from default")
                     }
                 }
+                .accessibilityElement(children: .combine)
             }
             .width(min: 180, ideal: 230)
 
@@ -294,13 +298,16 @@ struct MainView: View {
                 .width(min: 95, ideal: 120, max: 170)
 
             TableColumn("On") { entry in
+                let isAppMenu = isAppMenuEntry(entry)
                 Toggle("", isOn: Binding(
                     get: { entry.isEnabled },
                     set: { newValue in toggleEnabled(entry, to: newValue) }
                 ))
                 .labelsHidden()
                 .accessibilityLabel("Enable \(entry.title)")
+                .accessibilityHint(isAppMenu ? "App menu shortcuts are always enabled while defined" : "")
                 .disabled(isToggleDisabled(for: entry))
+                .help(isAppMenu ? "App menu shortcuts are always enabled while defined" : "")
             }
             .width(44)
         }
@@ -386,9 +393,13 @@ struct MainView: View {
         }
     }
 
-    private func isToggleDisabled(for entry: ShortcutEntry) -> Bool {
+    private func isAppMenuEntry(_ entry: ShortcutEntry) -> Bool {
         if case .appMenu = entry.source { return true }
-        return entry.isReadOnly
+        return false
+    }
+
+    private func isToggleDisabled(for entry: ShortcutEntry) -> Bool {
+        isAppMenuEntry(entry) || entry.isReadOnly
     }
 
     private func toggleEnabled(_ entry: ShortcutEntry, to value: Bool) {

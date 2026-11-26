@@ -24,7 +24,8 @@ struct NewCustomHotkeySheet: View {
             CustomHotkeyFormFields(
                 hotkey: $draft,
                 excludingEntryID: nil,
-                shortcutsList: shortcutsList
+                shortcutsList: shortcutsList,
+                autoFocusPrimaryField: true
             )
 
             if let errorMessage {

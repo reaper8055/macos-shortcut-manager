@@ -1,6 +1,14 @@
 import AppKit
 import SwiftUI
 
+private final class CheatSheetPanel: NSPanel {
+    var allowKeyWindow = false
+
+    override var canBecomeKey: Bool {
+        allowKeyWindow
+    }
+}
+
 /// Displays a floating translucent cheat-sheet overlay of the frontmost app's menu shortcuts
 /// when the user holds ⌘ alone for a configurable duration.
 @MainActor
@@ -17,7 +25,7 @@ final class CheatSheetController {
     private var holdTask: Task<Void, Never>?
     private var axScanTask: Task<[MenuItemInfo], Never>?
     private var holdGeneration: UInt64 = 0
-    private var panel: NSPanel?
+    private var panel: CheatSheetPanel?
     private let userDefaults: UserDefaults
     private var isRecordingProvider: @MainActor () -> Bool = { false }
     private(set) var isShowing = false
@@ -38,6 +46,11 @@ final class CheatSheetController {
 
     static func normalizedModifierFlags(_ rawFlags: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {
         rawFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+    }
+
+    static func shouldDismissOnLocalMouseDown(screenPoint: NSPoint, panelFrame: NSRect?) -> Bool {
+        guard let panelFrame else { return true }
+        return !panelFrame.contains(screenPoint)
     }
 
     static func centeredPanelFrame(size: NSSize, in visibleFrame: NSRect) -> NSRect {
@@ -95,7 +108,10 @@ final class CheatSheetController {
             return event
         }
         localMouseDownMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-            self?.cancelOrDismiss()
+            guard let self else { return event }
+            if Self.shouldDismissOnLocalMouseDown(screenPoint: NSEvent.mouseLocation, panelFrame: self.panel?.frame) {
+                self.cancelOrDismiss()
+            }
             return event
         }
     }
@@ -227,11 +243,11 @@ final class CheatSheetController {
         let hosting = NSHostingView(rootView: content)
         let size = NSSize(width: 820, height: 520)
 
-        let p: NSPanel
+        let p: CheatSheetPanel
         if let existing = panel {
             p = existing
         } else {
-            p = NSPanel(
+            p = CheatSheetPanel(
                 contentRect: NSRect(origin: .zero, size: size),
                 styleMask: [.nonactivatingPanel, .hudWindow, .utilityWindow, .titled, .fullSizeContentView],
                 backing: .buffered,
@@ -263,6 +279,7 @@ final class CheatSheetController {
             panel = p
         }
 
+        p.allowKeyWindow = isPreview
         p.contentView = hosting
         let mouseLocation = NSEvent.mouseLocation
         let targetScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) })
@@ -271,7 +288,11 @@ final class CheatSheetController {
         if let screen = targetScreen {
             p.setFrame(Self.centeredPanelFrame(size: size, in: screen.visibleFrame), display: true)
         }
-        p.orderFrontRegardless()
+        if isPreview {
+            p.makeKeyAndOrderFront(nil)
+        } else {
+            p.orderFrontRegardless()
+        }
         isShowing = true
     }
 }

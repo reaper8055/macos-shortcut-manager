@@ -43,9 +43,17 @@ struct SidebarView: View {
                 }
                 .accessibilityIdentifier("sidebar.all")
                 NavigationLink(value: SidebarItem.conflicts) {
-                    Label("Conflicts", systemImage: "exclamationmark.triangle")
-                        .badge(store.conflictGroups.count)
-                        .foregroundStyle(store.conflictGroups.isEmpty ? Color.primary : Color.orange)
+                    Label {
+                        Text("Conflicts")
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(
+                                store.conflictGroups.isEmpty || ui.sidebar == .conflicts
+                                    ? AnyShapeStyle(.primary)
+                                    : AnyShapeStyle(.orange)
+                            )
+                    }
+                    .badge(store.conflictGroups.count)
                 }
                 .accessibilityIdentifier("sidebar.conflicts")
                 NavigationLink(value: SidebarItem.custom) {
@@ -60,10 +68,12 @@ struct SidebarView: View {
                     Label("All System", systemImage: "apple.logo")
                         .badge(store.systemEntries.count)
                 }
+                .accessibilityIdentifier("sidebar.systemAll")
                 ForEach(store.systemCategories, id: \.self) { category in
                     NavigationLink(value: SidebarItem.systemCategory(category)) {
                         Label(category, systemImage: SidebarItem.icon(forSystemCategory: category))
                     }
+                    .accessibilityIdentifier("sidebar.system.\(category)")
                 }
             }
 
@@ -72,10 +82,12 @@ struct SidebarView: View {
                     Label("All Apps", systemImage: "menubar.rectangle")
                         .badge(store.appMenuEntries.count)
                 }
+                .accessibilityIdentifier("sidebar.appMenusAll")
                 ForEach(store.appMenuDomains, id: \.domain) { item in
                     NavigationLink(value: SidebarItem.appMenuDomain(item.domain)) {
                         Label(item.name, systemImage: item.domain == PreferenceDomains.global ? "globe" : "app")
                     }
+                    .accessibilityIdentifier("sidebar.appMenu.\(item.domain)")
                 }
             }
         }
