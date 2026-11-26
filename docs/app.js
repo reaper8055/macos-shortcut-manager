@@ -60,6 +60,8 @@
   });
 
   // 2. Icon Variant Preview Switcher
+  const favicon = document.querySelector('link[rel="icon"]');
+
   document.querySelectorAll("[data-icon-variant]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const v = ICONS[btn.getAttribute("data-icon-variant")] || ICONS.A;
@@ -68,7 +70,12 @@
         b.classList.toggle("active", active);
         b.setAttribute("aria-pressed", String(active));
       });
-      document.querySelectorAll("[data-app-icon]").forEach((img) => { img.src = v.app; });
+      document.querySelectorAll("[data-app-icon]").forEach((img) => {
+        img.src = v.app;
+      });
+      if (favicon) {
+        favicon.href = v.app;
+      }
     });
   });
 })();

@@ -8,10 +8,31 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-brand">
+        <img
+          class="topbar-icon"
+          data-app-icon
+          src="assets/AppIconA.png"
+          alt=""
+          width="24"
+          height="24"
+        />
+        <span class="topbar-wordmark">Shortcut Manager</span>
+      </div>
+      <nav class="topbar-nav" aria-label="Sections">
+        <a href="#views">Overview</a>
+        <a href="#details">Features</a>
+        <a href="#icons">Icons</a>
+      </nav>
+    </div>
+  </header>
+
   <main class="page">
 
     <!-- ======================================================================
-         Hero Section
+         Editorial Hero
          ====================================================================== -->
     <header class="hero">
       <img
@@ -19,197 +40,211 @@
         data-app-icon
         src="assets/AppIconA.png"
         alt="Shortcut Manager App Icon"
+        width="76"
+        height="76"
       />
       <h1>Shortcut Manager</h1>
       <p class="hero-tagline">
         Inspect, search, and customize every macOS keyboard shortcut in one native window.
       </p>
-      <div class="meta-badges">
-        <span class="meta-badge">macOS 14+</span>
-        <span class="meta-badge">Native SwiftUI</span>
-        <span class="meta-badge">Zero Dependencies</span>
-        <span class="meta-badge">No Startup TCC Prompts</span>
-      </div>
+      <p class="hero-specs">
+        macOS 14+ &middot; Native SwiftUI &middot; Zero Dependencies &middot; No Startup TCC Prompts
+      </p>
     </header>
 
     <!-- ======================================================================
-         Real App Screenshot Switcher
+         App Screenshot Showcase
          ====================================================================== -->
-    <nav class="showcase-nav" aria-label="App Screenshots">
-      <div class="view-tabs" role="tablist">
-        <button class="view-tab active" id="tab-main" data-tab="main" role="tab" aria-selected="true" aria-controls="pane-main" tabindex="0">Main Window</button>
-        <button class="view-tab" id="tab-conflicts" data-tab="conflicts" role="tab" aria-selected="false" aria-controls="pane-conflicts" tabindex="-1">Conflict Detection</button>
-        <button class="view-tab" id="tab-cheatsheet" data-tab="cheatsheet" role="tab" aria-selected="false" aria-controls="pane-cheatsheet" tabindex="-1">Hold-⌘ Cheat Sheet</button>
-        <button class="view-tab" id="tab-menubar" data-tab="menubar" role="tab" aria-selected="false" aria-controls="pane-menubar" tabindex="-1">Menu Bar Popover</button>
-      </div>
-    </nav>
-
-    <section class="showcase-stage">
-
-      <!-- 1. Main Window -->
-      <div class="preview-pane active" id="pane-main" data-pane="main" role="tabpanel" aria-labelledby="tab-main">
-        <div class="screenshot-frame">
-          <img
-            class="screenshot-img"
-            src="assets/screenshots/main-window.png"
-            alt="Shortcut Manager Main Window showing System Shortcuts, Modified badge, and Inspector"
-          />
+    <section id="views" class="showcase" aria-label="App Overview">
+      <nav class="showcase-nav" aria-label="App Screenshots">
+        <div class="view-tabs" role="tablist">
+          <button class="view-tab active" id="tab-main" data-tab="main" role="tab" aria-selected="true" aria-controls="pane-main" tabindex="0">Main Window</button>
+          <button class="view-tab" id="tab-conflicts" data-tab="conflicts" role="tab" aria-selected="false" aria-controls="pane-conflicts" tabindex="-1">Conflict Detection</button>
+          <button class="view-tab" id="tab-cheatsheet" data-tab="cheatsheet" role="tab" aria-selected="false" aria-controls="pane-cheatsheet" tabindex="-1">Hold-⌘ Cheat Sheet</button>
+          <button class="view-tab" id="tab-menubar" data-tab="menubar" role="tab" aria-selected="false" aria-controls="pane-menubar" tabindex="-1">Menu Bar Popover</button>
         </div>
-        <p class="preview-caption">
-          3-pane <code>NavigationSplitView</code> showing system shortcuts, <strong>Modified</strong> badges, and one-click reset to Apple’s factory default.
-        </p>
-      </div>
+      </nav>
 
-      <!-- 2. Conflict Detection -->
-      <div class="preview-pane" id="pane-conflicts" data-pane="conflicts" role="tabpanel" aria-labelledby="tab-conflicts">
-        <div class="screenshot-frame">
-          <img
-            class="screenshot-img"
-            src="assets/screenshots/conflicts-view.png"
-            alt="Shortcut Manager Conflict Detection View showing overlapping ⌘Space shortcuts"
-          />
+      <section class="showcase-stage">
+
+        <!-- 1. Main Window -->
+        <div class="preview-pane active" id="pane-main" data-pane="main" role="tabpanel" aria-labelledby="tab-main">
+          <p class="preview-caption">
+            3-pane <code>NavigationSplitView</code> showing system shortcuts, <strong>Modified</strong> badges, and one-click reset to Apple’s factory default.
+          </p>
+          <div class="stage-canvas">
+            <div class="screenshot-frame frame-main">
+              <img
+                class="screenshot-img"
+                src="assets/screenshots/main-window.png"
+                alt="Shortcut Manager Main Window showing System Shortcuts, Modified badge, and Inspector"
+              />
+            </div>
+          </div>
         </div>
-        <p class="preview-caption">
-          Automatic cross-source conflict detection across System shortcuts, Global menu shortcuts, Per-App menus, and Custom Hotkeys.
-        </p>
-      </div>
 
-      <!-- 3. Hold-⌘ Cheat Sheet HUD -->
-      <div class="preview-pane" id="pane-cheatsheet" data-pane="cheatsheet" role="tabpanel" aria-labelledby="tab-cheatsheet">
-        <div class="screenshot-frame compact">
-          <img
-            class="screenshot-img hud-size"
-            src="assets/screenshots/cheatsheet-hud.png"
-            alt="Hold-⌘ Cheat Sheet floating overlay showing Safari menu shortcuts"
-          />
+        <!-- 2. Conflict Detection -->
+        <div class="preview-pane" id="pane-conflicts" data-pane="conflicts" role="tabpanel" aria-labelledby="tab-conflicts">
+          <p class="preview-caption">
+            Automatic cross-source conflict detection across System shortcuts, Global menu shortcuts, Per-App menus, and Custom Hotkeys.
+          </p>
+          <div class="stage-canvas">
+            <div class="screenshot-frame frame-conflicts">
+              <img
+                class="screenshot-img"
+                src="assets/screenshots/conflicts-view.png"
+                alt="Shortcut Manager Conflict Detection View showing overlapping ⌘Space shortcuts"
+              />
+            </div>
+          </div>
         </div>
-        <p class="preview-caption">
-          Hold <kbd>⌘</kbd> for 1 second in any application to display a floating translucent overlay of its menu bar shortcuts.
-        </p>
-      </div>
 
-      <!-- 4. Menu Bar Popover -->
-      <div class="preview-pane" id="pane-menubar" data-pane="menubar" role="tabpanel" aria-labelledby="tab-menubar">
-        <div class="screenshot-frame compact">
-          <img
-            class="screenshot-img popover-size"
-            src="assets/screenshots/menubar-popover.png"
-            alt="Shortcut Manager Menu Bar Popover with quick search and custom hotkeys"
-          />
+        <!-- 3. Hold-⌘ Cheat Sheet HUD -->
+        <div class="preview-pane" id="pane-cheatsheet" data-pane="cheatsheet" role="tabpanel" aria-labelledby="tab-cheatsheet">
+          <p class="preview-caption">
+            Hold <kbd>⌘</kbd> for 1 second in any application to display a floating translucent overlay of its menu bar shortcuts.
+          </p>
+          <div class="stage-canvas">
+            <div class="screenshot-frame frame-hud">
+              <img
+                class="screenshot-img"
+                src="assets/screenshots/cheatsheet-hud.png"
+                alt="Hold-⌘ Cheat Sheet floating overlay showing Safari menu shortcuts"
+              />
+            </div>
+          </div>
         </div>
-        <p class="preview-caption">
-          Always-available Menu Bar popover for quick-searching shortcuts, triggering custom hotkeys, or pausing global hotkeys.
-        </p>
-      </div>
 
+        <!-- 4. Menu Bar Popover -->
+        <div class="preview-pane" id="pane-menubar" data-pane="menubar" role="tabpanel" aria-labelledby="tab-menubar">
+          <p class="preview-caption">
+            Stays quietly in the menu bar — hiding the Dock icon when the main window closes — while keeping search, custom hotkeys, and pause one click away.
+          </p>
+          <div class="stage-canvas">
+            <div class="screenshot-frame frame-menubar">
+              <img
+                class="screenshot-img"
+                src="assets/screenshots/menubar-popover.png"
+                alt="Shortcut Manager Menu Bar Popover with quick search and custom hotkeys"
+              />
+            </div>
+          </div>
+        </div>
+
+      </section>
     </section>
 
     <!-- ======================================================================
-         Small Details in Action (Real UI Close-Ups)
+         Alternating Editorial Feature Rows
          ====================================================================== -->
-    <section>
-      <div class="details-header">
-        <h2>Small Details in Action</h2>
-        <p>Every view is built with native AppKit, SwiftUI, and Carbon APIs.</p>
-      </div>
+    <section id="details" class="features" aria-labelledby="features-heading">
+      <header class="section-intro">
+        <h2 id="features-heading">Built like a macOS utility</h2>
+        <p>Every view is crafted with native AppKit, SwiftUI, and Carbon APIs.</p>
+      </header>
 
-      <div class="details-grid">
-
-        <!-- Detail 1: Custom Global Hotkeys -->
-        <article class="detail-card">
-          <div class="detail-shot-wrap">
+      <!-- Row 1: Copy Left, Media Right -->
+      <article class="feature-row">
+        <div class="feature-copy">
+          <p class="feature-eyebrow">Global Hotkeys</p>
+          <h3>Zero-permission global hotkeys</h3>
+          <p>
+            Powered by Carbon’s <code>RegisterEventHotKey</code> to launch apps, open URLs, or run <code>/bin/zsh</code> scripts, AppleScripts, and Apple Shortcuts without Accessibility or Input Monitoring prompts.
+          </p>
+        </div>
+        <div class="feature-media">
+          <div class="feature-frame frame-hotkey">
             <img
               src="assets/screenshots/detail-custom-hotkey.png"
               alt="Custom Global Hotkey Inspector running a zsh shell script"
             />
           </div>
-          <h3>Zero-Permission Global Hotkeys</h3>
-          <p>
-            Uses Carbon’s <code>RegisterEventHotKey</code> to launch apps, open URLs, or run <code>/bin/zsh</code> scripts, AppleScripts, and Apple Shortcuts without requiring Accessibility or Input Monitoring permissions.
-          </p>
-        </article>
+        </div>
+      </article>
 
-        <!-- Detail 2: Profile Import Diff & Script Guard -->
-        <article class="detail-card">
-          <div class="detail-shot-wrap">
+      <!-- Row 2: Media Left, Copy Right on desktop -->
+      <article class="feature-row feature-row--reverse">
+        <div class="feature-copy">
+          <p class="feature-eyebrow">Portable Profiles</p>
+          <h3>Portable profiles with Script Guard</h3>
+          <p>
+            Export and import JSON profiles with a complete before/after diff preview. Script Guard automatically defaults imported shell and AppleScript actions to disabled until you review them.
+          </p>
+        </div>
+        <div class="feature-media">
+          <div class="feature-frame frame-profile">
             <img
               src="assets/screenshots/profile-import-diff.png"
               alt="Import Profile Preview showing diff table and script safety toggle"
             />
           </div>
-          <h3>Portable Profiles with Script Guard</h3>
-          <p>
-            Export and import portable JSON profiles with a full before/after diff preview. Profiles containing shell or AppleScript actions automatically default to importing disabled until reviewed.
-          </p>
-        </article>
+        </div>
+      </article>
 
-        <!-- Detail 3: Settings & Selectable Icon Variants -->
-        <article class="detail-card">
-          <div class="detail-shot-wrap">
+      <!-- Row 3: Copy Left, Media Right -->
+      <article id="icons" class="feature-row">
+        <div class="feature-copy">
+          <p class="feature-eyebrow">Appearance</p>
+          <h3>Matched Dock &amp; Menu Bar icons</h3>
+          <p>
+            Choose between <strong>Indigo Key</strong>, <strong>Silver Key</strong>, and <strong>Tactile 3D</strong> in Settings — updating both the Dock icon and the template Menu Bar icon together.
+          </p>
+          <div class="icon-picker" role="group" aria-label="Preview App Icon">
+            <button class="icon-option-btn active" data-icon-variant="A" aria-pressed="true" type="button">
+              <span class="icon-pair">
+                <img class="app" src="assets/AppIconA.png" alt="" width="36" height="36" />
+                <img class="bar" src="assets/MenuBarIconA.png" alt="" width="14" height="14" />
+              </span>
+              <span>Indigo Key</span>
+            </button>
+            <button class="icon-option-btn" data-icon-variant="B" aria-pressed="false" type="button">
+              <span class="icon-pair">
+                <img class="app" src="assets/AppIconB.png" alt="" width="36" height="36" />
+                <img class="bar" src="assets/MenuBarIconB.png" alt="" width="14" height="14" />
+              </span>
+              <span>Silver Key</span>
+            </button>
+            <button class="icon-option-btn" data-icon-variant="C" aria-pressed="false" type="button">
+              <span class="icon-pair">
+                <img class="app" src="assets/AppIconC.png" alt="" width="36" height="36" />
+                <img class="bar" src="assets/MenuBarIconC.png" alt="" width="14" height="14" />
+              </span>
+              <span>Tactile 3D</span>
+            </button>
+          </div>
+        </div>
+        <div class="feature-media">
+          <div class="feature-frame frame-settings">
             <img
               src="assets/screenshots/settings-icons.png"
               alt="Settings window showing Indigo Key, Silver Key, and Tactile 3D icon options"
             />
           </div>
-          <h3>Matched Dock &amp; Menu Bar Icons</h3>
-          <p>
-            Choose between <strong>Indigo Key</strong>, <strong>Silver Key</strong>, and <strong>Tactile 3D</strong> in Settings — updating both the Dock icon and the template Menu Bar icon simultaneously:
-          </p>
-          <div class="icon-picker-mini" role="group" aria-label="Preview Hero App Icon">
-            <button class="icon-option-btn active" data-icon-variant="A" aria-pressed="true">
-              <img class="app" src="assets/AppIconA.png" alt="Indigo Key" />
-              <img class="bar" src="assets/MenuBarIconA.png" alt="" />
-              <span>Indigo Key</span>
-            </button>
-            <button class="icon-option-btn" data-icon-variant="B" aria-pressed="false">
-              <img class="app" src="assets/AppIconB.png" alt="Silver Key" />
-              <img class="bar" src="assets/MenuBarIconB.png" alt="" />
-              <span>Silver Key</span>
-            </button>
-            <button class="icon-option-btn" data-icon-variant="C" aria-pressed="false">
-              <img class="app" src="assets/AppIconC.png" alt="Tactile 3D" />
-              <img class="bar" src="assets/MenuBarIconC.png" alt="" />
-              <span>Tactile 3D</span>
-            </button>
-          </div>
-        </article>
+        </div>
+      </article>
+    </section>
 
-        <!-- Detail 4: Menu Bar & Quick Search -->
-        <article class="detail-card">
-          <div class="detail-shot-wrap detail-shot-wrap--centered">
-            <img
-              src="assets/screenshots/menubar-popover.png"
-              alt="Menu Bar Popover close-up"
-            />
-          </div>
-          <h3>Lightweight Menu Bar Companion</h3>
-          <p>
-            Close the main window and Shortcut Manager stays quietly in the status bar — hiding its Dock icon automatically while keeping search and custom hotkeys one click away.
-          </p>
-        </article>
-
+    <!-- ======================================================================
+         Borderless 3-Column Principles Strip
+         ====================================================================== -->
+    <section class="principles" aria-label="Design Principles">
+      <div class="principle">
+        <h4>Nested App Menu Paths</h4>
+        <p>
+          Bind deep submenu items like <code>File&gt;Export&gt;PDF…</code> or pick them directly from a running app’s live menu bar via Accessibility.
+        </p>
       </div>
-
-      <!-- 3 Concise Architectural Highlights -->
-      <div class="highlights-row">
-        <div class="highlight-box">
-          <h4>Nested App Menu Paths</h4>
-          <p>
-            Bind deep submenu items like <code>File&gt;Export&gt;PDF…</code> or pick them directly from a running app’s live menu bar via Accessibility.
-          </p>
-        </div>
-        <div class="highlight-box">
-          <h4>Automatic Safety Backups</h4>
-          <p>
-            Automatically snapshots <code>com.apple.symbolichotkeys</code> and all <code>NSUserKeyEquivalents</code> domains before making its first change.
-          </p>
-        </div>
-        <div class="highlight-box">
-          <h4>No Startup Permission Popups</h4>
-          <p>
-            Reads only registered custom-menu domains in <code>com.apple.universalaccess</code>, avoiding TCC-protected media containers like Apple Music on launch.
-          </p>
-        </div>
+      <div class="principle">
+        <h4>Automatic Safety Backups</h4>
+        <p>
+          Automatically snapshots <code>com.apple.symbolichotkeys</code> and all <code>NSUserKeyEquivalents</code> domains before making its first change.
+        </p>
+      </div>
+      <div class="principle">
+        <h4>No Startup Permission Popups</h4>
+        <p>
+          Reads only registered custom-menu domains in <code>com.apple.universalaccess</code>, avoiding TCC-protected media containers like Apple Music on launch.
+        </p>
       </div>
     </section>
 
@@ -217,9 +252,8 @@
          Minimal Footer
          ====================================================================== -->
     <footer class="footer">
-      <div>
-        Build and run with Xcode: <code>make run</code> • Regenerate screenshots in <code>docs/assets/screenshots/</code>: <code>make screenshots</code>
-      </div>
+      <div>Build and run with Xcode: <code>make run</code></div>
+      <div>Regenerate screenshots in <code>docs/assets/screenshots/</code>: <code>make screenshots</code></div>
     </footer>
 
   </main>

@@ -120,6 +120,20 @@ test("3. Site uses real screenshots, ARIA tab roles with roving tabindex, focus-
 
   assert.ok(css.includes(".view-tab:focus-visible"), "styles.css should define :focus-visible style for .view-tab");
   assert.ok(css.includes(".icon-option-btn:focus-visible"), "styles.css should define :focus-visible style for .icon-option-btn");
+  assert.ok(css.includes("prefers-reduced-motion"), "styles.css should respect prefers-reduced-motion");
+
+  const screenshots = [
+    "assets/screenshots/main-window.png",
+    "assets/screenshots/conflicts-view.png",
+    "assets/screenshots/cheatsheet-hud.png",
+    "assets/screenshots/menubar-popover.png",
+    "assets/screenshots/detail-custom-hotkey.png",
+    "assets/screenshots/profile-import-diff.png",
+    "assets/screenshots/settings-icons.png",
+  ];
+  for (const shot of screenshots) {
+    assert.ok(html.includes(shot), `index.html should reference ${shot}`);
+  }
 });
 
 test("3b. nextTabIndex computes roving tab targets and handles bounds", () => {
