@@ -14,6 +14,7 @@ struct CheatSheetSettingsTab: View {
                 Text("Hold the Command (⌘) key by itself in any application to see an overlay of its menu shortcuts. Requires Accessibility permission for other apps.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Section("Preview") {
@@ -24,6 +25,7 @@ struct CheatSheetSettingsTab: View {
                         Text("Displays Shortcut Manager's menu shortcuts in the centered HUD overlay.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
                     Button {

@@ -16,44 +16,48 @@ struct CustomHotkeyDetailView: View {
     private var current: CustomHotkey? { store.customHotkey(id: hotkeyID) }
 
     var body: some View {
-        ScrollView {
+        Group {
             if let current {
-                VStack(alignment: .leading, spacing: 20) {
-                    HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label("Custom Global Hotkey", systemImage: "bolt.fill")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text(current.name.isEmpty ? "Untitled Hotkey" : current.name)
-                                .font(.title2.bold())
-                            Text(current.action.summary)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Label("Custom Global Hotkey", systemImage: "bolt.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Text(current.name.isEmpty ? "Untitled Hotkey" : current.name)
+                                    .font(.title2.bold())
+                                Text(current.action.summary)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button(role: .destructive) {
+                                confirmDelete = true
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
                         }
-                        Spacer()
-                        Button(role: .destructive) {
-                            confirmDelete = true
-                        } label: {
-                            Label("Delete", systemImage: "trash")
+
+                        if hasExternalUpdate {
+                            StatusBanner(
+                                severity: .warning,
+                                message: "This hotkey was updated externally. Reload to discard your unsaved edits.",
+                                systemImage: "arrow.triangle.2.circlepath",
+                                tintText: true,
+                                actionTitle: "Reload",
+                                action: sync
+                            )
+                        }
+
+                        if let regError = store.hotkeyErrors[hotkeyID] {
+                            Label(regError, systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.red)
+                                .font(.callout)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-
-                    if hasExternalUpdate {
-                        StatusBanner(
-                            severity: .warning,
-                            message: "This hotkey was updated externally. Reload to discard your unsaved edits.",
-                            systemImage: "arrow.triangle.2.circlepath",
-                            tintText: true,
-                            actionTitle: "Reload",
-                            action: sync
-                        )
-                    }
-
-                    if let regError = store.hotkeyErrors[hotkeyID] {
-                        Label(regError, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                            .font(.callout)
-                    }
+                    .padding(20)
 
                     Divider()
 
@@ -61,50 +65,52 @@ struct CustomHotkeyDetailView: View {
                         hotkey: $draft,
                         excludingEntryID: ShortcutEntry.id(forCustom: hotkeyID),
                         shortcutsList: shortcutsList
-                    )
+                    ) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 12) {
+                                Button("Save Changes") {
+                                    do {
+                                        try store.updateCustomHotkey(draft)
+                                        lastSynced = draft
+                                        hasExternalUpdate = false
+                                    } catch {
+                                        presentedError = PresentableError(error)
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(!draft.isValidForSave)
 
-                    HStack(spacing: 12) {
-                        Button("Save Changes") {
-                            do {
-                                try store.updateCustomHotkey(draft)
-                                lastSynced = draft
-                                hasExternalUpdate = false
-                            } catch {
-                                presentedError = PresentableError(error)
+                                Button {
+                                    cancelTestTask()
+                                    isTesting = true
+                                    let action = draft.action
+                                    let targetID = hotkeyID
+                                    testTask = Task {
+                                        await store.run(action, hotkeyID: targetID)
+                                        guard !Task.isCancelled else { return }
+                                        isTesting = false
+                                        testTask = nil
+                                    }
+                                } label: {
+                                    Label(isTesting ? "Running…" : "Test Action", systemImage: "play.fill")
+                                }
+                                .disabled(isTesting || !draft.action.isValidForSave)
                             }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!draft.isValidForSave)
 
-                        Button {
-                            cancelTestTask()
-                            isTesting = true
-                            let action = draft.action
-                            let targetID = hotkeyID
-                            testTask = Task {
-                                await store.run(action, hotkeyID: targetID)
-                                guard !Task.isCancelled else { return }
-                                isTesting = false
-                                testTask = nil
+                            if let feedback = store.lastActionFeedback,
+                               feedback.hotkeyID == nil || feedback.hotkeyID == hotkeyID {
+                                Label(
+                                    feedback.message,
+                                    systemImage: feedback.isError ? "xmark.circle.fill" : "checkmark.circle.fill"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(feedback.isError ? .red : .secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                        } label: {
-                            Label(isTesting ? "Running…" : "Test Action", systemImage: "play.fill")
-                        }
-                        .disabled(isTesting || !draft.action.isValidForSave)
-
-                        if let feedback = store.lastActionFeedback,
-                           feedback.hotkeyID == nil || feedback.hotkeyID == hotkeyID {
-                            Label(
-                                feedback.message,
-                                systemImage: feedback.isError ? "xmark.circle.fill" : "checkmark.circle.fill"
-                            )
-                            .font(.caption)
-                            .foregroundStyle(feedback.isError ? .red : .secondary)
-                            .lineLimit(2)
                         }
                     }
                 }
-                .padding(20)
                 .destructiveConfirmation(
                     "Delete Custom Hotkey?",
                     isPresented: $confirmDelete,

@@ -62,10 +62,12 @@ struct ShortcutManagerApp: App {
     var body: some Scene {
         Window("Shortcut Manager", id: "main") {
             MainView()
+                .frame(minWidth: 1080, minHeight: 560)
                 .environment(store)
                 .environment(ui)
         }
-        .defaultSize(width: 1150, height: 720)
+        .defaultSize(width: 1220, height: 740)
+        .windowResizability(.contentMinSize)
         .presentedByDefaultIfSupported()
         .commands {
             ShortcutCommands(store: store, ui: ui)
@@ -108,6 +110,12 @@ private struct ShortcutCommands: Commands {
     }
 
     var body: some Commands {
+        let open = openWindow
+        let _ = Task { @MainActor in
+            if AppDelegate.openMainWindowAction == nil {
+                AppDelegate.registerOpenMainWindowAction { open(id: "main") }
+            }
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Custom Hotkey…") {
                 ensureMainWindow()

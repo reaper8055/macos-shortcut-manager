@@ -22,7 +22,7 @@ struct MainView: View {
 
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView()
-                .navigationSplitViewColumnWidth(min: 210, ideal: 240)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 280)
         } content: {
             VStack(spacing: 0) {
                 if let backgroundError = store.backgroundError {
@@ -57,10 +57,10 @@ struct MainView: View {
                     entriesTableView(entries: entries)
                 }
             }
-            .navigationSplitViewColumnWidth(min: 440, ideal: 560)
+            .navigationSplitViewColumnWidth(min: 520, ideal: 580)
         } detail: {
             detailPane
-                .navigationSplitViewColumnWidth(min: 340, ideal: 400)
+                .navigationSplitViewColumnWidth(min: 360, ideal: 400)
         }
         .searchable(text: $ui.searchText, prompt: "Search by name, category, or symbols…")
         .toolbar {
@@ -112,6 +112,7 @@ struct MainView: View {
             AppDelegate.registerOpenMainWindowAction { openWindow(id: "main") }
         }
         .errorAlert($presentedError)
+        .frame(minWidth: 1080, minHeight: 560)
     }
 
     // MARK: Subviews
@@ -164,29 +165,34 @@ struct MainView: View {
                     }
                 }
             }
-            .width(min: 115, ideal: 145, max: 190)
+            .width(min: 105, ideal: 130, max: 170)
 
             TableColumn("Name") { entry in
                 HStack(spacing: 6) {
                     Text(entry.title)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(1)
                     if entry.isCustomized, case .system = entry.source {
                         Text("Modified")
                             .font(.caption2)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
                             .background(Color.accentColor.opacity(0.15), in: Capsule())
+                            .fixedSize()
                     }
                 }
             }
+            .width(min: 180, ideal: 230)
 
             TableColumn("Source") { entry in
                 Text(entry.source.kindName)
                     .foregroundStyle(.secondary)
             }
-            .width(80)
+            .width(min: 62, ideal: 72, max: 90)
 
             TableColumn("Category", value: \.category)
-                .width(min: 110, ideal: 140, max: 200)
+                .width(min: 95, ideal: 120, max: 170)
 
             TableColumn("On") { entry in
                 Toggle("", isOn: Binding(
@@ -197,7 +203,7 @@ struct MainView: View {
                 .accessibilityLabel("Enable \(entry.title)")
                 .disabled(isToggleDisabled(for: entry))
             }
-            .width(48)
+            .width(44)
         }
     }
 
@@ -302,6 +308,6 @@ private final class FilteredEntriesCache {
     MainView()
         .environment(PreviewFixtures.makeStore())
         .environment(UIState())
-        .frame(width: 1000, height: 640)
+        .frame(width: 1220, height: 740)
 }
 #endif

@@ -14,95 +14,97 @@ struct SystemShortcutDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label("System Shortcut", systemImage: "apple.logo")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(entry.title)
-                            .font(.title2.bold())
-                        Text(entry.category)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if let systemID {
-                        Text("ID #\(systemID)")
-                            .font(.caption.monospaced())
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(.quaternary, in: Capsule())
-                    }
-                }
-
-                Divider()
-
-                if entry.isReadOnly {
-                    Label("This shortcut uses a system-specific format that cannot be edited here.",
-                          systemImage: "lock.fill")
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("System Shortcut", systemImage: "apple.logo")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                } else if let id = systemID {
-                    Form {
-                        Toggle("Enabled", isOn: Binding(
-                            get: { isEnabled },
-                            set: { newValue in
-                                guard newValue != isEnabled else { return }
-                                isEnabled = newValue
-                                do {
-                                    try store.setSystemEnabled(id: id, enabled: newValue)
-                                } catch {
-                                    syncFromEntry()
-                                    presentedError = PresentableError(error)
-                                }
-                            }
-                        ))
-
-                        LabeledContent("Key Combination") {
-                            ShortcutRecorderView(
-                                combo: $combo,
-                                conflictScope: nil,
-                                excludingEntryID: entry.id,
-                                requireModifier: false
-                            ) { newCombo in
-                                do {
-                                    try store.setSystemShortcut(id: id, combo: newCombo, enabled: isEnabled)
-                                } catch {
-                                    syncFromEntry()
-                                    presentedError = PresentableError(error)
-                                }
-                            }
-                        }
-
-                        if let defaultCombo = entry.defaultCombo {
-                            LabeledContent("macOS Default") {
-                                Text(defaultCombo.displayString)
-                                    .font(.system(.body, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-
-                        if entry.isCustomized {
-                            HStack {
-                                Button("Reset to macOS Default") {
-                                    do {
-                                        try store.resetSystemShortcut(id: id)
-                                    } catch {
-                                        syncFromEntry()
-                                        presentedError = PresentableError(error)
-                                    }
-                                }
-                                Text("Currently customized in com.apple.symbolichotkeys")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .formStyle(.grouped)
+                    Text(entry.title)
+                        .font(.title2.bold())
+                    Text(entry.category)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let systemID {
+                    Text("ID #\(systemID)")
+                        .font(.caption.monospaced())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.quaternary, in: Capsule())
                 }
             }
             .padding(20)
+
+            Divider()
+
+            if entry.isReadOnly {
+                Label("This shortcut uses a system-specific format that cannot be edited here.",
+                      systemImage: "lock.fill")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(20)
+                Spacer(minLength: 0)
+            } else if let id = systemID {
+                Form {
+                    Toggle("Enabled", isOn: Binding(
+                        get: { isEnabled },
+                        set: { newValue in
+                            guard newValue != isEnabled else { return }
+                            isEnabled = newValue
+                            do {
+                                try store.setSystemEnabled(id: id, enabled: newValue)
+                            } catch {
+                                syncFromEntry()
+                                presentedError = PresentableError(error)
+                            }
+                        }
+                    ))
+
+                    LabeledContent("Key Combination") {
+                        ShortcutRecorderView(
+                            combo: $combo,
+                            conflictScope: nil,
+                            excludingEntryID: entry.id,
+                            requireModifier: false
+                        ) { newCombo in
+                            do {
+                                try store.setSystemShortcut(id: id, combo: newCombo, enabled: isEnabled)
+                            } catch {
+                                syncFromEntry()
+                                presentedError = PresentableError(error)
+                            }
+                        }
+                    }
+
+                    if let defaultCombo = entry.defaultCombo {
+                        LabeledContent("macOS Default") {
+                            Text(defaultCombo.displayString)
+                                .font(.system(.body, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if entry.isCustomized {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Button("Reset to macOS Default") {
+                                do {
+                                    try store.resetSystemShortcut(id: id)
+                                } catch {
+                                    syncFromEntry()
+                                    presentedError = PresentableError(error)
+                                }
+                            }
+                            Text("Currently customized in com.apple.symbolichotkeys")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .formStyle(.grouped)
+            }
         }
         .onAppear { syncFromEntry() }
         .onChange(of: entry) { _, _ in syncFromEntry() }

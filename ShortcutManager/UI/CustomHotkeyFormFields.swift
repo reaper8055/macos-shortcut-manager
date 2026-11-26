@@ -1,12 +1,25 @@
 import AppKit
 import SwiftUI
 
-struct CustomHotkeyFormFields: View {
+struct CustomHotkeyFormFields<Footer: View>: View {
     @Environment(ShortcutStore.self) private var store
     @Binding var hotkey: CustomHotkey
     let excludingEntryID: String?
     let shortcutsList: [String]
+    @ViewBuilder let footer: () -> Footer
     @State private var draftValuesByKind: [HotkeyAction.Kind: String] = [:]
+
+    init(
+        hotkey: Binding<CustomHotkey>,
+        excludingEntryID: String?,
+        shortcutsList: [String],
+        @ViewBuilder footer: @escaping () -> Footer = { EmptyView() }
+    ) {
+        self._hotkey = hotkey
+        self.excludingEntryID = excludingEntryID
+        self.shortcutsList = shortcutsList
+        self.footer = footer
+    }
 
     private var actionKindBinding: Binding<HotkeyAction.Kind> {
         Binding(
@@ -79,7 +92,7 @@ struct CustomHotkeyFormFields: View {
 
             case .openURL:
                 LabeledContent("URL or Path") {
-                    HStack {
+                    VStack(alignment: .leading, spacing: 6) {
                         TextField("https://example.com or /Applications/Notes.app", text: $hotkey.action.value)
                             .textFieldStyle(.roundedBorder)
                         Button("Choose File…") {
@@ -94,12 +107,16 @@ struct CustomHotkeyFormFields: View {
                 }
 
             case .shellScript:
-                LabeledContent("Shell Script (/bin/zsh)") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Shell Script (/bin/zsh)")
+                        .font(.callout)
                     MonospacedScriptEditor(text: $hotkey.action.value)
                 }
 
             case .appleScript:
-                LabeledContent("AppleScript") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("AppleScript")
+                        .font(.callout)
                     MonospacedScriptEditor(text: $hotkey.action.value)
                 }
 
@@ -119,6 +136,8 @@ struct CustomHotkeyFormFields: View {
                     }
                 }
             }
+
+            footer()
         }
         .formStyle(.grouped)
         .onAppear {

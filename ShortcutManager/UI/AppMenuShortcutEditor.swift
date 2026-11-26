@@ -38,9 +38,9 @@ struct AppMenuShortcutDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
+        Group {
             if let info = domainAndTitle {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 4) {
                             Label("App Menu Shortcut", systemImage: "menubar.rectangle")
@@ -59,6 +59,7 @@ struct AppMenuShortcutDetailView: View {
                             Label("Delete", systemImage: "trash")
                         }
                     }
+                    .padding(20)
 
                     Divider()
 
@@ -71,22 +72,14 @@ struct AppMenuShortcutDetailView: View {
                         excludingEntryID: entry.id,
                         onPickFromRunningApp: { showMenuPicker = true }
                     ) {
-                        HStack {
-                            Button("Save Changes") {
-                                saveChanges(info: info)
+                        ViewThatFits(in: .horizontal) {
+                            HStack {
+                                saveChangesButton(info: info)
+                                relaunchButton(info: info)
                             }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(!isComboEncodable || parsedMenuTitle.isEmpty)
-
-                            if info.domain != PreferenceDomains.global && AppRelauncher.isRunning(info.domain) {
-                                Button {
-                                    relaunchError = nil
-                                    relaunchRequest = RelaunchRequest(domain: info.domain, appName: entry.category)
-                                } label: {
-                                    Label(isRelaunching ? "Relaunching…" : "Relaunch \(entry.category)",
-                                          systemImage: "arrow.clockwise")
-                                }
-                                .disabled(isRelaunching)
+                            VStack(alignment: .leading, spacing: 8) {
+                                saveChangesButton(info: info)
+                                relaunchButton(info: info)
                             }
                         }
 
@@ -95,7 +88,6 @@ struct AppMenuShortcutDetailView: View {
                         }
                     }
                 }
-                .padding(20)
                 .sheet(isPresented: $showMenuPicker) {
                     RunningAppMenuPickerSheet(bundleID: info.domain) { pickedTitle in
                         (menuTitle, useFullPath) = AppMenuShortcutsProvider.editablePath(pickedTitle)
@@ -136,6 +128,29 @@ struct AppMenuShortcutDetailView: View {
             relaunchRequest = nil
         }
         .errorAlert($presentedError)
+    }
+
+    @ViewBuilder
+    private func saveChangesButton(info: (domain: String, title: String)) -> some View {
+        Button("Save Changes") {
+            saveChanges(info: info)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(!isComboEncodable || parsedMenuTitle.isEmpty)
+    }
+
+    @ViewBuilder
+    private func relaunchButton(info: (domain: String, title: String)) -> some View {
+        if info.domain != PreferenceDomains.global && AppRelauncher.isRunning(info.domain) {
+            Button {
+                relaunchError = nil
+                relaunchRequest = RelaunchRequest(domain: info.domain, appName: entry.category)
+            } label: {
+                Label(isRelaunching ? "Relaunching…" : "Relaunch \(entry.category)",
+                      systemImage: "arrow.clockwise")
+            }
+            .disabled(isRelaunching)
+        }
     }
 
     private func saveChanges(info: (domain: String, title: String)) {
@@ -191,9 +206,12 @@ struct NewAppMenuShortcutSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 0) {
             Text("New App Menu Shortcut")
                 .font(.title3.bold())
+                .padding(20)
+
+            Divider()
 
             AppMenuShortcutFormFields(
                 domain: $selectedDomain,
@@ -209,7 +227,11 @@ struct NewAppMenuShortcutSheet: View {
 
             if let errorMessage {
                 StatusBanner(severity: .error, message: errorMessage, tintText: true)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
             }
+
+            Divider()
 
             SheetFooterButtons(
                 primaryTitle: "Add Shortcut",
@@ -217,9 +239,9 @@ struct NewAppMenuShortcutSheet: View {
                 onCancel: { dismiss() },
                 onPrimary: addShortcut
             )
+            .padding(20)
         }
-        .padding(20)
-        .frame(width: 540)
+        .frame(minWidth: 480, idealWidth: 540, minHeight: 340, idealHeight: 400, maxHeight: 520)
         .onAppear {
             if let initialDomain { selectedDomain = initialDomain }
         }

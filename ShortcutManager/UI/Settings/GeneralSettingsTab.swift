@@ -35,6 +35,7 @@ struct GeneralSettingsTab: View {
                               systemImage: "exclamationmark.triangle.fill")
                             .font(.caption)
                             .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Button("Open Login Items…") {
                             LaunchAtLogin.openLoginItemsSettings()
@@ -46,6 +47,7 @@ struct GeneralSettingsTab: View {
                     Text(launchAtLoginError)
                         .font(.caption)
                         .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Toggle("Show icon in menu bar", isOn: $showMenuBarIcon)

@@ -14,9 +14,12 @@ struct NewCustomHotkeySheet: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 0) {
             Text("New Custom Global Hotkey")
                 .font(.title3.bold())
+                .padding(20)
+
+            Divider()
 
             CustomHotkeyFormFields(
                 hotkey: $draft,
@@ -26,7 +29,11 @@ struct NewCustomHotkeySheet: View {
 
             if let errorMessage {
                 StatusBanner(severity: .error, message: errorMessage, tintText: true)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
             }
+
+            Divider()
 
             SheetFooterButtons(
                 primaryTitle: "Create Hotkey",
@@ -34,9 +41,9 @@ struct NewCustomHotkeySheet: View {
                 onCancel: { dismiss() },
                 onPrimary: createHotkey
             )
+            .padding(20)
         }
-        .padding(20)
-        .frame(width: 560)
+        .frame(minWidth: 500, idealWidth: 560, minHeight: 380, idealHeight: 460, maxHeight: 520)
         .task {
             shortcutsList = await ActionRunner.listShortcuts()
         }

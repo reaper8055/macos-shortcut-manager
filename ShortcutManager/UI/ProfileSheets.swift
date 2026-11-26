@@ -190,7 +190,7 @@ struct ImportProfileSheet: View {
             )
         }
         .padding(20)
-        .frame(width: 780, height: 560)
+        .frame(minWidth: 620, idealWidth: 660, minHeight: 440, idealHeight: 480)
         .interactiveDismissDisabled(isApplying)
         .task(id: fileURL) {
             await loadProfile()

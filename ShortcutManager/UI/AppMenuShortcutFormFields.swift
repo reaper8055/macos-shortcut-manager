@@ -61,16 +61,14 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
 
             LabeledContent("Menu Title") {
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        TextField(useFullPath ? "File>Export>PDF…" : menuTitlePrompt, text: $menuTitle)
-                            .textFieldStyle(.roundedBorder)
-                        if domain != PreferenceDomains.global,
-                           AppRelauncher.isRunning(domain) {
-                            Button(pickerButtonTitle, action: onPickFromRunningApp)
-                        }
-                    }
+                    TextField(useFullPath ? "File>Export>PDF…" : menuTitlePrompt, text: $menuTitle)
+                        .textFieldStyle(.roundedBorder)
                     Toggle("Use nested path separated by '>' (e.g. File>Export…)", isOn: $useFullPath)
                         .font(.caption)
+                    if domain != PreferenceDomains.global,
+                       AppRelauncher.isRunning(domain) {
+                        Button(pickerButtonTitle, action: onPickFromRunningApp)
+                    }
                 }
             }
 

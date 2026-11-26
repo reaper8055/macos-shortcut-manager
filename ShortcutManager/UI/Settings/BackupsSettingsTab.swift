@@ -26,6 +26,7 @@ struct BackupsSettingsTab: View {
                         presentedError = PresentableError(error, title: "Backups Folder")
                     }
                 }
+                .fixedSize()
                 Button("Create Snapshot Now") {
                     do {
                         try store.createBackup(reason: "Manual snapshot")
@@ -34,6 +35,7 @@ struct BackupsSettingsTab: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
+                .fixedSize()
             }
 
             if store.backups.isEmpty {
@@ -56,10 +58,12 @@ struct BackupsSettingsTab: View {
                         Button("Restore…") {
                             confirmRestoreBackup = backup
                         }
+                        .fixedSize()
                     }
                 }
             }
         }
+        .padding(20)
         .destructiveConfirmation(
             "Restore Backup?",
             item: $confirmRestoreBackup,

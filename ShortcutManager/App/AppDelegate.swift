@@ -28,7 +28,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { _ in
+        observers.append(center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { notification in
+            let closingWindowID = (notification.object as AnyObject?).map(ObjectIdentifier.init)
+            MainActor.assumeIsolated {
+                if let closingWindowID,
+                   NSApp.windows.contains(where: {
+                       ObjectIdentifier($0) == closingWindowID && $0.identifier?.rawValue.hasPrefix("main") == true
+                   }) {
+                    AppDelegate.ui?.presentedSheet = nil
+                }
+            }
             // Defer so the closing window is no longer counted as visible.
             DispatchQueue.main.async { MainActor.assumeIsolated { AppDelegate.updateActivationPolicy() } }
         })
@@ -115,7 +124,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Focuses and deminiaturizes the main window if it is already present.
     @discardableResult
     @MainActor static func focusMainWindowIfPresent() -> Bool {
-        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }) else {
+        guard let window = NSApp.windows.first(where: {
+            $0.identifier?.rawValue.hasPrefix("main") == true && ($0.isVisible || $0.isMiniaturized)
+        }) else {
             return false
         }
         if window.isMiniaturized {
@@ -160,7 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                for window in NSApp.windows where window.isMiniaturized && window.identifier?.rawValue.hasPrefix("main") == false {
+                for window in NSApp.windows where window.isMiniaturized && window.identifier?.rawValue.hasPrefix("main") != true {
                     window.deminiaturize(nil)
                 }
                 NSApp.activate()
