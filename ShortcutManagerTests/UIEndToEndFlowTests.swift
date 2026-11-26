@@ -103,7 +103,9 @@ final class UIEndToEndFlowTests: XCTestCase {
     }
 
     private func popUpButtons(in root: NSView?) -> [NSPopUpButton] {
-        allSubviews(in: root).compactMap { $0 as? NSPopUpButton }
+        allSubviews(in: root)
+            .compactMap { $0 as? NSPopUpButton }
+            .filter { !$0.pullsDown }
     }
 
     private func tableScrollHeight(in root: NSView?) -> CGFloat {
@@ -936,5 +938,82 @@ final class UIEndToEndFlowTests: XCTestCase {
         AppDelegate.registerOpenSettingsWindowAction { settingsOpened += 1 }
         AppDelegate.showSettingsWindow()
         XCTAssertEqual(settingsOpened, 1)
+    }
+
+    func testFlow15_BackupManagementInspectorDiffAndDeleteCopy() async throws {
+        let start = Date()
+        let store = makeStore()
+        await store.reloadAll()
+
+        // 1. Trigger initial baseline, manual snapshot, automatic snapshot, and damaged folder
+        try store.setSystemShortcut(id: 64, combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option]), enabled: true)
+        try await store.createBackup(reason: "Manual checkpoint")
+        try store.addCustomHotkey(CustomHotkey(
+            name: "Script Action",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_K), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .shellScript, value: "echo hello\necho world")
+        ))
+        _ = try store.backupManager.createSnapshot(reason: "Before edit", kind: .automatic)
+
+        let damagedDir = store.backupManager.directory.appendingPathComponent("damaged-snapshot", isDirectory: true)
+        try FileManager.default.createDirectory(at: damagedDir, withIntermediateDirectories: true)
+        try Data("bad".utf8).write(to: damagedDir.appendingPathComponent(BackupManager.fileName))
+        store.refreshBackups()
+
+        XCTAssertEqual(store.backups.count, 3)
+        XCTAssertEqual(store.corruptedBackups.count, 1)
+
+        // 2. Host BackupsSettingsTab with all snapshot kinds + Damaged Snapshots section
+        let (backupsWindow, _) = hostInWindow(
+            BackupsSettingsTab(presentedError: .constant(nil))
+                .environment(store),
+            size: NSSize(width: 660, height: 480)
+        )
+        defer { backupsWindow.orderOut(nil) }
+        assertAllPickersValid(in: backupsWindow.contentView, since: start)
+
+        // 3. Host BackupInspectorSheet for automatic snapshot containing multi-line custom hotkey
+        let newestSnapshot = try XCTUnwrap(store.backups.first)
+        let (inspectorWindow, _) = hostInWindow(
+            BackupInspectorSheet(backup: newestSnapshot, onCompare: { _ in }, onRestore: { _ in })
+                .environment(store),
+            size: NSSize(width: 640, height: 480)
+        )
+        defer { inspectorWindow.orderOut(nil) }
+        assertAllPickersValid(in: inspectorWindow.contentView, since: start)
+
+        // 4. Host BackupDiffSheet comparing baseline vs current live and baseline vs newest snapshot
+        let baselineSnapshot = try XCTUnwrap(store.backups.first { $0.kind == .baseline })
+        let (diffWindow, _) = hostInWindow(
+            BackupDiffSheet(initialBaselineID: baselineSnapshot.id, initialTarget: .currentLive)
+                .environment(store),
+            size: NSSize(width: 680, height: 480)
+        )
+        defer { diffWindow.orderOut(nil) }
+        assertAllPickersValid(in: diffWindow.contentView, since: start)
+
+        // 5. Verify escalated delete confirmation copy and restore confirmation message
+        let manualSnapshot = try XCTUnwrap(store.backups.first { $0.kind == .manual })
+        let standardCopy = BackupsSettingsTab.deleteConfirmationCopy(for: manualSnapshot, validBackupCount: 3)
+        XCTAssertEqual(standardCopy.title, "Delete Snapshot?")
+        XCTAssertTrue(standardCopy.message.contains("Manual checkpoint"))
+
+        let baselineOnlyCopy = BackupsSettingsTab.deleteConfirmationCopy(for: baselineSnapshot, validBackupCount: 3)
+        XCTAssertEqual(baselineOnlyCopy.title, "Delete Original Baseline Snapshot?")
+        XCTAssertTrue(baselineOnlyCopy.message.contains("before Shortcut Manager's first change"))
+
+        let lastNonBaselineCopy = BackupsSettingsTab.deleteConfirmationCopy(for: manualSnapshot, validBackupCount: 1)
+        XCTAssertEqual(lastNonBaselineCopy.title, "Delete Last Remaining Snapshot?")
+        XCTAssertTrue(lastNonBaselineCopy.message.contains("No valid backup snapshots will remain"))
+
+        let lastAndBaselineCopy = BackupsSettingsTab.deleteConfirmationCopy(for: baselineSnapshot, validBackupCount: 1)
+        XCTAssertEqual(lastAndBaselineCopy.title, "Delete Last Remaining Snapshot?")
+        XCTAssertTrue(lastAndBaselineCopy.message.contains("No valid backup snapshots will remain"))
+        XCTAssertTrue(lastAndBaselineCopy.message.contains("before Shortcut Manager's first change"))
+
+        let restoreCopy = BackupsSettingsTab.restoreConfirmationMessage(for: baselineSnapshot)
+        XCTAssertTrue(restoreCopy.contains("system shortcuts"))
+        XCTAssertTrue(restoreCopy.contains("app menu shortcuts"))
+        XCTAssertTrue(restoreCopy.contains("custom global hotkeys"))
     }
 }

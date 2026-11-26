@@ -25,13 +25,17 @@ struct SymbolicHotKeysProvider: Sendable {
     }
 
     func loadEntries() -> [ShortcutEntry] {
-        let raw = rawHotKeys()
+        Self.decodeEntries(from: rawHotKeysIfPresent())
+    }
+
+    static func decodeEntries(from raw: [String: Any]?) -> [ShortcutEntry] {
+        let rawDict = raw ?? [:]
         var ids = Set(SymbolicHotKeysCatalog.all.map(\.id))
-        for k in raw.keys { if let id = Int(k) { ids.insert(id) } }
+        for k in rawDict.keys { if let id = Int(k) { ids.insert(id) } }
 
         return ids.sorted().map { id in
             let info = SymbolicHotKeysCatalog.byID[id]
-            let stored = raw[String(id)] as? [String: Any]
+            let stored = rawDict[String(id)] as? [String: Any]
             var entry = ShortcutEntry(
                 source: .system(id: id),
                 title: SymbolicHotKeysCatalog.name(for: id),

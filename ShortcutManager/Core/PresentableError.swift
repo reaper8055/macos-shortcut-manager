@@ -46,6 +46,7 @@ enum ShortcutStoreError: LocalizedError, Equatable, Sendable {
     case customHotkeySaveFailed(detail: String)
     case invalidCustomHotkey(detail: String)
     case backupFailed(detail: String)
+    case backupDeleteFailed(detail: String)
     case emptyBackupName
     case profileImportRolledBack(detail: String)
 
@@ -65,6 +66,8 @@ enum ShortcutStoreError: LocalizedError, Equatable, Sendable {
             detail.isEmpty ? "This custom hotkey has invalid fields." : detail
         case .backupFailed:
             "Backup failed."
+        case .backupDeleteFailed:
+            "Couldn't delete snapshot."
         case .emptyBackupName:
             "Backup name cannot be empty."
         case .profileImportRolledBack:
@@ -89,6 +92,8 @@ enum ShortcutStoreError: LocalizedError, Equatable, Sendable {
         case .invalidCustomHotkey:
             "Enter a valid name and action value without disallowed characters."
         case .backupFailed(let detail):
+            detail.isEmpty ? nil : detail
+        case .backupDeleteFailed(let detail):
             detail.isEmpty ? nil : detail
         case .emptyBackupName:
             "Enter a short description for the backup snapshot."

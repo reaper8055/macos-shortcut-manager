@@ -27,6 +27,22 @@ struct StoreSnapshot {
         )
     }
 
+    func makeBackupPayload(
+        reason: String = "Current Live Settings",
+        date: Date = Date(),
+        kind: BackupKind = .manual
+    ) -> BackupPayload {
+        BackupPayload(
+            createdAt: date,
+            reason: reason,
+            kind: kind,
+            symbolicHotKeys: symbolicHotKeys,
+            appMenus: appMenus,
+            customMenuApps: registeredDomains,
+            customHotkeys: customHotkeys
+        )
+    }
+
     func restore(
         symbolic: SymbolicHotKeysProvider,
         appMenus: AppMenuShortcutsProvider,

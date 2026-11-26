@@ -16,6 +16,8 @@ final class ShortcutStore {
     private(set) var hotkeyErrors: [UUID: String] = [:]
     private(set) var installedApps: [AppInfo] = []
     private(set) var backups: [Backup] = []
+    private(set) var corruptedBackups: [CorruptedBackup] = []
+    private(set) var isBackupOperationInProgress = false
     private(set) var isLoadingAppMenus = false
     private(set) var customStorageCorrupted = false
     private(set) var revision: Int = 0
@@ -330,7 +332,17 @@ final class ShortcutStore {
         revision &+= 1
     }
 
-    func refreshBackups() { backups = backupManager.list() }
+    func refreshBackups() {
+        let entries = backupManager.listEntries()
+        backups = entries.compactMap {
+            if case .valid(let backup) = $0 { return backup }
+            return nil
+        }
+        corruptedBackups = entries.compactMap {
+            if case .corrupted(let corrupted) = $0 { return corrupted }
+            return nil
+        }
+    }
 
     // MARK: Safety & Write Guards
 
@@ -572,10 +584,29 @@ final class ShortcutStore {
 
     // MARK: Backups
 
-    func createBackup(reason: String = "Manual snapshot") async throws {
+    func loadBackupPayload(_ backup: Backup) throws -> BackupPayload {
+        try backupManager.loadPayload(backup)
+    }
+
+    func currentLiveBackupPayload() -> BackupPayload {
+        let capturedCustomHotkeys: [CustomHotkey]? = customStorageCorrupted ? nil : customHotkeys
+        return StoreSnapshot.capture(
+            symbolic: symbolic,
+            appMenus: appMenus,
+            customHotkeys: capturedCustomHotkeys,
+            customStorage: nil
+        ).makeBackupPayload(reason: "Current Live Settings")
+    }
+
+    func createBackup(reason: String = BackupManager.manualBackupReason) async throws {
         try await enqueueStoreOperation {
             guard !self.isShutDown else {
                 throw ShortcutStoreError.shutDown
+            }
+            self.isBackupOperationInProgress = true
+            defer {
+                self.isBackupOperationInProgress = false
+                self.refreshBackups()
             }
             let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
@@ -589,8 +620,7 @@ final class ShortcutStore {
                 throw ShortcutStoreError.backupFailed(detail: "Backup name contains invalid characters.")
             }
             do {
-                try self.backupManager.createSnapshot(reason: trimmed)
-                self.refreshBackups()
+                try self.backupManager.createSnapshot(reason: trimmed, kind: .manual)
             } catch {
                 throw ShortcutStoreError.backupFailed(detail: error.localizedDescription)
             }
@@ -602,22 +632,60 @@ final class ShortcutStore {
             guard !self.isShutDown else {
                 throw ShortcutStoreError.shutDown
             }
-            do {
-                try self.backupManager.createSnapshot(
-                    reason: "Before restoring \(backup.id)",
-                    allowCorruptCustomStorage: self.customStorageCorrupted
-                )
-                try self.backupManager.restore(backup)
-            } catch {
+            self.isBackupOperationInProgress = true
+            defer {
+                self.isBackupOperationInProgress = false
                 self.refreshBackups()
-                throw error
             }
+            // Validate target snapshot BEFORE creating pre-restore safety snapshot so damaged backups never leave orphans.
+            _ = try self.backupManager.loadPayload(backup)
+            try self.backupManager.createSnapshot(
+                reason: "Before restoring \(backup.id)",
+                kind: .automatic,
+                allowCorruptCustomStorage: self.customStorageCorrupted
+            )
+            try self.backupManager.restore(backup)
             self.backgroundError = nil
             self.loadCustomHotkeys()
             self.registerHotkeys()
-            self.refreshBackups()
             await self.applySystemChangesAndWait()
             await self.performReloadAppMenus()
+        }
+    }
+
+    func deleteBackup(_ backup: Backup) async throws {
+        try await enqueueStoreOperation {
+            guard !self.isShutDown else {
+                throw ShortcutStoreError.shutDown
+            }
+            self.isBackupOperationInProgress = true
+            defer {
+                self.isBackupOperationInProgress = false
+                self.refreshBackups()
+            }
+            do {
+                try self.backupManager.delete(backup)
+            } catch {
+                throw ShortcutStoreError.backupDeleteFailed(detail: error.localizedDescription)
+            }
+        }
+    }
+
+    func deleteCorruptedBackup(_ entry: CorruptedBackup) async throws {
+        try await enqueueStoreOperation {
+            guard !self.isShutDown else {
+                throw ShortcutStoreError.shutDown
+            }
+            self.isBackupOperationInProgress = true
+            defer {
+                self.isBackupOperationInProgress = false
+                self.refreshBackups()
+            }
+            do {
+                try self.backupManager.deleteCorrupted(entry)
+            } catch {
+                throw ShortcutStoreError.backupDeleteFailed(detail: error.localizedDescription)
+            }
         }
     }
 }

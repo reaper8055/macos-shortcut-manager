@@ -2,15 +2,15 @@ import SwiftUI
 
 /// Presents a confirmation dialog for a destructive action driven by an optional item.
 struct DestructiveItemConfirmationModifier<Item>: ViewModifier {
-    let title: String
+    let title: (Item) -> String
     @Binding var item: Item?
-    let confirmTitle: String
+    let confirmTitle: (Item) -> String
     let message: (Item) -> String
     let onConfirm: (Item) -> Void
 
     func body(content: Content) -> some View {
         content.confirmationDialog(
-            title,
+            item.map(title) ?? "",
             isPresented: Binding(
                 get: { item != nil },
                 set: { if !$0 { item = nil } }
@@ -18,7 +18,7 @@ struct DestructiveItemConfirmationModifier<Item>: ViewModifier {
             titleVisibility: .visible,
             presenting: item
         ) { current in
-            Button(confirmTitle, role: .destructive) {
+            Button(confirmTitle(current), role: .destructive) {
                 item = nil
                 onConfirm(current)
             }
@@ -61,6 +61,23 @@ extension View {
         _ title: String,
         item: Binding<Item?>,
         confirmTitle: String = "Delete",
+        message: @escaping (Item) -> String,
+        onConfirm: @escaping (Item) -> Void
+    ) -> some View {
+        modifier(DestructiveItemConfirmationModifier(
+            title: { _ in title },
+            item: item,
+            confirmTitle: { _ in confirmTitle },
+            message: message,
+            onConfirm: onConfirm
+        ))
+    }
+
+    /// Attaches a destructive confirmation dialog keyed to an optional `item` with dynamic title and confirm button label.
+    func destructiveConfirmation<Item>(
+        item: Binding<Item?>,
+        title: @escaping (Item) -> String,
+        confirmTitle: @escaping (Item) -> String = { _ in "Delete" },
         message: @escaping (Item) -> String,
         onConfirm: @escaping (Item) -> Void
     ) -> some View {

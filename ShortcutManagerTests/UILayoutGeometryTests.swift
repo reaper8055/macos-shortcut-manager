@@ -191,12 +191,72 @@ final class UILayoutGeometryTests: XCTestCase {
         XCTAssertLessThanOrEqual(revealFrame.maxX, snapshotFrame.minX)
         XCTAssertLessThanOrEqual(snapshotFrame.maxX, 660)
 
-        let restoreFocusRing = allSubviews(in: backupsContent)
+        let rowFocusRings = allSubviews(in: backupsContent)
             .filter { String(describing: type(of: $0)) == "_FocusRingView" }
             .map { $0.convert($0.bounds, to: backupsContent) }
-            .first(where: { $0.minY > 50 })
-        let restoreFrame = try XCTUnwrap(restoreFocusRing, "Expected Restore… row button frame")
+            .filter { $0.minY > 50 && $0.minY < 380 }
+            .sorted { ($0.minY, $0.minX) < ($1.minY, $1.minX) }
+        let restoreFrame = try XCTUnwrap(rowFocusRings.first, "Expected Restore… row button frame")
         XCTAssertGreaterThanOrEqual(restoreFrame.width, textWidth("Restore…") + 16)
+        XCTAssertGreaterThanOrEqual(rowFocusRings.count, 2)
+        if rowFocusRings.count >= 2 {
+            let inspectFrame = rowFocusRings[1]
+            XCTAssertGreaterThanOrEqual(inspectFrame.width, textWidth("Inspect…") + 16)
+            XCTAssertLessThanOrEqual(restoreFrame.maxX, inspectFrame.minX)
+        }
+
+        let footerButtons = buttonBoundsFrames(in: backupsContent)
+            .filter { $0.minY >= 380 }
+            .sorted { $0.minX < $1.minX }
+        XCTAssertGreaterThanOrEqual(footerButtons.count, 2)
+        if footerButtons.count >= 2 {
+            XCTAssertGreaterThanOrEqual(footerButtons[0].width, textWidth("Compare Snapshots…") + 16)
+            XCTAssertGreaterThanOrEqual(footerButtons[1].width, textWidth("Refresh") + 16)
+            XCTAssertLessThanOrEqual(footerButtons[0].maxX, footerButtons[1].minX)
+            XCTAssertLessThanOrEqual(footerButtons[1].maxX, 660)
+        }
+    }
+
+    func testBackupInspectorAndDiffSheetsFitMinimumBounds() async throws {
+        let tempDir = try TemporaryDirectory(prefix: "UILayoutBackupSheets")
+        defer { tempDir.cleanup() }
+        let store = ShortcutStore.makeTestStore(in: tempDir.url, backend: InMemoryPreferencesBackend.seededBaseline())
+        await store.reloadAll()
+        try await store.createBackup(reason: "Inspector layout baseline")
+        let snapshot = try XCTUnwrap(store.backups.first)
+
+        let (inspectorWindow, _) = hostInWindow(
+            BackupInspectorSheet(backup: snapshot, onCompare: { _ in }, onRestore: { _ in })
+                .environment(store),
+            size: NSSize(width: 620, height: 460)
+        )
+        defer { inspectorWindow.orderOut(nil) }
+        XCTAssertGreaterThanOrEqual(inspectorWindow.minSize.width, 620)
+        XCTAssertGreaterThanOrEqual(inspectorWindow.minSize.height, 460)
+
+        let inspectorButtons = buttonBoundsFrames(in: inspectorWindow.contentView)
+            .filter { $0.minY >= 390 }
+            .sorted { $0.minX < $1.minX }
+        XCTAssertEqual(inspectorButtons.count, 3)
+        for (frame, title) in zip(inspectorButtons, ["Compare…", "Restore…", "Done"]) {
+            XCTAssertGreaterThanOrEqual(frame.width, textWidth(title) + 16)
+        }
+        XCTAssertLessThanOrEqual(inspectorButtons[2].maxX, 620)
+
+        let (diffWindow, _) = hostInWindow(
+            BackupDiffSheet(initialBaselineID: snapshot.id, initialTarget: .currentLive)
+                .environment(store),
+            size: NSSize(width: 640, height: 460)
+        )
+        defer { diffWindow.orderOut(nil) }
+        XCTAssertGreaterThanOrEqual(diffWindow.minSize.width, 640)
+        XCTAssertGreaterThanOrEqual(diffWindow.minSize.height, 460)
+
+        let diffDoneButton = try XCTUnwrap(
+            buttonBoundsFrames(in: diffWindow.contentView).max(by: { $0.minY < $1.minY })
+        )
+        XCTAssertGreaterThanOrEqual(diffDoneButton.width, textWidth("Done") + 16)
+        XCTAssertLessThanOrEqual(diffDoneButton.maxX, 640)
     }
 
     func testMenuBarViewAt360WidthIsCompactAndBounded() async throws {

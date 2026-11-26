@@ -230,11 +230,15 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
         try badData.write(to: badFolder.appendingPathComponent(BackupManager.fileName))
 
         let callsBefore = activateCount
+        let backupsCountBefore = store.backups.count
         await XCTAssertThrowsMatchingAsync(as: BackupManager.BackupError.self, "damaged backup") {
             try await store.restore(Backup(url: badFolder, createdAt: Date(), reason: "Bad"))
         }
         XCTAssertNil(store.backgroundError)
         XCTAssertEqual(activateCount, callsBefore, "Damaged backup restore must return before applySystemChanges")
+        XCTAssertEqual(store.backups.count, backupsCountBefore, "Damaged backup restore must not create orphan pre-restore snapshot")
+        XCTAssertFalse(store.backups.contains { $0.reason.hasPrefix("Before restoring ") })
+        XCTAssertFalse(store.isBackupOperationInProgress)
         XCTAssertNotNil(store.entry(id: "menu.NSGlobalDomain.Lock Screen"), "Existing shortcuts must not be wiped")
     }
 
@@ -598,5 +602,43 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
         XCTAssertEqual(loaded.combo, KeyCombo(keyCode: UInt16(kVK_ANSI_K), modifiers: [.command]))
         XCTAssertFalse(loaded.combo?.modifiers.contains(.function) ?? true)
         XCTAssertFalse(loaded.combo?.modifiers.contains(.numericPad) ?? true)
+    }
+
+    func testDeleteValidAndCorruptedBackupsUpdatesStoreAndRecoversFromExternalDeletion() async throws {
+        let store = makeStore()
+        await store.reloadAll()
+
+        try await store.createBackup(reason: "First manual")
+        try await store.createBackup(reason: "Second manual")
+        XCTAssertEqual(store.backups.count, 2)
+
+        // Add a corrupted folder and refresh
+        let damagedFolder = backupDir.appendingPathComponent("corrupt-folder", isDirectory: true)
+        try FileManager.default.createDirectory(at: damagedFolder, withIntermediateDirectories: true)
+        try Data("invalid".utf8).write(to: damagedFolder.appendingPathComponent(BackupManager.fileName))
+        store.refreshBackups()
+        XCTAssertEqual(store.corruptedBackups.count, 1)
+
+        let firstBackup = try XCTUnwrap(store.backups.first)
+        try await store.deleteBackup(firstBackup)
+        XCTAssertEqual(store.backups.count, 1)
+        XCTAssertFalse(store.isBackupOperationInProgress)
+
+        let corrupted = try XCTUnwrap(store.corruptedBackups.first)
+        try await store.deleteCorruptedBackup(corrupted)
+        XCTAssertTrue(store.corruptedBackups.isEmpty)
+        XCTAssertFalse(store.isBackupOperationInProgress)
+
+        // Simulate external Finder deletion before calling store.deleteBackup -> throws and refreshes state in defer
+        let remaining = try XCTUnwrap(store.backups.first)
+        try FileManager.default.removeItem(at: remaining.url)
+        await XCTAssertThrowsMatchingAsync(as: ShortcutStoreError.self, "backupDeleteFailed", operation: {
+            try await store.deleteBackup(remaining)
+        }) {
+            if case .backupDeleteFailed = $0 { return true }
+            return false
+        }
+        XCTAssertTrue(store.backups.isEmpty, "refreshBackups() in defer must drop externally vanished backup")
+        XCTAssertFalse(store.isBackupOperationInProgress)
     }
 }

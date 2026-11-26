@@ -346,4 +346,58 @@ final class ShortcutManagerUITests: XCTestCase {
         XCTAssertTrue(newSheet.waitForNonExistence(timeout: 3))
         XCTAssertTrue(window.staticTexts["Multi-line Script Test"].waitForExistence(timeout: 3))
     }
+
+    @MainActor
+    func testBackupsTabInspectCompareAndDeleteFlow() throws {
+        let (app, mainWindow) = launchMainWindow()
+
+        mainWindow.typeKey(",", modifierFlags: .command)
+        let settingsPredicate = NSPredicate(
+            format: "identifier == 'com_apple_SwiftUI_Settings_window' OR title CONTAINS[c] 'Settings'"
+        )
+        let settingsWindow = app.windows.matching(settingsPredicate).firstMatch
+        XCTAssertTrue(settingsWindow.waitForExistence(timeout: 5))
+
+        settingsWindow.buttons["Backups"].waitAndTap()
+        XCTAssertTrue(settingsWindow.staticTexts["Automatic & Manual Snapshots"].waitForExistence(timeout: 3))
+
+        // 1. Create a manual snapshot
+        settingsWindow.buttons["Create Snapshot Now"].waitAndTap()
+        let manualRow = settingsWindow.staticTexts.matching(
+            NSPredicate(format: "value CONTAINS 'Manual snapshot' AND value CONTAINS 'Manual'")
+        ).firstMatch
+        XCTAssertTrue(manualRow.waitForExistence(timeout: 3))
+
+        // 2. Inspect the snapshot sheet and dismiss via Done
+        let inspectButton = settingsWindow.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH 'Inspect '")
+        ).firstMatch
+        inspectButton.waitAndTap()
+        let inspectSheet = settingsWindow.sheets.firstMatch
+        XCTAssertTrue(inspectSheet.waitForExistence(timeout: 3))
+        XCTAssertTrue(inspectSheet.staticTexts["Manual snapshot"].waitForExistence(timeout: 3))
+        inspectSheet.buttons["Done"].waitAndTap()
+        XCTAssertTrue(inspectSheet.waitForNonExistence(timeout: 3))
+
+        // 3. Open Compare Snapshots sheet and dismiss via Done
+        settingsWindow.buttons["Compare Snapshots…"].waitAndTap()
+        let diffSheet = settingsWindow.sheets.firstMatch
+        XCTAssertTrue(diffSheet.waitForExistence(timeout: 3))
+        XCTAssertTrue(diffSheet.staticTexts["Compare Snapshots"].waitForExistence(timeout: 3))
+        diffSheet.buttons["Done"].waitAndTap()
+        XCTAssertTrue(diffSheet.waitForNonExistence(timeout: 3))
+
+        // 4. Open More actions menu -> Delete Snapshot… -> confirm Delete Last Remaining Snapshot?
+        let moreButton = settingsWindow.menuButtons.firstMatch
+        moreButton.waitAndTap()
+        settingsWindow.menuItems["Delete Snapshot…"].waitAndTap()
+
+        let deleteConfirm = settingsWindow.sheets.firstMatch.buttons["Delete Snapshot"].exists
+            ? settingsWindow.sheets.firstMatch.buttons["Delete Snapshot"]
+            : app.dialogs.firstMatch.buttons["Delete Snapshot"]
+        deleteConfirm.waitAndTap()
+
+        XCTAssertTrue(settingsWindow.staticTexts["No Backups Yet"].waitForExistence(timeout: 3))
+        settingsWindow.typeKey("w", modifierFlags: .command)
+    }
 }
