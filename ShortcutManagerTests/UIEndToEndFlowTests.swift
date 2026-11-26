@@ -1,0 +1,741 @@
+import AppKit
+import Carbon.HIToolbox
+import OSLog
+import SwiftUI
+import XCTest
+@testable import ShortcutManager
+
+@MainActor
+final class UIEndToEndFlowTests: XCTestCase {
+    private var tempDir: TemporaryDirectory!
+    private var testDefaultsSuiteName: String!
+    private var testDefaults: UserDefaults!
+
+    override func setUp() async throws {
+        tempDir = try TemporaryDirectory(prefix: "UIEndToEndFlowTests")
+        testDefaultsSuiteName = "UIEndToEndFlowTests-\(UUID().uuidString)"
+        testDefaults = UserDefaults(suiteName: testDefaultsSuiteName)!
+        testDefaults.removePersistentDomain(forName: testDefaultsSuiteName)
+    }
+
+    override func tearDown() async throws {
+        if let testDefaultsSuiteName {
+            testDefaults?.removePersistentDomain(forName: testDefaultsSuiteName)
+        }
+        testDefaults = nil
+        testDefaultsSuiteName = nil
+        tempDir?.cleanup()
+        tempDir = nil
+    }
+
+    // MARK: - Helpers
+
+    private func makeStore(
+        backend: PreferencesBackend = InMemoryPreferencesBackend.seededBaseline(),
+        candidateDomains: @escaping @Sendable () -> [String] = { ["com.apple.Safari", "com.apple.TextEdit"] }
+    ) -> ShortcutStore {
+        ShortcutStore.makeTestStore(
+            in: tempDir.url,
+            backend: backend,
+            candidateDomains: candidateDomains,
+            userDefaults: testDefaults
+        )
+    }
+
+    private func pumpRunLoop(seconds: TimeInterval = 0.22) {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.015))
+        }
+    }
+
+    private func hostInWindow<V: View>(
+        _ rootView: V,
+        size: NSSize = NSSize(width: 1220, height: 740),
+        sizingOptions: NSHostingSizingOptions = []
+    ) -> (window: NSWindow, controller: NSHostingController<V>) {
+        let controller = NSHostingController(rootView: rootView)
+        controller.sizingOptions = sizingOptions
+        let window = NSWindow(
+            contentRect: NSRect(origin: NSPoint(x: 80, y: 80), size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = controller
+        window.setContentSize(size)
+        window.orderBack(nil)
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        pumpRunLoop()
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        return (window, controller)
+    }
+
+    private func allSubviews(in root: NSView?) -> [NSView] {
+        guard let root else { return [] }
+        return [root] + root.subviews.flatMap { allSubviews(in: $0) }
+    }
+
+    private func entriesTableView(in root: NSView?) -> NSTableView? {
+        allSubviews(in: root)
+            .compactMap { $0 as? NSTableView }
+            .first { $0.tableColumns.count >= 5 }
+    }
+
+    private func conflictsListTableView(in root: NSView?) -> NSTableView? {
+        allSubviews(in: root)
+            .compactMap { $0 as? NSTableView }
+            .first { $0.tableColumns.count < 5 && String(describing: type(of: $0)).contains("List") || String(describing: type(of: $0)) == "SwiftUIOutlineListView" }
+    }
+
+    private func textFieldValues(in root: NSView?) -> [String] {
+        allSubviews(in: root)
+            .compactMap { ($0 as? NSTextField)?.stringValue }
+            .filter { !$0.isEmpty }
+    }
+
+    private func textViewValues(in root: NSView?) -> [String] {
+        allSubviews(in: root)
+            .compactMap { ($0 as? NSTextView)?.string }
+            .filter { !$0.isEmpty }
+    }
+
+    private func popUpButtons(in root: NSView?) -> [NSPopUpButton] {
+        allSubviews(in: root).compactMap { $0 as? NSPopUpButton }
+    }
+
+    private func tableScrollHeight(in root: NSView?) -> CGFloat {
+        entriesTableView(in: root)?.enclosingScrollView?.frame.height ?? 0
+    }
+
+    private func assertAllPickersValid(
+        in root: NSView?,
+        since testStart: Date,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        for popUp in popUpButtons(in: root) {
+            XCTAssertGreaterThanOrEqual(
+                popUp.indexOfSelectedItem,
+                0,
+                "NSPopUpButton must have a valid selected item (itemTitles=\(popUp.itemTitles))",
+                file: file,
+                line: line
+            )
+            XCTAssertNotNil(
+                popUp.selectedItem,
+                "NSPopUpButton selectedItem must be non-nil (itemTitles=\(popUp.itemTitles))",
+                file: file,
+                line: line
+            )
+        }
+
+        if let logStore = try? OSLogStore(scope: .currentProcessIdentifier) {
+            let position = logStore.position(date: testStart)
+            if let entries = try? logStore.getEntries(at: position) {
+                let pickerWarnings = entries
+                    .compactMap { $0 as? OSLogEntryLog }
+                    .map(\.composedMessage)
+                    .filter { $0.contains("Invalid Configuration") || $0.contains("does not have an associated tag") }
+                XCTAssertTrue(
+                    pickerWarnings.isEmpty,
+                    "Unexpected SwiftUI Picker warnings: \(pickerWarnings)",
+                    file: file,
+                    line: line
+                )
+            }
+        }
+    }
+
+    // MARK: - 12 E2E Screen-Region Flows
+
+    func testFlow01_LaunchInitialStateAndNoStaleSelection() async throws {
+        let start = Date()
+        let store = makeStore()
+        await store.reloadAll()
+        let ui = UIState()
+
+        let (window, _) = hostInWindow(
+            MainView()
+                .environment(store)
+                .environment(ui)
+        )
+        defer { window.orderOut(nil) }
+
+        XCTAssertEqual(ui.sidebar, .all)
+        XCTAssertNil(ui.selectedEntryID)
+        XCTAssertFalse(ui.hasUnsavedDetailEdits)
+
+        let table = try XCTUnwrap(entriesTableView(in: window.contentView))
+        XCTAssertEqual(table.numberOfRows, store.allEntries.count)
+        XCTAssertEqual(table.selectedRow, -1)
+        XCTAssertEqual(MainView.filterCountLabel(count: 1, isConflicts: false), "1 shortcut")
+        XCTAssertEqual(MainView.filterCountLabel(count: store.allEntries.count, isConflicts: false), "\(store.allEntries.count) shortcuts")
+        assertAllPickersValid(in: window.contentView, since: start)
+    }
+
+    func testFlow02_SidebarSwitchClearsStaleDetailAndShowsEmptyStates() async throws {
+        let start = Date()
+        let store = makeStore()
+        await store.reloadAll()
+        let ui = UIState()
+        ui.selectedEntryID = ShortcutEntry.id(forSystem: 79)
+
+        let (window, _) = hostInWindow(
+            MainView()
+                .environment(store)
+                .environment(ui)
+        )
+        defer { window.orderOut(nil) }
+
+        XCTAssertNotNil(entriesTableView(in: window.contentView))
+
+        // Switching to empty Custom Hotkeys clears stale detail selection and replaces Table with empty state.
+        ui.sidebar = .custom
+        pumpRunLoop()
+        XCTAssertNil(ui.selectedEntryID)
+        XCTAssertFalse(ui.hasUnsavedDetailEdits)
+        XCTAssertNil(entriesTableView(in: window.contentView), "Empty .custom scope should render ContentUnavailableView instead of Table")
+
+        // Switching to Conflicts when empty keeps nil selection and renders empty conflicts view.
+        ui.sidebar = .conflicts
+        pumpRunLoop()
+        XCTAssertNil(ui.selectedEntryID)
+        XCTAssertNil(entriesTableView(in: window.contentView))
+
+        // Removing all app menus and switching to App Menus renders empty state instead of Table.
+        try await store.removeAppMenuShortcut(domain: PreferenceDomains.global, menuTitle: "Lock Screen")
+        ui.sidebar = .appMenusAll
+        pumpRunLoop()
+        XCTAssertNil(ui.selectedEntryID)
+        XCTAssertNil(entriesTableView(in: window.contentView))
+        assertAllPickersValid(in: window.contentView, since: start)
+    }
+
+    func testFlow03_SearchAndComboFilterClearsStaleDetailAndShowsSingularPluralCounts() async throws {
+        let start = Date()
+        let store = makeStore()
+        await store.reloadAll()
+        let ui = UIState()
+
+        let lockScreenID = ShortcutEntry.id(forAppMenu: PreferenceDomains.global, title: "Lock Screen")
+        ui.selectedEntryID = lockScreenID
+
+        let (window, _) = hostInWindow(
+            MainView()
+                .environment(store)
+                .environment(ui)
+        )
+        defer { window.orderOut(nil) }
+
+        // Search matching 1 item keeps selection and displays singular "1 shortcut".
+        ui.searchText = "Lock Screen"
+        pumpRunLoop()
+        XCTAssertEqual(ui.selectedEntryID, lockScreenID)
+        let filteredTable = try XCTUnwrap(entriesTableView(in: window.contentView))
+        XCTAssertEqual(filteredTable.numberOfRows, 1)
+        XCTAssertEqual(MainView.filterCountLabel(count: filteredTable.numberOfRows, isConflicts: false), "1 shortcut")
+
+        // Search matching 0 items clears stale detail and replaces Table with "No Matching Shortcuts" empty state.
+        ui.searchText = "zzz_definitely_missing"
+        pumpRunLoop()
+        XCTAssertNil(ui.selectedEntryID)
+        XCTAssertFalse(ui.hasUnsavedDetailEdits)
+        XCTAssertNil(entriesTableView(in: window.contentView))
+
+        // Combo filter reconciliation.
+        ui.searchText = ""
+        ui.selectedEntryID = lockScreenID
+        pumpRunLoop()
+        XCTAssertEqual(ui.selectedEntryID, lockScreenID)
+
+        let unmatchedCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.control, .option, .command])
+        ui.comboFilter = unmatchedCombo
+        pumpRunLoop()
+        XCTAssertNil(ui.selectedEntryID)
+        XCTAssertNil(entriesTableView(in: window.contentView))
+
+        // Conflict count singular ("1 conflict") vs plural ("2 conflicts").
+        ui.comboFilter = nil
+        let conflictCombo1 = KeyCombo(keyCode: UInt16(kVK_ANSI_K), modifiers: [.control, .command])
+        let conflictCombo2 = KeyCombo(keyCode: UInt16(kVK_ANSI_J), modifiers: [.control, .command])
+        try store.addCustomHotkey(CustomHotkey(name: "C1", combo: conflictCombo1, action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")))
+        try store.addCustomHotkey(CustomHotkey(name: "C2", combo: conflictCombo1, action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")))
+        ui.sidebar = .conflicts
+        pumpRunLoop()
+        let oneGroupCount = store.filteredConflictGroups(query: ui.searchText, comboFilter: ui.comboFilter).count
+        XCTAssertEqual(MainView.filterCountLabel(count: oneGroupCount, isConflicts: true), "1 conflict")
+
+        try store.addCustomHotkey(CustomHotkey(name: "C3", combo: conflictCombo2, action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")))
+        try store.addCustomHotkey(CustomHotkey(name: "C4", combo: conflictCombo2, action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")))
+        pumpRunLoop()
+        let twoGroupCount = store.filteredConflictGroups(query: ui.searchText, comboFilter: ui.comboFilter).count
+        XCTAssertEqual(MainView.filterCountLabel(count: twoGroupCount, isConflicts: true), "2 conflicts")
+        assertAllPickersValid(in: window.contentView, since: start)
+    }
+
+    func testFlow04_DirtyDraftProtectionAndExternalUpdateParity() async throws {
+        let start = Date()
+        let store = makeStore()
+        await store.reloadAll()
+        let ui = UIState()
+
+        // 1. UIState dirty-draft gate intercepts entry & sidebar selection changes.
+        let hk = CustomHotkey(
+            name: "Script Hotkey",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_S), modifiers: [.control, .command]),
+            action: HotkeyAction(kind: .shellScript, value: "echo hello")
+        )
+        try store.addCustomHotkey(hk)
+        let customID = ShortcutEntry.id(forCustom: hk.id)
+        let systemID = ShortcutEntry.id(forSystem: 79)
+
+        ui.selectedEntryID = customID
+        ui.hasUnsavedDetailEdits = true
+
+        // Attempt row switch while dirty -> blocked by pendingNavigation.
+        ui.requestSelectEntry(systemID)
+        XCTAssertEqual(ui.selectedEntryID, customID)
+        XCTAssertEqual(ui.pendingNavigation, .selectEntry(systemID))
+
+        // Keep Editing preserves selection and dirty flag.
+        ui.cancelPendingNavigation()
+        XCTAssertNil(ui.pendingNavigation)
+        XCTAssertEqual(ui.selectedEntryID, customID)
+        XCTAssertTrue(ui.hasUnsavedDetailEdits)
+
+        // Attempt sidebar switch while dirty -> blocked; Discard switches and bumps nonce.
+        let nonceBefore = ui.discardDraftNonce
+        ui.requestSelectSidebar(.custom)
+        XCTAssertEqual(ui.sidebar, .all)
+        XCTAssertEqual(ui.pendingNavigation, .selectSidebar(.custom))
+        ui.confirmDiscardPendingNavigation()
+        XCTAssertEqual(ui.sidebar, .custom)
+        XCTAssertFalse(ui.hasUnsavedDetailEdits)
+        XCTAssertEqual(ui.discardDraftNonce, nonceBefore + 1)
+
+        // 2. CustomHotkeyDetailView initialized directly with every action kind never flashes .launchApp("") or emits Picker warnings.
+        let kinds: [HotkeyAction] = [
+            HotkeyAction(kind: .shellScript, value: "echo hi"),
+            HotkeyAction(kind: .appleScript, value: "beep"),
+            HotkeyAction(kind: .openURL, value: "https://example.com"),
+            HotkeyAction(kind: .runShortcut, value: "Morning Routine"),
+            HotkeyAction(kind: .launchApp, value: "com.example.Uninstalled")
+        ]
+        for action in kinds {
+            let item = CustomHotkey(name: "Kind \(action.kind.rawValue)", combo: nil, action: action)
+            try store.addCustomHotkey(item)
+            let detailUI = UIState()
+            let (detailWindow, _) = hostInWindow(
+                CustomHotkeyDetailView(hotkey: item)
+                    .environment(store)
+                    .environment(detailUI),
+                size: NSSize(width: 440, height: 520)
+            )
+            XCTAssertTrue(textFieldValues(in: detailWindow.contentView).contains(item.name))
+            switch action.kind {
+            case .shellScript, .appleScript:
+                XCTAssertTrue(textViewValues(in: detailWindow.contentView).contains(action.value))
+            case .openURL:
+                XCTAssertTrue(textFieldValues(in: detailWindow.contentView).contains(action.value))
+            case .launchApp, .runShortcut:
+                break
+            }
+            XCTAssertFalse(detailUI.hasUnsavedDetailEdits)
+            assertAllPickersValid(in: detailWindow.contentView, since: start)
+            detailWindow.orderOut(nil)
+        }
+
+        // 3. AppMenuShortcutDetailView clean state + external update parity.
+        let lockID = ShortcutEntry.id(forAppMenu: PreferenceDomains.global, title: "Lock Screen")
+        let lockEntry = try XCTUnwrap(store.entry(id: lockID))
+        let appMenuUI = UIState()
+        let (appMenuWindow, _) = hostInWindow(
+            AppMenuShortcutDetailView(entry: lockEntry)
+                .environment(store)
+                .environment(appMenuUI),
+            size: NSSize(width: 440, height: 480)
+        )
+        defer { appMenuWindow.orderOut(nil) }
+
+        XCTAssertFalse(appMenuUI.hasUnsavedDetailEdits)
+        let fittingHeightBefore = appMenuWindow.contentView?.fittingSize.height ?? 0
+
+        // External update while clean syncs silently without adding an external-update Reload banner.
+        let updatedCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_L), modifiers: [.control, .option, .command])
+        try await store.setAppMenuShortcut(domain: PreferenceDomains.global, menuTitle: "Lock Screen", combo: updatedCombo)
+        pumpRunLoop()
+        XCTAssertEqual(appMenuWindow.contentView?.fittingSize.height ?? 0, fittingHeightBefore, accuracy: 1)
+        XCTAssertFalse(appMenuUI.hasUnsavedDetailEdits)
+        assertAllPickersValid(in: appMenuWindow.contentView, since: start)
+    }
+
+    func testFlow05_InlineTogglePreservesSelectionAndUpdatesStore() async throws {
+        let store = makeStore()
+        await store.reloadAll()
+
+        let hk = CustomHotkey(
+            name: "Toggle Target",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_T), modifiers: [.control, .command]),
+            action: HotkeyAction(kind: .shellScript, value: "echo toggle"),
+            isEnabled: true
+        )
+        try store.addCustomHotkey(hk)
+
+        let ui = UIState()
+        ui.selectedEntryID = ShortcutEntry.id(forCustom: hk.id)
+        let (window, _) = hostInWindow(
+            MainView()
+                .environment(store)
+                .environment(ui)
+        )
+        defer { window.orderOut(nil) }
+
+        var toggled = try XCTUnwrap(store.customHotkey(id: hk.id))
+        toggled.isEnabled = false
+        try store.updateCustomHotkey(toggled)
+        pumpRunLoop()
+
+        XCTAssertEqual(store.customHotkey(id: hk.id)?.isEnabled, false)
+        XCTAssertEqual(ui.selectedEntryID, ShortcutEntry.id(forCustom: hk.id))
+
+        try store.setSystemEnabled(id: 79, enabled: false)
+        pumpRunLoop()
+        XCTAssertEqual(store.entry(id: ShortcutEntry.id(forSystem: 79))?.isEnabled, false)
+    }
+
+    func testFlow06_SystemShortcutEditResetAndResync() async throws {
+        let start = Date()
+        let store = makeStore()
+        await store.reloadAll()
+        let ui = UIState()
+        let sys79ID = ShortcutEntry.id(forSystem: 79)
+        ui.selectedEntryID = sys79ID
+
+        let (window, _) = hostInWindow(
+            MainView()
+                .environment(store)
+                .environment(ui)
+        )
+        defer { window.orderOut(nil) }
+
+        let customCombo = KeyCombo(keyCode: UInt16(kVK_F12), modifiers: [.option])
+        try store.setSystemShortcut(id: 79, combo: customCombo, enabled: true)
+        pumpRunLoop()
+
+        XCTAssertEqual(store.entry(id: sys79ID)?.combo, customCombo)
+        XCTAssertEqual(store.entry(id: sys79ID)?.isCustomized, true)
+
+        try store.resetSystemShortcut(id: 79)
+        pumpRunLoop()
+        let reset = try XCTUnwrap(store.entry(id: sys79ID))
+        XCTAssertFalse(reset.isCustomized)
+        XCTAssertEqual(reset.combo, reset.defaultCombo)
+
+        // Switching to another system entry resyncs cleanly.
+        let sys64ID = ShortcutEntry.id(forSystem: 64)
+        ui.selectedEntryID = sys64ID
+        pumpRunLoop()
+        XCTAssertEqual(ui.selectedEntryID, sys64ID)
+        assertAllPickersValid(in: window.contentView, since: start)
+    }
+
+    func testFlow07_CustomHotkeyCRUDAndActionFeedbackIsolation() async throws {
+        let start = Date()
+        let store = makeStore()
+        await store.reloadAll()
+        let ui = UIState()
+
+        let hkA = CustomHotkey(
+            name: "Hotkey A",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_A), modifiers: [.control, .command]),
+            action: HotkeyAction(kind: .shellScript, value: "echo A")
+        )
+        let hkB = CustomHotkey(
+            name: "Hotkey B",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_B), modifiers: [.control, .command]),
+            action: HotkeyAction(kind: .shellScript, value: "echo B")
+        )
+        try store.addCustomHotkey(hkA)
+        try store.addCustomHotkey(hkB)
+
+        // Feedback for A is cleared when A disappears or switches away.
+        store.lastActionFeedback = ActionFeedback(message: "Ran A", isError: false, hotkeyID: hkA.id)
+        ui.sidebar = .custom
+        ui.selectedEntryID = ShortcutEntry.id(forCustom: hkA.id)
+
+        let (window, _) = hostInWindow(
+            MainView()
+                .environment(store)
+                .environment(ui)
+        )
+        defer { window.orderOut(nil) }
+
+        XCTAssertTrue(textViewValues(in: window.contentView).contains("echo A"))
+
+        // Switch A -> B: A's onDisappear clears A's feedback.
+        ui.selectedEntryID = ShortcutEntry.id(forCustom: hkB.id)
+        pumpRunLoop()
+        XCTAssertNil(store.lastActionFeedback)
+        XCTAssertTrue(textViewValues(in: window.contentView).contains("echo B"))
+
+        // If feedback belongs to B while A is disappearing (e.g. triggered from MenuBarView for B), A's onDisappear must NOT clear B's feedback.
+        ui.selectedEntryID = ShortcutEntry.id(forCustom: hkA.id)
+        pumpRunLoop()
+        store.lastActionFeedback = ActionFeedback(message: "Ran B", isError: false, hotkeyID: hkB.id)
+        ui.selectedEntryID = ShortcutEntry.id(forCustom: hkB.id)
+        pumpRunLoop()
+        XCTAssertEqual(store.lastActionFeedback?.message, "Ran B")
+
+        // Deleting selected hotkey B reconciles selection to nil and clears B's feedback on disappear.
+        try store.deleteCustomHotkey(id: hkB.id)
+        pumpRunLoop()
+        XCTAssertNil(ui.selectedEntryID)
+        XCTAssertNil(store.lastActionFeedback)
+        assertAllPickersValid(in: window.contentView, since: start)
+    }
+
+    func testFlow08_AppMenuCRUDAndUnknownDomainPickerFallback() async throws {
+        let start = Date()
+        let store = makeStore()
+        await store.reloadAll()
+        let ui = UIState()
+
+        // Host NewAppMenuShortcutSheet with an unknown domain not in store.installedApps -> fallback tag prevents Picker warning.
+        let unknownDomain = "com.example.UninstalledEditor"
+        let (sheetWindow, _) = hostInWindow(
+            NewAppMenuShortcutSheet(initialDomain: unknownDomain)
+                .environment(store)
+                .environment(ui),
+            size: NSSize(width: 540, height: 420)
+        )
+        defer { sheetWindow.orderOut(nil) }
+        XCTAssertFalse(store.installedApps.contains(where: { $0.bundleID == unknownDomain }))
+        assertAllPickersValid(in: sheetWindow.contentView, since: start)
+
+        // Create, rename, and delete app menu shortcut; SidebarView falls back when domain empties.
+        ui.sidebar = .appMenuDomain(unknownDomain)
+        let (mainWindow, _) = hostInWindow(
+            MainView()
+                .environment(store)
+                .environment(ui)
+        )
+        defer { mainWindow.orderOut(nil) }
+
+        let combo = KeyCombo(keyCode: UInt16(kVK_ANSI_P), modifiers: [.control, .command])
+        try await store.setAppMenuShortcut(domain: unknownDomain, menuTitle: "Export PDF", combo: combo)
+        ui.selectedEntryID = ShortcutEntry.id(forAppMenu: unknownDomain, title: "Export PDF")
+        pumpRunLoop()
+        XCTAssertEqual(ui.sidebar, .appMenuDomain(unknownDomain))
+        XCTAssertEqual(entriesTableView(in: mainWindow.contentView)?.numberOfRows, 1)
+
+        try await store.setAppMenuShortcut(
+            domain: unknownDomain,
+            menuTitle: "Export as PDF",
+            combo: combo,
+            replacing: "Export PDF"
+        )
+        ui.selectedEntryID = ShortcutEntry.id(forAppMenu: unknownDomain, title: "Export as PDF")
+        pumpRunLoop()
+        XCTAssertNotNil(store.entry(id: ShortcutEntry.id(forAppMenu: unknownDomain, title: "Export as PDF")))
+
+        try await store.removeAppMenuShortcut(domain: unknownDomain, menuTitle: "Export as PDF")
+        pumpRunLoop()
+        XCTAssertEqual(ui.sidebar, .appMenusAll)
+        XCTAssertNil(ui.selectedEntryID)
+        assertAllPickersValid(in: mainWindow.contentView, since: start)
+    }
+
+    func testFlow09_ConflictsEndToEndResolution() async throws {
+        let store = makeStore()
+        await store.reloadAll()
+        let sharedCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_G), modifiers: [.control, .command])
+        let hk1 = CustomHotkey(name: "Conflict One", combo: sharedCombo, action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal"))
+        let hk2 = CustomHotkey(name: "Conflict Two", combo: sharedCombo, action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder"))
+        try store.addCustomHotkey(hk1)
+        try store.addCustomHotkey(hk2)
+
+        let ui = UIState()
+        ui.sidebar = .conflicts
+        ui.selectedEntryID = ShortcutEntry.id(forCustom: hk1.id)
+
+        let (window, _) = hostInWindow(
+            MainView()
+                .environment(store)
+                .environment(ui)
+        )
+        defer { window.orderOut(nil) }
+
+        XCTAssertEqual(store.conflictGroups.count, 1)
+        XCTAssertEqual(ui.selectedEntryID, ShortcutEntry.id(forCustom: hk1.id))
+        XCTAssertEqual(MainView.filterCountLabel(count: store.conflictGroups.count, isConflicts: true), "1 conflict")
+
+        // Resolve conflict by deleting hk1 -> stale selection clears.
+        try store.deleteCustomHotkey(id: hk1.id)
+        pumpRunLoop()
+        XCTAssertTrue(store.conflictGroups.isEmpty)
+        XCTAssertNil(ui.selectedEntryID)
+    }
+
+    func testFlow10_MenuBarViewSearchMorePauseAndIndependentBanners() async throws {
+        let store = makeStore()
+        await store.reloadAll()
+        for i in 0..<8 {
+            try store.addCustomHotkey(CustomHotkey(
+                name: "MB Hotkey \(i)",
+                combo: KeyCombo(keyCode: UInt16(kVK_ANSI_A + i), modifiers: [.control, .option, .command]),
+                action: HotkeyAction(kind: .shellScript, value: "echo \(i)")
+            ))
+        }
+
+        let ui = UIState()
+        ui.selectedEntryID = ShortcutEntry.id(forSystem: 79)
+
+        let (sparseMenuWindow, _) = hostInWindow(
+            MenuBarView()
+                .environment(store)
+                .environment(ui),
+            size: NSSize(width: 360, height: 480),
+            sizingOptions: [.intrinsicContentSize]
+        )
+        let baseHeight = sparseMenuWindow.contentView?.fittingSize.height ?? 0
+        sparseMenuWindow.orderOut(nil)
+
+        // Setting backgroundError increases height; setting lastActionFeedback as well renders independently (not else if) and increases height further.
+        store.backgroundError = PresentableError(title: "Sync Error", message: "Background preference sync failed")
+        let (errorOnlyWindow, _) = hostInWindow(
+            MenuBarView()
+                .environment(store)
+                .environment(ui),
+            size: NSSize(width: 360, height: 520),
+            sizingOptions: [.intrinsicContentSize]
+        )
+        let errorOnlyHeight = errorOnlyWindow.contentView?.fittingSize.height ?? 0
+        errorOnlyWindow.orderOut(nil)
+        XCTAssertGreaterThan(errorOnlyHeight, baseHeight)
+
+        store.lastActionFeedback = ActionFeedback(message: "Ran MB Hotkey 0", isError: false, hotkeyID: store.customHotkeys.first?.id)
+        let (bothBannersWindow, _) = hostInWindow(
+            MenuBarView()
+                .environment(store)
+                .environment(ui),
+            size: NSSize(width: 360, height: 560),
+            sizingOptions: [.intrinsicContentSize]
+        )
+        let bothBannersHeight = bothBannersWindow.contentView?.fittingSize.height ?? 0
+        bothBannersWindow.orderOut(nil)
+        XCTAssertGreaterThan(bothBannersHeight, errorOnlyHeight, "MenuBarView must render lastActionFeedback independently of backgroundError")
+
+        // Verify customHotkeysPaused banner surfaces in MainView (reduces table scroll height) and disappears on resume.
+        store.customHotkeysPaused = true
+        let (mainPaused, _) = hostInWindow(
+            MainView()
+                .environment(store)
+                .environment(ui)
+        )
+        let pausedTableHeight = tableScrollHeight(in: mainPaused.contentView)
+        mainPaused.orderOut(nil)
+
+        store.customHotkeysPaused = false
+        let (mainResumed, _) = hostInWindow(
+            MainView()
+                .environment(store)
+                .environment(ui)
+        )
+        let resumedTableHeight = tableScrollHeight(in: mainResumed.contentView)
+        mainResumed.orderOut(nil)
+        XCTAssertGreaterThan(resumedTableHeight, pausedTableHeight, "Paused banner should reduce table scroll height when customHotkeysPaused is true")
+    }
+
+    func testFlow11_ProfileImportWarningsBannerAndBackupRestore() async throws {
+        let store = makeStore()
+        await store.reloadAll()
+        let ui = UIState()
+
+        let (mainWindow, _) = hostInWindow(
+            MainView()
+                .environment(store)
+                .environment(ui)
+        )
+        defer { mainWindow.orderOut(nil) }
+
+        let baselineHeight = tableScrollHeight(in: mainWindow.contentView)
+
+        let profile = ShortcutProfile(
+            system: [],
+            appMenus: [
+                ShortcutProfile.AppMenuItem(domain: "com.apple.Safari", menuTitle: "Show Inspector", keyEquivalent: "~@i"),
+                ShortcutProfile.AppMenuItem(domain: "com.apple.universalaccess", menuTitle: "Blocked", keyEquivalent: "@b")
+            ],
+            custom: []
+        )
+        try await store.applyImport(profile)
+        pumpRunLoop()
+
+        XCTAssertFalse(store.lastImportWarnings.isEmpty)
+        XCTAssertLessThan(tableScrollHeight(in: mainWindow.contentView), baselineHeight, "Import warnings banner must appear above table")
+
+        store.lastImportWarnings = []
+        pumpRunLoop()
+        XCTAssertEqual(tableScrollHeight(in: mainWindow.contentView), baselineHeight, accuracy: 1)
+
+        // Select newly imported Safari shortcut, then restore initial backup -> stale selection reconciled to nil.
+        let importedID = ShortcutEntry.id(forAppMenu: "com.apple.Safari", title: "Show Inspector")
+        ui.selectedEntryID = importedID
+        let initialBackup = try XCTUnwrap(store.backups.last)
+        try await store.restore(initialBackup)
+        pumpRunLoop()
+        XCTAssertNil(store.entry(id: importedID))
+        XCTAssertNil(ui.selectedEntryID)
+    }
+
+    func testFlow12_ReloadAllBackgroundErrorAndPickerEmptyStates() async throws {
+        let store = makeStore()
+        await store.reloadAll()
+        let ui = UIState()
+
+        let tempHotkey = CustomHotkey(
+            name: "Ephemeral",
+            combo: nil,
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")
+        )
+        try store.addCustomHotkey(tempHotkey)
+        ui.selectedEntryID = ShortcutEntry.id(forCustom: tempHotkey.id)
+        ui.hasUnsavedDetailEdits = true
+
+        let (mainWindow, _) = hostInWindow(
+            MainView()
+                .environment(store)
+                .environment(ui)
+        )
+        defer { mainWindow.orderOut(nil) }
+
+        let heightBeforeError = tableScrollHeight(in: mainWindow.contentView)
+        store.backgroundError = PresentableError(title: "Reload Failed", message: "Corrupted custom hotkeys file")
+        pumpRunLoop()
+        XCTAssertLessThan(tableScrollHeight(in: mainWindow.contentView), heightBeforeError)
+
+        store.backgroundError = nil
+        pumpRunLoop()
+        XCTAssertEqual(tableScrollHeight(in: mainWindow.contentView), heightBeforeError, accuracy: 1)
+
+        // Simulate external deletion on disk + reloadAll() -> stale selectedEntryID and dirty flag cleared.
+        try store.storage.save([])
+        await store.reloadAll()
+        pumpRunLoop()
+        XCTAssertNil(ui.selectedEntryID)
+        XCTAssertFalse(ui.hasUnsavedDetailEdits)
+
+        // RunningAppMenuPickerSheet for non-running bundle mounts cleanly without Picker warnings.
+        let start = Date()
+        let (pickerWindow, _) = hostInWindow(
+            RunningAppMenuPickerSheet(bundleID: "com.example.NotRunningApp") { _ in },
+            size: NSSize(width: 520, height: 420)
+        )
+        defer { pickerWindow.orderOut(nil) }
+        pumpRunLoop(seconds: 0.25)
+        assertAllPickersValid(in: pickerWindow.contentView, since: start)
+    }
+}

@@ -53,6 +53,12 @@ struct NewCustomHotkeySheet: View {
         errorMessage = nil
         do {
             try store.addCustomHotkey(draft)
+            ui.searchText = ""
+            ui.comboFilter = nil
+            if ui.sidebar != .all && ui.sidebar != .custom {
+                ui.sidebar = .custom
+            }
+            ui.hasUnsavedDetailEdits = false
             ui.selectedEntryID = ShortcutEntry.id(forCustom: draft.id)
             dismiss()
         } catch {

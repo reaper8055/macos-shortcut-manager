@@ -75,67 +75,70 @@ struct CustomHotkeyFormFields<Footer: View>: View {
                 }
             }
 
-            switch hotkey.action.kind {
-            case .launchApp:
-                Picker("Application", selection: $hotkey.action.value) {
-                    if hotkey.action.value.isEmpty {
-                        Text("Select Application…").tag("")
-                    } else if !store.installedApps.contains(where: { $0.bundleID == hotkey.action.value }) {
-                        let display = InstalledApps.displayName(for: hotkey.action.value)
-                        Text(display == hotkey.action.value ? hotkey.action.value : "\(display) (\(hotkey.action.value))")
-                            .tag(hotkey.action.value)
+            Group {
+                switch hotkey.action.kind {
+                case .launchApp:
+                    Picker("Application", selection: $hotkey.action.value) {
+                        if hotkey.action.value.isEmpty {
+                            Text("Select Application…").tag("")
+                        } else if !store.installedApps.contains(where: { $0.bundleID == hotkey.action.value }) {
+                            let display = InstalledApps.displayName(for: hotkey.action.value)
+                            Text(display == hotkey.action.value ? hotkey.action.value : "\(display) (\(hotkey.action.value))")
+                                .tag(hotkey.action.value)
+                        }
+                        ForEach(store.installedApps) { app in
+                            Text("\(app.name) (\(app.bundleID))").tag(app.bundleID)
+                        }
                     }
-                    ForEach(store.installedApps) { app in
-                        Text("\(app.name) (\(app.bundleID))").tag(app.bundleID)
-                    }
-                }
 
-            case .openURL:
-                LabeledContent("URL or Path") {
+                case .openURL:
+                    LabeledContent("URL or Path") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            TextField("https://example.com or /Applications/Notes.app", text: $hotkey.action.value)
+                                .textFieldStyle(.roundedBorder)
+                            Button("Choose File…") {
+                                let panel = NSOpenPanel()
+                                panel.canChooseFiles = true
+                                panel.canChooseDirectories = true
+                                if panel.runModal() == .OK, let url = panel.url {
+                                    hotkey.action.value = url.path
+                                }
+                            }
+                        }
+                    }
+
+                case .shellScript:
                     VStack(alignment: .leading, spacing: 6) {
-                        TextField("https://example.com or /Applications/Notes.app", text: $hotkey.action.value)
-                            .textFieldStyle(.roundedBorder)
-                        Button("Choose File…") {
-                            let panel = NSOpenPanel()
-                            panel.canChooseFiles = true
-                            panel.canChooseDirectories = true
-                            if panel.runModal() == .OK, let url = panel.url {
-                                hotkey.action.value = url.path
+                        Text("Shell Script (/bin/zsh)")
+                            .font(.callout)
+                        MonospacedScriptEditor(text: $hotkey.action.value)
+                    }
+
+                case .appleScript:
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("AppleScript")
+                            .font(.callout)
+                        MonospacedScriptEditor(text: $hotkey.action.value)
+                    }
+
+                case .runShortcut:
+                    if shortcutsList.isEmpty {
+                        TextField("Shortcut Name", text: $hotkey.action.value)
+                    } else {
+                        Picker("Shortcut", selection: $hotkey.action.value) {
+                            if hotkey.action.value.isEmpty {
+                                Text("Select Shortcut…").tag("")
+                            } else if !shortcutsList.contains(hotkey.action.value) {
+                                Text("\(hotkey.action.value) (Not Installed)").tag(hotkey.action.value)
+                            }
+                            ForEach(shortcutsList, id: \.self) { name in
+                                Text(name).tag(name)
                             }
                         }
                     }
                 }
-
-            case .shellScript:
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Shell Script (/bin/zsh)")
-                        .font(.callout)
-                    MonospacedScriptEditor(text: $hotkey.action.value)
-                }
-
-            case .appleScript:
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("AppleScript")
-                        .font(.callout)
-                    MonospacedScriptEditor(text: $hotkey.action.value)
-                }
-
-            case .runShortcut:
-                if shortcutsList.isEmpty {
-                    TextField("Shortcut Name", text: $hotkey.action.value)
-                } else {
-                    Picker("Shortcut", selection: $hotkey.action.value) {
-                        if hotkey.action.value.isEmpty {
-                            Text("Select Shortcut…").tag("")
-                        } else if !shortcutsList.contains(hotkey.action.value) {
-                            Text("\(hotkey.action.value) (Not Installed)").tag(hotkey.action.value)
-                        }
-                        ForEach(shortcutsList, id: \.self) { name in
-                            Text(name).tag(name)
-                        }
-                    }
-                }
             }
+            .id(hotkey.action.kind)
 
             footer()
         }

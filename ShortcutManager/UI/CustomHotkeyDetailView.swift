@@ -2,10 +2,11 @@ import SwiftUI
 
 struct CustomHotkeyDetailView: View {
     @Environment(ShortcutStore.self) private var store
-    let hotkeyID: UUID
+    @Environment(UIState.self) private var ui
+    let hotkey: CustomHotkey
 
-    @State private var draft = CustomHotkey(name: "", combo: nil, action: HotkeyAction(kind: .launchApp, value: ""))
-    @State private var lastSynced: CustomHotkey?
+    @State private var draft: CustomHotkey
+    @State private var lastSynced: CustomHotkey
     @State private var hasExternalUpdate = false
     @State private var shortcutsList: [String] = []
     @State private var isTesting = false
@@ -13,7 +14,15 @@ struct CustomHotkeyDetailView: View {
     @State private var confirmDelete = false
     @State private var presentedError: PresentableError?
 
+    init(hotkey: CustomHotkey) {
+        self.hotkey = hotkey
+        _draft = State(initialValue: hotkey)
+        _lastSynced = State(initialValue: hotkey)
+    }
+
+    private var hotkeyID: UUID { hotkey.id }
     private var current: CustomHotkey? { store.customHotkey(id: hotkeyID) }
+    private var isDirty: Bool { draft != lastSynced }
 
     var body: some View {
         Group {
@@ -46,7 +55,7 @@ struct CustomHotkeyDetailView: View {
                                 systemImage: "arrow.triangle.2.circlepath",
                                 tintText: true,
                                 actionTitle: "Reload",
-                                action: sync
+                                action: { sync() }
                             )
                         }
 
@@ -73,12 +82,13 @@ struct CustomHotkeyDetailView: View {
                                         try store.updateCustomHotkey(draft)
                                         lastSynced = draft
                                         hasExternalUpdate = false
+                                        ui.hasUnsavedDetailEdits = false
                                     } catch {
                                         presentedError = PresentableError(error)
                                     }
                                 }
                                 .buttonStyle(.borderedProminent)
-                                .disabled(!draft.isValidForSave)
+                                .disabled(!isDirty || !draft.isValidForSave)
 
                                 Button {
                                     cancelTestTask()
@@ -118,6 +128,7 @@ struct CustomHotkeyDetailView: View {
                     message: "Are you sure you want to delete “\(current.name.isEmpty ? "Untitled Hotkey" : current.name)”?"
                 ) {
                     cancelTestTask()
+                    ui.hasUnsavedDetailEdits = false
                     do {
                         try store.deleteCustomHotkey(id: hotkeyID)
                     } catch {
@@ -127,29 +138,43 @@ struct CustomHotkeyDetailView: View {
             }
         }
         .onAppear { sync() }
-        .onDisappear { cancelTestTask() }
+        .onDisappear {
+            cancelTestTask()
+            ui.hasUnsavedDetailEdits = false
+            if store.lastActionFeedback?.hotkeyID == hotkeyID {
+                store.lastActionFeedback = nil
+            }
+        }
         .onChange(of: hotkeyID) { oldID, _ in
             cancelTestTask()
-            if store.lastActionFeedback?.hotkeyID == nil || store.lastActionFeedback?.hotkeyID == oldID {
+            if store.lastActionFeedback?.hotkeyID == oldID {
                 store.lastActionFeedback = nil
             }
             confirmDelete = false
+            sync(from: current ?? hotkey)
+        }
+        .onChange(of: isDirty) { _, dirty in
+            ui.hasUnsavedDetailEdits = dirty
+        }
+        .onChange(of: ui.discardDraftNonce) { _, _ in
             sync()
         }
         .errorAlert($presentedError)
         .onChange(of: current) { oldValue, newValue in
             guard let newValue else { return }
-            let isDirty = lastSynced.map { draft != $0 } ?? false
             if !isDirty {
                 draft = newValue
                 lastSynced = newValue
+                hasExternalUpdate = false
+                ui.hasUnsavedDetailEdits = false
+            } else if newValue == lastSynced {
                 hasExternalUpdate = false
             } else if let oldValue {
                 var withoutEnabledOld = oldValue
                 withoutEnabledOld.isEnabled = newValue.isEnabled
                 if withoutEnabledOld == newValue {
                     draft.isEnabled = newValue.isEnabled
-                    lastSynced?.isEnabled = newValue.isEnabled
+                    lastSynced.isEnabled = newValue.isEnabled
                 } else {
                     hasExternalUpdate = true
                 }
@@ -162,12 +187,12 @@ struct CustomHotkeyDetailView: View {
         }
     }
 
-    private func sync() {
-        if let current {
-            draft = current
-            lastSynced = current
-        }
+    private func sync(from source: CustomHotkey? = nil) {
+        let target = source ?? current ?? hotkey
+        draft = target
+        lastSynced = target
         hasExternalUpdate = false
+        ui.hasUnsavedDetailEdits = false
     }
 
     private func cancelTestTask() {
@@ -179,8 +204,9 @@ struct CustomHotkeyDetailView: View {
 
 #if DEBUG
 #Preview("Custom Hotkey Detail") {
-    CustomHotkeyDetailView(hotkeyID: PreviewFixtures.sampleCustomHotkey.id)
+    CustomHotkeyDetailView(hotkey: PreviewFixtures.sampleCustomHotkey)
         .environment(PreviewFixtures.makeStore())
+        .environment(UIState())
         .frame(width: 440, height: 520)
 }
 #endif

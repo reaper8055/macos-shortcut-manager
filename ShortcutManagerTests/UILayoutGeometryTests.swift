@@ -300,6 +300,7 @@ final class UILayoutGeometryTests: XCTestCase {
         let appMenuSheetHost = NSHostingView(
             rootView: NewAppMenuShortcutSheet(initialDomain: nil)
                 .environment(store)
+                .environment(UIState())
         )
         XCTAssertLessThanOrEqual(appMenuSheetHost.fittingSize.height, 540)
     }

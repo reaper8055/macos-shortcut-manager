@@ -62,24 +62,30 @@ struct RunningAppMenuPickerSheet: View {
                     systemImage: "menubar.rectangle",
                     description: Text("Make sure the application is running and has a standard menu bar.")
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 TextField("Filter menu items…", text: $search)
                     .textFieldStyle(.roundedBorder)
 
-                List(filtered, selection: $selectedItemID) { item in
-                    HStack {
-                        Text(item.displayPath)
-                        Spacer()
-                        if let combo = item.combo {
-                            Text(combo.displayString)
-                                .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(.secondary)
+                if filtered.isEmpty {
+                    ContentUnavailableView.search(text: search)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(filtered, selection: $selectedItemID) { item in
+                        HStack {
+                            Text(item.displayPath)
+                            Spacer()
+                            if let combo = item.combo {
+                                Text(combo.displayString)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
                         }
-                    }
-                    .tag(item.id)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        pick(item)
+                        .tag(item.id)
+                        .contentShape(Rectangle())
+                        .onTapGesture(count: 2) {
+                            pick(item)
+                        }
                     }
                 }
             }

@@ -45,6 +45,7 @@ struct MenuBarView: View {
                         ui.searchText = ""
                         ui.comboFilter = nil
                         ui.selectedEntryID = nil
+                        ui.hasUnsavedDetailEdits = false
                         openMainWindow(selecting: nil)
                     } label: {
                         Label("\(store.conflictGroups.count)", systemImage: "exclamationmark.triangle.fill")
@@ -92,7 +93,8 @@ struct MenuBarView: View {
                     .accessibilityLabel("Dismiss error")
                 }
                 Divider()
-            } else if let feedback = store.lastActionFeedback {
+            }
+            if let feedback = store.lastActionFeedback {
                 HStack(spacing: 6) {
                     Image(systemName: feedback.isError ? "xmark.circle.fill" : "checkmark.circle.fill")
                         .foregroundStyle(feedback.isError ? .red : .secondary)
@@ -155,6 +157,7 @@ struct MenuBarView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(matchingEntries) { entry in
                             Button {
+                                query = ""
                                 openMainWindow(selecting: entry.id)
                             } label: {
                                 HStack {
@@ -185,7 +188,7 @@ struct MenuBarView: View {
                 ForEach(store.customHotkeys.prefix(6)) { hotkey in
                     HStack {
                         Button {
-                            Task { await store.run(hotkey.action) }
+                            Task { await store.run(hotkey.action, hotkeyID: hotkey.id) }
                         } label: {
                             Label(hotkey.name, systemImage: hotkey.action.kind.systemImage)
                                 .lineLimit(1)
@@ -207,6 +210,8 @@ struct MenuBarView: View {
                         ui.sidebar = .custom
                         ui.searchText = ""
                         ui.comboFilter = nil
+                        ui.selectedEntryID = nil
+                        ui.hasUnsavedDetailEdits = false
                         openMainWindow(selecting: nil)
                     } label: {
                         Text("+\(store.customHotkeys.count - 6) more")
@@ -224,6 +229,9 @@ struct MenuBarView: View {
             ui.sidebar = .all
             ui.searchText = ""
             ui.comboFilter = nil
+            if ui.selectedEntryID != id {
+                ui.hasUnsavedDetailEdits = false
+            }
             ui.selectedEntryID = id
         }
         AppDelegate.registerOpenMainWindowAction { openWindow(id: "main") }

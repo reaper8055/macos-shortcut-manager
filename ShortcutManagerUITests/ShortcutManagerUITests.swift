@@ -61,13 +61,14 @@ final class ShortcutManagerUITests: XCTestCase {
 
         let searchField = window.searchFields.firstMatch
         searchField.clearAndType("Lock Screen")
-        XCTAssertTrue(window.staticTexts["1 shortcuts"].waitForExistence(timeout: 3))
+        XCTAssertTrue(window.staticTexts["1 shortcut"].waitForExistence(timeout: 3))
         XCTAssertTrue(window.staticTexts["Lock Screen"].exists)
 
         searchField.clearAndType("zzz_no_match_zzz")
         XCTAssertTrue(window.staticTexts["0 shortcuts"].waitForExistence(timeout: 3))
-
-        searchField.clearAndType("")
+        XCTAssertTrue(window.staticTexts["No Matching Shortcuts"].waitForExistence(timeout: 3))
+        let clearFiltersButton = window.buttons["Clear Filters"]
+        clearFiltersButton.waitAndTap()
         XCTAssertTrue(window.staticTexts["Lock Screen"].waitForExistence(timeout: 3))
     }
 
@@ -99,7 +100,7 @@ final class ShortcutManagerUITests: XCTestCase {
         XCTAssertTrue(newSheet.waitForNonExistence(timeout: 3))
 
         customItem.click()
-        XCTAssertTrue(window.staticTexts["1 shortcuts"].waitForExistence(timeout: 3))
+        XCTAssertTrue(window.staticTexts["1 shortcut"].waitForExistence(timeout: 3))
         XCTAssertTrue(window.staticTexts["UI Test Hotkey"].waitForExistence(timeout: 3))
 
         // 3. Edit the custom hotkey name in the detail inspector

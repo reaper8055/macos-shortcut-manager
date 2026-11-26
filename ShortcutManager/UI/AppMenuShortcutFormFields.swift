@@ -53,6 +53,12 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
                 Picker("Application", selection: $domain) {
                     Text("All Applications (Global)").tag(PreferenceDomains.global)
                     Divider()
+                    if domain != PreferenceDomains.global,
+                       !store.installedApps.contains(where: { $0.bundleID == domain }) {
+                        let display = InstalledApps.displayName(for: domain)
+                        Text(display == domain ? domain : "\(display) (\(domain))")
+                            .tag(domain)
+                    }
                     ForEach(store.installedApps) { app in
                         Text("\(app.name) (\(app.bundleID))").tag(app.bundleID)
                     }

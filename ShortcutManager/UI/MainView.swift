@@ -1,6 +1,13 @@
 import SwiftUI
 
 struct MainView: View {
+    private struct SelectionReconcileKey: Equatable {
+        let sidebar: SidebarItem?
+        let searchText: String
+        let comboFilter: KeyCombo?
+        let storeRevision: Int
+    }
+
     @Environment(ShortcutStore.self) private var store
     @Environment(UIState.self) private var ui
     @Environment(\.openWindow) private var openWindow
@@ -12,13 +19,28 @@ struct MainView: View {
         filterCache.entries(for: store, ui: ui)
     }
 
+    private var reconcileKey: SelectionReconcileKey {
+        SelectionReconcileKey(
+            sidebar: ui.sidebar,
+            searchText: ui.searchText,
+            comboFilter: ui.comboFilter,
+            storeRevision: store.revision
+        )
+    }
+
+    private var hasActiveFilters: Bool {
+        !ui.searchText.trimmingCharacters(in: .whitespaces).isEmpty || ui.comboFilter != nil
+    }
+
     var body: some View {
         @Bindable var ui = ui
         let isConflicts = ui.sidebar == .conflicts
+        let conflictGroups = isConflicts
+            ? store.filteredConflictGroups(query: ui.searchText, comboFilter: ui.comboFilter)
+            : []
         let entries = isConflicts ? [] : filteredEntries
-        let filterCount = isConflicts
-            ? store.filteredConflictGroups(query: ui.searchText, comboFilter: ui.comboFilter).count
-            : entries.count
+        let filterCount = isConflicts ? conflictGroups.count : entries.count
+        let visibleEntryIDs = Set((isConflicts ? conflictGroups.flatMap(\.entries) : entries).map(\.id))
 
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView()
@@ -46,8 +68,29 @@ struct MainView: View {
                         store.needsLogout = false
                     }
                 }
+                if store.customHotkeysPaused {
+                    StatusBanner(
+                        severity: .warning,
+                        message: "Custom hotkeys are paused and will not trigger globally.",
+                        cornerRadius: 0,
+                        actionTitle: "Resume"
+                    ) {
+                        store.customHotkeysPaused = false
+                    }
+                }
+                if !store.lastImportWarnings.isEmpty {
+                    StatusBanner(
+                        severity: .warning,
+                        message: importWarningsSummary(store.lastImportWarnings),
+                        recovery: store.lastImportWarnings.count > 1 ? store.lastImportWarnings.joined(separator: " ") : nil,
+                        cornerRadius: 0,
+                        actionTitle: "Dismiss"
+                    ) {
+                        store.lastImportWarnings = []
+                    }
+                }
 
-                filterBar(count: filterCount)
+                filterBar(count: filterCount, isConflicts: isConflicts)
 
                 Divider()
 
@@ -66,6 +109,7 @@ struct MainView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
+                    guard ui.presentedSheet == nil else { return }
                     ui.presentedSheet = .newCustomHotkey
                 } label: {
                     Label("New Custom Hotkey", systemImage: "plus")
@@ -73,6 +117,7 @@ struct MainView: View {
                 .help("Create a custom global hotkey (⌘N)")
 
                 Button {
+                    guard ui.presentedSheet == nil else { return }
                     if case .appMenuDomain(let d) = ui.sidebar {
                         ui.presentedSheet = .newAppMenuShortcut(domain: d)
                     } else {
@@ -100,6 +145,7 @@ struct MainView: View {
             case .newAppMenuShortcut(let domain):
                 NewAppMenuShortcutSheet(initialDomain: domain)
                     .environment(store)
+                    .environment(ui)
             case .exportProfile:
                 ExportProfileSheet()
                     .environment(store)
@@ -110,6 +156,38 @@ struct MainView: View {
         }
         .onAppear {
             AppDelegate.registerOpenMainWindowAction { openWindow(id: "main") }
+            ui.reconcileSelection(visibleEntryIDs: visibleEntryIDs)
+        }
+        .onChange(of: reconcileKey) { _, _ in
+            let currentIsConflicts = ui.sidebar == .conflicts
+            let currentVisibleIDs: Set<String>
+            if currentIsConflicts {
+                currentVisibleIDs = Set(
+                    store.filteredConflictGroups(query: ui.searchText, comboFilter: ui.comboFilter)
+                        .flatMap(\.entries)
+                        .map(\.id)
+                )
+            } else {
+                currentVisibleIDs = Set(filteredEntries.map(\.id))
+            }
+            ui.reconcileSelection(visibleEntryIDs: currentVisibleIDs)
+        }
+        .confirmationDialog(
+            "Discard Unsaved Changes?",
+            isPresented: Binding(
+                get: { ui.pendingNavigation != nil },
+                set: { if !$0 { ui.cancelPendingNavigation() } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Discard", role: .destructive) {
+                ui.confirmDiscardPendingNavigation()
+            }
+            Button("Keep Editing", role: .cancel) {
+                ui.cancelPendingNavigation()
+            }
+        } message: {
+            Text("You have unsaved edits in the current shortcut. Do you want to discard them?")
         }
         .errorAlert($presentedError)
         .frame(minWidth: 1080, minHeight: 560)
@@ -117,7 +195,21 @@ struct MainView: View {
 
     // MARK: Subviews
 
-    private func filterBar(count: Int) -> some View {
+    private func importWarningsSummary(_ warnings: [String]) -> String {
+        if warnings.count == 1, let first = warnings.first {
+            return first
+        }
+        return "\(warnings.count) shortcuts were skipped during profile import."
+    }
+
+    static func filterCountLabel(count: Int, isConflicts: Bool) -> String {
+        let noun = isConflicts
+            ? (count == 1 ? "conflict" : "conflicts")
+            : (count == 1 ? "shortcut" : "shortcuts")
+        return "\(count) \(noun)"
+    }
+
+    private func filterBar(count: Int, isConflicts: Bool) -> some View {
         @Bindable var ui = ui
         return HStack(spacing: 12) {
             LabeledContent {
@@ -133,7 +225,7 @@ struct MainView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Text("\(count) shortcuts")
+            Text(Self.filterCountLabel(count: count, isConflicts: isConflicts))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -141,9 +233,16 @@ struct MainView: View {
         .padding(.vertical, 8)
     }
 
+    @ViewBuilder
     private func entriesTableView(entries: [ShortcutEntry]) -> some View {
-        @Bindable var ui = ui
-        return Table(entries, selection: $ui.selectedEntryID) {
+        if entries.isEmpty {
+            emptyEntriesView
+        } else {
+            let selectionBinding = Binding<String?>(
+                get: { ui.selectedEntryID },
+                set: { ui.requestSelectEntry($0) }
+            )
+            Table(entries, selection: selectionBinding) {
             TableColumn("Shortcut") { entry in
                 HStack(spacing: 6) {
                     if store.conflictingIDs.contains(entry.id) {
@@ -205,6 +304,61 @@ struct MainView: View {
             }
             .width(44)
         }
+        }
+    }
+
+    @ViewBuilder
+    private var emptyEntriesView: some View {
+        if hasActiveFilters {
+            ContentUnavailableView {
+                Label("No Matching Shortcuts", systemImage: "magnifyingglass")
+            } description: {
+                Text("No shortcuts match the active search or key filter.")
+            } actions: {
+                Button("Clear Filters") {
+                    ui.searchText = ""
+                    ui.comboFilter = nil
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            let copy = emptyScopeCopy
+            ContentUnavailableView(
+                copy.title,
+                systemImage: copy.systemImage,
+                description: Text(copy.description)
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var emptyScopeCopy: (title: String, systemImage: String, description: String) {
+        switch ui.sidebar ?? .all {
+        case .custom:
+            (
+                "No Custom Hotkeys",
+                "bolt.fill",
+                "Click + in the toolbar or press ⌘N to create a custom global hotkey."
+            )
+        case .appMenusAll, .appMenuDomain:
+            (
+                "No App Menu Shortcuts",
+                "menubar.rectangle",
+                "Add an app menu shortcut to assign or override keyboard shortcuts for menu items."
+            )
+        case .systemAll, .systemCategory:
+            (
+                "No System Shortcuts",
+                "apple.logo",
+                "No system shortcuts were found in this category."
+            )
+        case .all, .conflicts:
+            (
+                "No Shortcuts",
+                "keyboard",
+                "No shortcuts are configured yet."
+            )
+        }
     }
 
     @ViewBuilder
@@ -218,8 +372,10 @@ struct MainView: View {
                 AppMenuShortcutDetailView(entry: entry)
                     .id(entry.id)
             case .custom(let uuid):
-                CustomHotkeyDetailView(hotkeyID: uuid)
-                    .id(entry.id)
+                if let hotkey = store.customHotkey(id: uuid) {
+                    CustomHotkeyDetailView(hotkey: hotkey)
+                        .id(entry.id)
+                }
             }
         } else {
             ContentUnavailableView(

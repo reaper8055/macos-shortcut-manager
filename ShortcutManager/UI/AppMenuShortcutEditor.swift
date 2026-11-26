@@ -7,22 +7,52 @@ struct AppMenuShortcutDetailView: View {
         let appName: String
     }
 
+    private struct SyncedSnapshot: Equatable {
+        let menuTitle: String
+        let useFullPath: Bool
+        let combo: KeyCombo?
+    }
+
     @Environment(ShortcutStore.self) private var store
     @Environment(UIState.self) private var ui
     let entry: ShortcutEntry
 
-    @State private var menuTitle: String = ""
+    @State private var menuTitle: String
     @State private var combo: KeyCombo?
-    @State private var useFullPath = false
+    @State private var useFullPath: Bool
+    @State private var lastSynced: SyncedSnapshot
+    @State private var hasExternalUpdate = false
+    @State private var isSaving = false
     @State private var relaunchRequest: RelaunchRequest?
     @State private var relaunchError: String?
     @State private var showMenuPicker = false
     @State private var confirmDelete = false
     @State private var presentedError: PresentableError?
 
+    init(entry: ShortcutEntry) {
+        self.entry = entry
+        let snapshot = Self.snapshot(for: entry)
+        _menuTitle = State(initialValue: snapshot.menuTitle)
+        _useFullPath = State(initialValue: snapshot.useFullPath)
+        _combo = State(initialValue: snapshot.combo)
+        _lastSynced = State(initialValue: snapshot)
+    }
+
     private var domainAndTitle: (domain: String, title: String)? {
         if case .appMenu(let d, let t) = entry.source { return (d, t) }
         return nil
+    }
+
+    private var liveEntry: ShortcutEntry? {
+        store.entry(id: entry.id)
+    }
+
+    private var currentSnapshot: SyncedSnapshot {
+        SyncedSnapshot(menuTitle: menuTitle, useFullPath: useFullPath, combo: combo)
+    }
+
+    private var isDirty: Bool {
+        currentSnapshot != lastSynced
     }
 
     private var parsedMenuTitle: String {
@@ -41,22 +71,35 @@ struct AppMenuShortcutDetailView: View {
         Group {
             if let info = domainAndTitle {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label("App Menu Shortcut", systemImage: "menubar.rectangle")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text(entry.title)
-                                .font(.title2.bold())
-                            Text(entry.category)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Label("App Menu Shortcut", systemImage: "menubar.rectangle")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Text(entry.title)
+                                    .font(.title2.bold())
+                                Text(entry.category)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button(role: .destructive) {
+                                confirmDelete = true
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
                         }
-                        Spacer()
-                        Button(role: .destructive) {
-                            confirmDelete = true
-                        } label: {
-                            Label("Delete", systemImage: "trash")
+
+                        if hasExternalUpdate {
+                            StatusBanner(
+                                severity: .warning,
+                                message: "This shortcut was updated externally. Reload to discard your unsaved edits.",
+                                systemImage: "arrow.triangle.2.circlepath",
+                                tintText: true,
+                                actionTitle: "Reload",
+                                action: { sync(from: liveEntry ?? entry) }
+                            )
                         }
                     }
                     .padding(20)
@@ -100,6 +143,7 @@ struct AppMenuShortcutDetailView: View {
                     message: "This will remove the custom shortcut for “\(entry.title)” in \(entry.category)."
                 ) {
                     relaunchRequest = nil
+                    ui.hasUnsavedDetailEdits = false
                     Task {
                         do {
                             try await store.removeAppMenuShortcut(domain: info.domain, menuTitle: info.title)
@@ -110,13 +154,29 @@ struct AppMenuShortcutDetailView: View {
                 }
             }
         }
-        .onAppear { sync() }
-        .onChange(of: entry) { _, _ in
-            relaunchRequest = nil
-            relaunchError = nil
-            showMenuPicker = false
-            confirmDelete = false
-            sync()
+        .onAppear { sync(from: liveEntry ?? entry) }
+        .onDisappear { ui.hasUnsavedDetailEdits = false }
+        .onChange(of: isDirty) { _, dirty in
+            ui.hasUnsavedDetailEdits = dirty
+        }
+        .onChange(of: ui.discardDraftNonce) { _, _ in
+            sync(from: liveEntry ?? entry)
+        }
+        .onChange(of: entry) { oldEntry, newEntry in
+            if oldEntry.id != newEntry.id {
+                relaunchRequest = nil
+                relaunchError = nil
+                showMenuPicker = false
+                confirmDelete = false
+                isSaving = false
+                sync(from: newEntry)
+            } else if !isSaving {
+                handleExternalUpdate(newEntry)
+            }
+        }
+        .onChange(of: liveEntry) { _, newValue in
+            guard let newValue, !isSaving else { return }
+            handleExternalUpdate(newValue)
         }
         .task(id: relaunchRequest) {
             guard let request = relaunchRequest else { return }
@@ -136,7 +196,7 @@ struct AppMenuShortcutDetailView: View {
             saveChanges(info: info)
         }
         .buttonStyle(.borderedProminent)
-        .disabled(!isComboEncodable || parsedMenuTitle.isEmpty)
+        .disabled(!isDirty || !isComboEncodable || parsedMenuTitle.isEmpty || isSaving)
     }
 
     @ViewBuilder
@@ -154,10 +214,12 @@ struct AppMenuShortcutDetailView: View {
     }
 
     private func saveChanges(info: (domain: String, title: String)) {
-        guard let combo, isComboEncodable else { return }
+        guard !isSaving, let combo, isComboEncodable else { return }
         let storedTitle = parsedMenuTitle
         guard !storedTitle.isEmpty else { return }
+        isSaving = true
         let previousEntryID = entry.id
+        let wasSelected = (ui.selectedEntryID == previousEntryID)
         Task {
             do {
                 try await store.setAppMenuShortcut(
@@ -166,36 +228,81 @@ struct AppMenuShortcutDetailView: View {
                     combo: combo,
                     replacing: info.title
                 )
-                if ui.selectedEntryID == previousEntryID {
+                let (savedMenuTitle, savedUseFullPath) = AppMenuShortcutsProvider.editablePath(storedTitle)
+                let savedSnapshot = SyncedSnapshot(
+                    menuTitle: savedMenuTitle,
+                    useFullPath: savedUseFullPath,
+                    combo: combo
+                )
+                applySnapshot(savedSnapshot)
+                hasExternalUpdate = false
+                ui.hasUnsavedDetailEdits = false
+                isSaving = false
+                if ui.selectedEntryID == previousEntryID || (wasSelected && ui.selectedEntryID == nil) {
                     ui.selectedEntryID = ShortcutEntry.id(forAppMenu: info.domain, title: storedTitle)
                 }
             } catch {
+                isSaving = false
                 presentedError = PresentableError(error)
             }
         }
     }
 
-    private func sync() {
+    private static func snapshot(for entry: ShortcutEntry) -> SyncedSnapshot {
         if case .appMenu(_, let rawTitle) = entry.source {
-            (menuTitle, useFullPath) = AppMenuShortcutsProvider.editablePath(rawTitle)
+            let (title, fullPath) = AppMenuShortcutsProvider.editablePath(rawTitle)
+            return SyncedSnapshot(menuTitle: title, useFullPath: fullPath, combo: entry.combo)
         }
-        combo = entry.combo
+        return SyncedSnapshot(menuTitle: "", useFullPath: false, combo: entry.combo)
+    }
+
+    private func applySnapshot(_ snapshot: SyncedSnapshot) {
+        menuTitle = snapshot.menuTitle
+        useFullPath = snapshot.useFullPath
+        combo = snapshot.combo
+        lastSynced = snapshot
+    }
+
+    private func handleExternalUpdate(_ newValue: ShortcutEntry) {
+        let snapshot = Self.snapshot(for: newValue)
+        if !isDirty {
+            applySnapshot(snapshot)
+            hasExternalUpdate = false
+            ui.hasUnsavedDetailEdits = false
+        } else if snapshot == lastSynced {
+            hasExternalUpdate = false
+        } else {
+            hasExternalUpdate = true
+        }
+    }
+
+    private func sync(from source: ShortcutEntry) {
+        applySnapshot(Self.snapshot(for: source))
+        hasExternalUpdate = false
+        ui.hasUnsavedDetailEdits = false
     }
 }
 
 /// Sheet for creating a brand-new App Menu shortcut.
 struct NewAppMenuShortcutSheet: View {
     @Environment(ShortcutStore.self) private var store
+    @Environment(UIState.self) private var ui
     @Environment(\.dismiss) private var dismiss
 
     let initialDomain: String?
 
-    @State private var selectedDomain: String = PreferenceDomains.global
+    @State private var selectedDomain: String
     @State private var menuTitle: String = ""
     @State private var combo: KeyCombo?
     @State private var useFullPath = false
     @State private var showMenuPicker = false
     @State private var errorMessage: String?
+    @State private var isSaving = false
+
+    init(initialDomain: String?) {
+        self.initialDomain = initialDomain
+        _selectedDomain = State(initialValue: initialDomain ?? PreferenceDomains.global)
+    }
 
     private var parsedMenuTitle: String {
         AppMenuShortcutsProvider.parseUserInput(menuTitle, useFullPath: useFullPath)
@@ -234,17 +341,16 @@ struct NewAppMenuShortcutSheet: View {
             Divider()
 
             SheetFooterButtons(
-                primaryTitle: "Add Shortcut",
-                isPrimaryDisabled: !isComboEncodable || parsedMenuTitle.isEmpty,
+                primaryTitle: isSaving ? "Adding…" : "Add Shortcut",
+                isPrimaryDisabled: !isComboEncodable || parsedMenuTitle.isEmpty || isSaving,
+                isBusy: isSaving,
                 onCancel: { dismiss() },
                 onPrimary: addShortcut
             )
             .padding(20)
         }
         .frame(minWidth: 480, idealWidth: 540, minHeight: 340, idealHeight: 400, maxHeight: 520)
-        .onAppear {
-            if let initialDomain { selectedDomain = initialDomain }
-        }
+        .interactiveDismissDisabled(isSaving)
         .sheet(isPresented: $showMenuPicker) {
             RunningAppMenuPickerSheet(bundleID: selectedDomain) { pickedTitle in
                 (menuTitle, useFullPath) = AppMenuShortcutsProvider.editablePath(pickedTitle)
@@ -253,15 +359,26 @@ struct NewAppMenuShortcutSheet: View {
     }
 
     private func addShortcut() {
-        guard let combo, isComboEncodable else { return }
+        guard !isSaving, let combo, isComboEncodable else { return }
         let storedTitle = parsedMenuTitle
         guard !storedTitle.isEmpty else { return }
         errorMessage = nil
+        isSaving = true
+        let domain = selectedDomain
         Task {
             do {
-                try await store.setAppMenuShortcut(domain: selectedDomain, menuTitle: storedTitle, combo: combo)
+                try await store.setAppMenuShortcut(domain: domain, menuTitle: storedTitle, combo: combo)
+                ui.searchText = ""
+                ui.comboFilter = nil
+                if ui.sidebar != .all && ui.sidebar != .appMenusAll && ui.sidebar != .appMenuDomain(domain) {
+                    ui.sidebar = .appMenuDomain(domain)
+                }
+                ui.hasUnsavedDetailEdits = false
+                ui.selectedEntryID = ShortcutEntry.id(forAppMenu: domain, title: storedTitle)
+                isSaving = false
                 dismiss()
             } catch {
+                isSaving = false
                 errorMessage = PresentableError(error).message
             }
         }
@@ -279,5 +396,6 @@ struct NewAppMenuShortcutSheet: View {
 #Preview("New App Menu Shortcut") {
     NewAppMenuShortcutSheet(initialDomain: "com.apple.Safari")
         .environment(PreviewFixtures.makeStore())
+        .environment(UIState())
 }
 #endif

@@ -27,9 +27,15 @@ struct SidebarView: View {
     @Environment(ShortcutStore.self) private var store
     @Environment(UIState.self) private var ui
 
+    private var sidebarSelection: Binding<SidebarItem?> {
+        Binding(
+            get: { ui.sidebar },
+            set: { ui.requestSelectSidebar($0) }
+        )
+    }
+
     var body: some View {
-        @Bindable var ui = ui
-        List(selection: $ui.sidebar) {
+        List(selection: sidebarSelection) {
             Section("Overview") {
                 NavigationLink(value: SidebarItem.all) {
                     Label("All Shortcuts", systemImage: "command")

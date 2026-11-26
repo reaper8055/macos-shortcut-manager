@@ -8,8 +8,14 @@ struct ConflictsListView: View {
         store.filteredConflictGroups(query: ui.searchText, comboFilter: ui.comboFilter)
     }
 
+    private var entrySelection: Binding<String?> {
+        Binding(
+            get: { ui.selectedEntryID },
+            set: { ui.requestSelectEntry($0) }
+        )
+    }
+
     var body: some View {
-        @Bindable var ui = ui
         if store.conflictGroups.isEmpty {
             ContentUnavailableView(
                 "No Shortcut Conflicts",
@@ -27,7 +33,7 @@ struct ConflictsListView: View {
                 ContentUnavailableView.search(text: ui.searchText)
             }
         } else {
-            List(selection: $ui.selectedEntryID) {
+            List(selection: entrySelection) {
                 ForEach(filteredGroups) { group in
                     Section {
                         ForEach(group.entries) { entry in

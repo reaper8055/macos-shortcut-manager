@@ -5,8 +5,14 @@ struct SystemShortcutDetailView: View {
     let entry: ShortcutEntry
 
     @State private var combo: KeyCombo?
-    @State private var isEnabled: Bool = false
+    @State private var isEnabled: Bool
     @State private var presentedError: PresentableError?
+
+    init(entry: ShortcutEntry) {
+        self.entry = entry
+        _combo = State(initialValue: entry.combo)
+        _isEnabled = State(initialValue: entry.isEnabled)
+    }
 
     private var systemID: Int? {
         if case .system(let id) = entry.source { return id }

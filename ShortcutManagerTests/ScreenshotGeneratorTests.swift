@@ -277,8 +277,9 @@ final class ScreenshotGeneratorTests: XCTestCase {
         let scriptHK = try XCTUnwrap(store.customHotkeys.last)
         store.lastActionFeedback = ActionFeedback(message: "Copied HEAD SHA to clipboard", isError: false, hotkeyID: scriptHK.id)
         try await captureStandaloneView(
-            rootView: CustomHotkeyDetailView(hotkeyID: scriptHK.id)
+            rootView: CustomHotkeyDetailView(hotkey: scriptHK)
                 .environment(store)
+                .environment(UIState())
                 .background(Color(nsColor: .windowBackgroundColor)),
             size: NSSize(width: 480, height: 430),
             styleMask: [.borderless],

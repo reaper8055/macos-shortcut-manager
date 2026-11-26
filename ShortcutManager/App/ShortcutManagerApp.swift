@@ -26,6 +26,12 @@ enum PresentedSheet: Identifiable, Hashable {
     }
 }
 
+/// Pending navigation blocked by unsaved detail edits.
+enum PendingNavigation: Equatable {
+    case selectEntry(String?)
+    case selectSidebar(SidebarItem?)
+}
+
 /// UI-only state shared between the main window, menu bar and commands.
 @MainActor
 @Observable
@@ -35,6 +41,54 @@ final class UIState {
     var presentedSheet: PresentedSheet?
     var searchText = ""
     var comboFilter: KeyCombo?
+    var hasUnsavedDetailEdits = false
+    var pendingNavigation: PendingNavigation?
+    var discardDraftNonce = 0
+
+    func requestSelectEntry(_ id: String?) {
+        guard id != selectedEntryID else { return }
+        if hasUnsavedDetailEdits {
+            pendingNavigation = .selectEntry(id)
+        } else {
+            selectedEntryID = id
+        }
+    }
+
+    func requestSelectSidebar(_ item: SidebarItem?) {
+        guard item != sidebar else { return }
+        if hasUnsavedDetailEdits {
+            pendingNavigation = .selectSidebar(item)
+        } else {
+            sidebar = item
+        }
+    }
+
+    func confirmDiscardPendingNavigation() {
+        guard let pending = pendingNavigation else { return }
+        pendingNavigation = nil
+        hasUnsavedDetailEdits = false
+        discardDraftNonce &+= 1
+        switch pending {
+        case .selectEntry(let id):
+            selectedEntryID = id
+        case .selectSidebar(let item):
+            sidebar = item
+        }
+    }
+
+    func cancelPendingNavigation() {
+        pendingNavigation = nil
+    }
+
+    func reconcileSelection(visibleEntryIDs: Set<String>) {
+        if let selectedEntryID, !visibleEntryIDs.contains(selectedEntryID) {
+            self.selectedEntryID = nil
+            hasUnsavedDetailEdits = false
+            if case .selectEntry = pendingNavigation {
+                pendingNavigation = nil
+            }
+        }
+    }
 }
 
 @main
@@ -119,12 +173,18 @@ private struct ShortcutCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Custom Hotkey…") {
                 ensureMainWindow()
+                guard ui.presentedSheet == nil else { return }
                 ui.presentedSheet = .newCustomHotkey
             }
             .keyboardShortcut("n")
             Button("New App Menu Shortcut…") {
                 ensureMainWindow()
-                ui.presentedSheet = .newAppMenuShortcut(domain: nil)
+                guard ui.presentedSheet == nil else { return }
+                if case .appMenuDomain(let domain) = ui.sidebar {
+                    ui.presentedSheet = .newAppMenuShortcut(domain: domain)
+                } else {
+                    ui.presentedSheet = .newAppMenuShortcut(domain: nil)
+                }
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
         }
@@ -132,11 +192,13 @@ private struct ShortcutCommands: Commands {
             Divider()
             Button("Import Profile…") {
                 ensureMainWindow()
+                guard ui.presentedSheet == nil else { return }
                 ProfileFilePanels.importProfile(ui: ui)
             }
             .keyboardShortcut("o")
             Button("Export Profile…") {
                 ensureMainWindow()
+                guard ui.presentedSheet == nil else { return }
                 ui.presentedSheet = .exportProfile
             }
             .keyboardShortcut("e", modifiers: [.command, .shift])
