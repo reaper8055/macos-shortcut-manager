@@ -108,9 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Explicitly pushes the selected AppIcon variant to the Dock tile, bypassing stale LaunchServices/IconServices cache.
     @MainActor static func applyApplicationIcon(variant: AppIconVariant? = nil) {
-        let resolved = variant
-            ?? AppIconVariant(rawValue: UserDefaults.standard.string(forKey: AppSettingsKey.iconVariant) ?? "")
-            ?? .optionA
+        let resolved = variant ?? AppSettingsKey.iconVariant(in: .standard)
         if let icon = NSImage(named: resolved.appIconImageName) ?? NSImage(named: "AppIcon") {
             NSApp.applicationIconImage = icon
             NSApp.dockTile.display()
@@ -137,33 +135,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// Returns true for standard titled, normal-level non-panel, non-sheet, non-main windows.
+    static func isRegularNonMainWindow(
+        isPanel: Bool,
+        isSheet: Bool,
+        hasSheetParent: Bool,
+        styleMask: NSWindow.StyleMask,
+        level: NSWindow.Level,
+        identifier: String?
+    ) -> Bool {
+        !isPanel
+            && !isSheet
+            && !hasSheetParent
+            && styleMask.contains(.titled)
+            && level == .normal
+            && identifier?.hasPrefix("main") != true
+    }
+
+    @MainActor static func isRegularNonMainWindow(_ window: NSWindow) -> Bool {
+        isRegularNonMainWindow(
+            isPanel: window is NSPanel,
+            isSheet: window.isSheet,
+            hasSheetParent: window.sheetParent != nil,
+            styleMask: window.styleMask,
+            level: window.level,
+            identifier: window.identifier?.rawValue
+        )
+    }
+
     /// Brings the main window forward, deminiaturizing or opening it via SwiftUI when needed.
     @MainActor static func showMainWindow(using openWindow: (() -> Void)? = nil) {
         NSApp.setActivationPolicy(.regular)
         applyApplicationIcon()
+        guard !focusMainWindowIfPresent() else { return }
         let action = openWindow ?? openMainWindowAction
-        if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }),
-           window.isVisible || window.isMiniaturized {
-            focusMainWindowIfPresent()
+        if let action {
+            pendingShowMainWindow = false
+            action()
         } else {
-            if let action {
-                pendingShowMainWindow = false
-                action()
-            } else {
-                pendingShowMainWindow = true
-            }
-            NSApp.activate()
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    if !focusMainWindowIfPresent() {
-                        NSApp.activate()
-                    }
+            pendingShowMainWindow = true
+        }
+        NSApp.activate()
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                if !focusMainWindowIfPresent() {
+                    NSApp.activate()
                 }
             }
         }
     }
 
-    /// Opens and activates the Settings window, deminiaturizing any minimized non-main window.
+    /// Opens and activates the Settings window, deminiaturizing and focusing any regular non-main window.
     @MainActor static func showSettingsWindow(using openSettings: () -> Void) {
         NSApp.setActivationPolicy(.regular)
         applyApplicationIcon()
@@ -171,8 +193,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                for window in NSApp.windows where window.isMiniaturized && window.identifier?.rawValue.hasPrefix("main") != true {
-                    window.deminiaturize(nil)
+                for window in NSApp.windows where (window.isVisible || window.isMiniaturized) && isRegularNonMainWindow(window) {
+                    if window.isMiniaturized {
+                        window.deminiaturize(nil)
+                    }
+                    window.makeKeyAndOrderFront(nil)
                 }
                 NSApp.activate()
             }

@@ -1,6 +1,53 @@
 import AppKit
 import SwiftUI
 
+enum CustomHotkeyFormValidation {
+    static func nameValidationError(for name: String) -> String? {
+        if name.count > CustomHotkey.maxNameLength {
+            return CustomHotkey.ValidationError.nameTooLong(name.count, maxLength: CustomHotkey.maxNameLength).localizedDescription
+        }
+        let hasInvalidScalars = !name.unicodeScalars.allSatisfy {
+            !CharacterSet.controlCharacters.contains($0)
+                && !CharacterSet.newlines.contains($0)
+                && !MenuShortcutValidator.isBidiControlScalar($0)
+        }
+        if hasInvalidScalars {
+            return CustomHotkey.ValidationError.invalidNameCharacters.localizedDescription
+        }
+        return nil
+    }
+
+    static func actionValidationError(for action: HotkeyAction) -> String? {
+        if !action.value.isEmpty {
+            do {
+                try action.validate()
+            } catch HotkeyAction.ValidationError.emptyValue {
+                return nil
+            } catch {
+                return error.localizedDescription
+            }
+        }
+        guard !action.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        if action.kind == .openURL,
+           case .failure(let message) = ActionRunner.validateOpenURL(action.value) {
+            return message
+        }
+        return nil
+    }
+
+    static func canSave(_ hotkey: CustomHotkey) -> Bool {
+        hotkey.isValidForSave
+            && nameValidationError(for: hotkey.name) == nil
+            && actionValidationError(for: hotkey.action) == nil
+    }
+
+    static func canTest(_ action: HotkeyAction) -> Bool {
+        action.isValidForSave && actionValidationError(for: action) == nil
+    }
+}
+
 struct CustomHotkeyFormFields<Footer: View>: View {
     @Environment(ShortcutStore.self) private var store
     @Binding var hotkey: CustomHotkey
@@ -50,9 +97,19 @@ struct CustomHotkeyFormFields<Footer: View>: View {
     }
 
     var body: some View {
+        let nameError = CustomHotkeyFormValidation.nameValidationError(for: hotkey.name)
+        let actionError = CustomHotkeyFormValidation.actionValidationError(for: hotkey.action)
         Form {
-            TextField("Name", text: $hotkey.name, prompt: Text("e.g. Open Terminal"))
-                .focused($isNameFocused)
+            VStack(alignment: .leading, spacing: 4) {
+                TextField("Name", text: $hotkey.name, prompt: Text("e.g. Open Terminal"))
+                    .focused($isNameFocused)
+                if let nameError {
+                    Label(nameError, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
 
             Toggle("Enabled", isOn: $hotkey.isEnabled)
 
@@ -71,6 +128,7 @@ struct CustomHotkeyFormFields<Footer: View>: View {
                               systemImage: "exclamationmark.triangle.fill")
                             .font(.caption)
                             .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -100,7 +158,7 @@ struct CustomHotkeyFormFields<Footer: View>: View {
                 case .openURL:
                     LabeledContent("URL or Path") {
                         VStack(alignment: .leading, spacing: 6) {
-                            TextField("https://example.com or /Applications/Notes.app", text: $hotkey.action.value)
+                            TextField("https://example.com or ~/Documents/Notes.pdf", text: $hotkey.action.value)
                                 .textFieldStyle(.roundedBorder)
                             Button("Choose File…") {
                                 let panel = NSOpenPanel()
@@ -117,14 +175,14 @@ struct CustomHotkeyFormFields<Footer: View>: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Shell Script (/bin/zsh)")
                             .font(.callout)
-                        MonospacedScriptEditor(text: $hotkey.action.value)
+                        MonospacedScriptEditor(text: $hotkey.action.value, accessibilityLabel: "Shell script")
                     }
 
                 case .appleScript:
                     VStack(alignment: .leading, spacing: 6) {
                         Text("AppleScript")
                             .font(.callout)
-                        MonospacedScriptEditor(text: $hotkey.action.value)
+                        MonospacedScriptEditor(text: $hotkey.action.value, accessibilityLabel: "AppleScript")
                     }
 
                 case .runShortcut:
@@ -145,6 +203,13 @@ struct CustomHotkeyFormFields<Footer: View>: View {
                 }
             }
             .id(hotkey.action.kind)
+
+            if let actionError {
+                Label(actionError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             footer()
         }

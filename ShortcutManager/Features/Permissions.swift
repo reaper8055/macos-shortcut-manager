@@ -12,11 +12,13 @@ enum Permissions {
         AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
     }
 
+    @discardableResult
     @MainActor
-    static func openAccessibilitySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
+    static func openAccessibilitySettings() -> Bool {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else {
+            return false
         }
+        return NSWorkspace.shared.open(url)
     }
 }
 
@@ -42,11 +44,13 @@ enum LaunchAtLogin {
 
     static var isEnabled: Bool { status == .enabled }
 
+    @discardableResult
     @MainActor
-    static func openLoginItemsSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
-            NSWorkspace.shared.open(url)
+    static func openLoginItemsSettings() -> Bool {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") else {
+            return false
         }
+        return NSWorkspace.shared.open(url)
     }
 
     static func set(_ enabled: Bool) throws {

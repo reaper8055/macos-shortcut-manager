@@ -37,11 +37,25 @@ enum AppSettingsKey {
     static let customHotkeysPaused = "customHotkeysPaused"
     static let iconVariant = "iconVariant"
 
+    static let defaultHoldDuration: Double = 1.0
+    static let holdDurationRange: ClosedRange<Double> = 0.4...3.0
+
+    /// Clamps hold duration to `holdDurationRange`, falling back to `defaultHoldDuration` for non-finite or non-positive values.
+    static func clampedHoldDuration(from raw: Double) -> Double {
+        guard raw.isFinite, raw > 0 else { return defaultHoldDuration }
+        return min(max(raw, holdDurationRange.lowerBound), holdDurationRange.upperBound)
+    }
+
+    /// Reads the configured `AppIconVariant` from `defaults`, falling back to `.optionA`.
+    static func iconVariant(in defaults: UserDefaults = .standard) -> AppIconVariant {
+        AppIconVariant(rawValue: defaults.string(forKey: iconVariant) ?? "") ?? .optionA
+    }
+
     static func registerDefaults(in defaults: UserDefaults = .standard) {
         defaults.register(defaults: [
             hideDockIconWhenClosed: true,
             cheatSheetEnabled: true,
-            cheatSheetHoldDuration: 1.0,
+            cheatSheetHoldDuration: defaultHoldDuration,
             showMenuBarIcon: true,
             customHotkeysPaused: false,
             iconVariant: AppIconVariant.optionA.rawValue,

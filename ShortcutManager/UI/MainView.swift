@@ -100,6 +100,7 @@ struct MainView: View {
                     entriesTableView(entries: entries)
                 }
             }
+            .frame(minWidth: 520)
             .navigationSplitViewColumnWidth(min: 520, ideal: 580)
         } detail: {
             detailPane

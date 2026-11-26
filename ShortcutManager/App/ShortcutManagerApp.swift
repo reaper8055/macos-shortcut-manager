@@ -2,11 +2,23 @@ import SwiftUI
 
 enum AppEnvironment {
     /// True when the app is hosting unit tests: skip hotkeys, monitors and other side effects.
-    static let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        || NSClassFromString("XCTestCase") != nil
+    static let isRunningTests: Bool = {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
+        #else
+        false
+        #endif
+    }()
 
     /// True when launched by XCUITest (`--ui-testing`): uses an isolated in-memory backend and temporary directory.
-    static let isUITesting = CommandLine.arguments.contains("--ui-testing")
+    static let isUITesting: Bool = {
+        #if DEBUG
+        CommandLine.arguments.contains("--ui-testing")
+        #else
+        false
+        #endif
+    }()
 }
 
 /// Sheets that can be opened from menus / toolbar.
@@ -30,6 +42,7 @@ enum PresentedSheet: Identifiable, Hashable {
 enum PendingNavigation: Equatable {
     case selectEntry(String?)
     case selectSidebar(SidebarItem?)
+    case navigate(sidebar: SidebarItem?, entryID: String?, clearFilters: Bool)
 }
 
 /// UI-only state shared between the main window, menu bar and commands.
@@ -63,6 +76,25 @@ final class UIState {
         }
     }
 
+    func requestNavigate(sidebar targetSidebar: SidebarItem? = nil, selecting entryID: String? = nil, clearFilters: Bool = true) {
+        if hasUnsavedDetailEdits {
+            pendingNavigation = .navigate(sidebar: targetSidebar, entryID: entryID, clearFilters: clearFilters)
+        } else {
+            applyNavigation(sidebar: targetSidebar, entryID: entryID, clearFilters: clearFilters)
+        }
+    }
+
+    private func applyNavigation(sidebar targetSidebar: SidebarItem?, entryID: String?, clearFilters: Bool) {
+        if clearFilters {
+            searchText = ""
+            comboFilter = nil
+        }
+        if let targetSidebar {
+            sidebar = targetSidebar
+        }
+        selectedEntryID = entryID
+    }
+
     func confirmDiscardPendingNavigation() {
         guard let pending = pendingNavigation else { return }
         pendingNavigation = nil
@@ -73,6 +105,8 @@ final class UIState {
             selectedEntryID = id
         case .selectSidebar(let item):
             sidebar = item
+        case .navigate(let targetSidebar, let entryID, let clearFilters):
+            applyNavigation(sidebar: targetSidebar, entryID: entryID, clearFilters: clearFilters)
         }
     }
 

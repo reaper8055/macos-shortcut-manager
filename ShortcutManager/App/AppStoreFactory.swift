@@ -15,7 +15,7 @@ enum AppStoreFactory {
         }
 
         let tempRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ShortcutManager-Test-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+            .appendingPathComponent("ShortcutManager-Test-\(UUID().uuidString)", isDirectory: true)
 
         let (initialDomains, candidateDomains) = fixtureConfiguration(isScreenshots: isScreenshots)
         let backend = InMemoryPreferencesBackend(initialDomains)

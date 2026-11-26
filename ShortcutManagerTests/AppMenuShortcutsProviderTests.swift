@@ -82,7 +82,10 @@ final class AppMenuShortcutsProviderTests: XCTestCase {
         XCTAssertTrue(AppMenuShortcutsProvider.editablePath(nested).isNested)
         XCTAssertFalse(AppMenuShortcutsProvider.editablePath("Zoom").isNested)
 
-        XCTAssertEqual(AppMenuShortcutsProvider.parseUserInput("File >   > Export…", useFullPath: true), "\u{1b}File\u{1b}Export…")
+        XCTAssertEqual(AppMenuShortcutsProvider.parseUserInput("File > Export…", useFullPath: true), "\u{1b}File\u{1b}Export…")
+        XCTAssertEqual(AppMenuShortcutsProvider.parseUserInput("File > ", useFullPath: true), "")
+        XCTAssertEqual(AppMenuShortcutsProvider.parseUserInput("> Export…", useFullPath: true), "")
+        XCTAssertEqual(AppMenuShortcutsProvider.parseUserInput("File >   > Export…", useFullPath: true), "")
         XCTAssertEqual(AppMenuShortcutsProvider.parseUserInput("> >", useFullPath: true), "")
     }
 

@@ -41,9 +41,13 @@ struct ShortcutRecorderView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Button {
+                    let willStart = !session.isRecording
                     session.toggle(store: store, interpreter: interpreter) { updated in
                         combo = updated
                         onChange?(updated)
+                    }
+                    if willStart && session.isRecording {
+                        isRecorderButtonFocused = true
                     }
                 } label: {
                     HStack(spacing: 6) {
@@ -85,6 +89,7 @@ struct ShortcutRecorderView: View {
                         session.clearValidation()
                         combo = nil
                         onChange?(nil)
+                        RecorderSession.postAnnouncement("Shortcut cleared", window: session.anchorBox.view?.window)
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
@@ -99,12 +104,14 @@ struct ShortcutRecorderView: View {
                 Text("OS-reserved shortcuts (e.g., ⌘Space, ⌘Tab) are intercepted by macOS.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let validationMessage = session.validationMessage {
                 Label(validationMessage, systemImage: "info.circle")
                     .font(.caption)
                     .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if !conflicts.isEmpty {
@@ -114,6 +121,7 @@ struct ShortcutRecorderView: View {
                               systemImage: "exclamationmark.triangle.fill")
                             .font(.caption)
                             .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }

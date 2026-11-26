@@ -36,6 +36,7 @@ struct ExportProfileSheet: View {
             Text("Choose which sections to include in the exported JSON file:")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             Form {
                 Toggle("Customized System Shortcuts (\(store.systemEntries.filter(\.isCustomized).count))", isOn: $includeSystem)
@@ -167,6 +168,7 @@ struct ImportProfileSheet: View {
                 Text("A safety backup will be created automatically before applying these changes.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 ImportChangesTable(changes: changes, selectedChangeID: $selectedChangeID)
 

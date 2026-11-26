@@ -2,14 +2,18 @@ import SwiftUI
 
 struct CheatSheetSettingsTab: View {
     @AppStorage(AppSettingsKey.cheatSheetEnabled) private var cheatSheetEnabled = true
-    @AppStorage(AppSettingsKey.cheatSheetHoldDuration) private var cheatSheetHoldDuration = 1.0
+    @AppStorage(AppSettingsKey.cheatSheetHoldDuration) private var cheatSheetHoldDuration = AppSettingsKey.defaultHoldDuration
+
+    private var clampedDuration: Double {
+        AppSettingsKey.clampedHoldDuration(from: cheatSheetHoldDuration)
+    }
 
     var body: some View {
         Form {
             Section {
                 Toggle("Show shortcut cheat sheet when holding ⌘", isOn: $cheatSheetEnabled)
-                Slider(value: $cheatSheetHoldDuration, in: 0.4...3.0, step: 0.2) {
-                    Text("Hold duration: \(cheatSheetHoldDuration, specifier: "%.1f")s")
+                Slider(value: $cheatSheetHoldDuration, in: AppSettingsKey.holdDurationRange, step: 0.2) {
+                    Text("Hold duration: \(clampedDuration, specifier: "%.1f")s")
                 }
                 Text("Hold the Command (⌘) key by itself in any application to see an overlay of its menu shortcuts. Requires Accessibility permission for other apps.")
                     .font(.caption)
@@ -37,6 +41,12 @@ struct CheatSheetSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            let clamped = AppSettingsKey.clampedHoldDuration(from: cheatSheetHoldDuration)
+            if clamped != cheatSheetHoldDuration {
+                cheatSheetHoldDuration = clamped
+            }
+        }
     }
 }
 

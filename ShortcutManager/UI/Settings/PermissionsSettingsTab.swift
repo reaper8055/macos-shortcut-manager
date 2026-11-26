@@ -14,6 +14,7 @@ struct PermissionsSettingsTab: View {
                             .accessibilityHidden(true)
                         Text(accessibilityGranted ? "Granted" : "Not Granted")
                             .fontWeight(.medium)
+                            .accessibilityLabel("Accessibility permission: \(accessibilityGranted ? "Granted" : "Not Granted")")
                         Spacer()
                         Button {
                             accessibilityGranted = Permissions.accessibilityGranted

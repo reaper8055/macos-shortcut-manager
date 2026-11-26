@@ -304,4 +304,60 @@ final class UILayoutGeometryTests: XCTestCase {
         )
         XCTAssertLessThanOrEqual(appMenuSheetHost.fittingSize.height, 540)
     }
+
+    func testNarrowMultiLineBannersAndFormLabelsWrapWithoutClipping() async throws {
+        let longMessage = "This is a long warning banner message describing an action that could not be completed automatically."
+        let longRecovery = "Please review your settings and try again after quitting any background helper processes."
+        let narrowBannerHost = NSHostingView(
+            rootView: StatusBanner(
+                severity: .warning,
+                message: longMessage,
+                recovery: longRecovery,
+                actionTitle: "Retry",
+                action: {}
+            )
+            .frame(width: 280)
+        )
+        let bannerSize = narrowBannerHost.fittingSize
+        XCTAssertLessThanOrEqual(bannerSize.width, 281)
+        XCTAssertGreaterThan(bannerSize.height, 60, "StatusBanner message and recovery must wrap across multiple lines at 280pt")
+
+        let importBannerHost = NSHostingView(
+            rootView: ImportWarningsBanner(
+                containsExecutableScripts: true,
+                hasMultiLineScripts: true,
+                hasNonWebURLs: true,
+                hasCollisions: true,
+                hasSkippedItems: true,
+                disableExecutableScripts: .constant(true)
+            )
+            .frame(width: 340)
+        )
+        let importBannerSize = importBannerHost.fittingSize
+        XCTAssertLessThanOrEqual(importBannerSize.width, 341)
+        XCTAssertGreaterThan(importBannerSize.height, 220, "ImportWarningsBanner labels must wrap vertically at 340pt")
+
+        let tempDir = try TemporaryDirectory(prefix: "UILayoutFormWrap")
+        defer { tempDir.cleanup() }
+        let store = ShortcutStore.makeTestStore(in: tempDir.url, backend: InMemoryPreferencesBackend.seededBaseline())
+        await store.reloadAll()
+
+        let invalidURLHotkey = CustomHotkey(
+            name: "Blocked URL",
+            combo: nil,
+            action: HotkeyAction(kind: .openURL, value: "/Applications/Safari.app")
+        )
+        let formHost = NSHostingView(
+            rootView: CustomHotkeyFormFields(
+                hotkey: .constant(invalidURLHotkey),
+                excludingEntryID: nil,
+                shortcutsList: []
+            )
+            .environment(store)
+            .frame(width: 340)
+        )
+        let formSize = formHost.fittingSize
+        XCTAssertLessThanOrEqual(formSize.width, 341)
+        XCTAssertGreaterThan(formSize.height, 220)
+    }
 }

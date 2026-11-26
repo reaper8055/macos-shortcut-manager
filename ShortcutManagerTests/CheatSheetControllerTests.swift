@@ -66,12 +66,45 @@ final class CheatSheetControllerTests: XCTestCase {
         XCTAssertFalse(controller.isShowing)
 
         defaults.set(true, forKey: AppSettingsKey.cheatSheetEnabled)
-        defaults.set(10.0, forKey: AppSettingsKey.cheatSheetHoldDuration)
+        defaults.set(3.0, forKey: AppSettingsKey.cheatSheetHoldDuration)
         controller.handleFlagsChanged([.command, .capsLock])
         controller.handleFlagsChanged([.command, .option])
         controller.handleFlagsChanged([])
         XCTAssertFalse(controller.isShowing)
         XCTAssertFalse(controller.isPreviewMode)
+    }
+
+    func testHoldDurationClampingAndIconVariantFallback() {
+        XCTAssertEqual(AppSettingsKey.clampedHoldDuration(from: .nan), 1.0)
+        XCTAssertEqual(AppSettingsKey.clampedHoldDuration(from: .infinity), 1.0)
+        XCTAssertEqual(AppSettingsKey.clampedHoldDuration(from: -.infinity), 1.0)
+        XCTAssertEqual(AppSettingsKey.clampedHoldDuration(from: 0.0), 1.0)
+        XCTAssertEqual(AppSettingsKey.clampedHoldDuration(from: -2.0), 1.0)
+        XCTAssertEqual(AppSettingsKey.clampedHoldDuration(from: 0.1), 0.4)
+        XCTAssertEqual(AppSettingsKey.clampedHoldDuration(from: 0.4), 0.4)
+        XCTAssertEqual(AppSettingsKey.clampedHoldDuration(from: 1.8), 1.8)
+        XCTAssertEqual(AppSettingsKey.clampedHoldDuration(from: 3.0), 3.0)
+        XCTAssertEqual(AppSettingsKey.clampedHoldDuration(from: 10.0), 3.0)
+
+        XCTAssertEqual(controller.holdDuration, 1.0)
+        defaults.set(10.0, forKey: AppSettingsKey.cheatSheetHoldDuration)
+        XCTAssertEqual(controller.holdDuration, 3.0)
+        defaults.set(0.05, forKey: AppSettingsKey.cheatSheetHoldDuration)
+        XCTAssertEqual(controller.holdDuration, 0.4)
+        defaults.set(-1.0, forKey: AppSettingsKey.cheatSheetHoldDuration)
+        XCTAssertEqual(controller.holdDuration, 1.0)
+        defaults.set(Double.nan, forKey: AppSettingsKey.cheatSheetHoldDuration)
+        XCTAssertEqual(controller.holdDuration, 1.0)
+        defaults.set(Double.infinity, forKey: AppSettingsKey.cheatSheetHoldDuration)
+        XCTAssertEqual(controller.holdDuration, 1.0)
+
+        XCTAssertEqual(AppSettingsKey.iconVariant(in: defaults), .optionA)
+        defaults.set("invalid", forKey: AppSettingsKey.iconVariant)
+        XCTAssertEqual(AppSettingsKey.iconVariant(in: defaults), .optionA)
+        defaults.set("B", forKey: AppSettingsKey.iconVariant)
+        XCTAssertEqual(AppSettingsKey.iconVariant(in: defaults), .optionB)
+        defaults.set("C", forKey: AppSettingsKey.iconVariant)
+        XCTAssertEqual(AppSettingsKey.iconVariant(in: defaults), .optionC)
     }
 
     func testShouldDismissOnLocalMouseDownInsideVsOutsidePanelFrame() {

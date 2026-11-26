@@ -129,19 +129,20 @@ struct AppMenuShortcutsProvider: Sendable {
             } else if ch == ">" {
                 sawUnescapedSeparator = true
                 let trimmed = current.trimmingCharacters(in: .whitespaces)
-                if !trimmed.isEmpty { parts.append(trimmed) }
+                guard !trimmed.isEmpty else { return "" }
+                parts.append(trimmed)
                 current = ""
             } else {
                 current.append(ch)
             }
         }
         let trimmed = current.trimmingCharacters(in: .whitespaces)
-        if !trimmed.isEmpty { parts.append(trimmed) }
-        guard !parts.isEmpty else { return "" }
-        if !sawUnescapedSeparator {
-            return parts[0]
+        if sawUnescapedSeparator {
+            guard !trimmed.isEmpty else { return "" }
+            parts.append(trimmed)
+            return storedTitle(path: parts)
         }
-        return storedTitle(path: parts)
+        return trimmed
     }
 
     // MARK: Write

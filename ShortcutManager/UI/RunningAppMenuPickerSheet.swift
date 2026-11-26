@@ -44,6 +44,7 @@ struct RunningAppMenuPickerSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Accessibility permission is required to read another app's menu bar.",
                           systemImage: "hand.raised.fill")
+                        .fixedSize(horizontal: false, vertical: true)
                     HStack {
                         Button("Grant Accessibility Permission") {
                             Permissions.requestAccessibility()

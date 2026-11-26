@@ -192,4 +192,81 @@ final class ShortcutManagerUITests: XCTestCase {
 
         settingsWindow.typeKey("w", modifierFlags: .command)
     }
+
+    @MainActor
+    func testRecorderStopsOnSettingsWindowAndTabPassThrough() throws {
+        let (app, window) = launchMainWindow()
+
+        // 1. Tab passes through and stops active recording in sheet.
+        window.buttons["New Custom Hotkey"].waitAndTap()
+        let newSheet = window.sheets.firstMatch
+        XCTAssertTrue(newSheet.waitForExistence(timeout: 3))
+
+        let sheetRecorder = newSheet.buttons["Shortcut recorder"]
+        sheetRecorder.waitAndTap()
+        XCTAssertEqual(sheetRecorder.value as? String, "Recording")
+
+        newSheet.typeKey(.tab, modifierFlags: [])
+        XCTAssertEqual(sheetRecorder.value as? String, "None")
+
+        newSheet.buttons["Cancel"].waitAndTap()
+        XCTAssertTrue(newSheet.waitForNonExistence(timeout: 3))
+
+        // 2. Opening Settings via the app menu while main-window recorder is active stops recording.
+        let filterRecorder = window.buttons["Filter by key"]
+        filterRecorder.waitAndTap()
+        XCTAssertEqual(filterRecorder.value as? String, "Recording")
+
+        let appMenu = app.menuBars.menuBarItems.element(boundBy: 1)
+        appMenu.waitAndTap()
+        let settingsMenuItem = app.menuBars.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Settings'")).firstMatch
+        settingsMenuItem.waitAndTap()
+
+        let settingsPredicate = NSPredicate(
+            format: "identifier == 'com_apple_SwiftUI_Settings_window' OR title CONTAINS[c] 'Settings'"
+        )
+        let settingsWindow = app.windows.matching(settingsPredicate).firstMatch
+        XCTAssertTrue(settingsWindow.waitForExistence(timeout: 5))
+        settingsWindow.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(settingsWindow.waitForNonExistence(timeout: 3))
+
+        XCTAssertEqual(filterRecorder.value as? String, "None")
+    }
+
+    @MainActor
+    func testNewCustomHotkeyURLValidation() throws {
+        let (_, window) = launchMainWindow()
+
+        window.buttons["New Custom Hotkey"].waitAndTap()
+        let newSheet = window.sheets.firstMatch
+        XCTAssertTrue(newSheet.waitForExistence(timeout: 3))
+
+        let nameField = newSheet.textFields["Name"].exists
+            ? newSheet.textFields["Name"]
+            : newSheet.textFields.firstMatch
+        nameField.clearAndType("URL Validation Test")
+
+        let actionPicker = newSheet.popUpButtons["Action Type"].exists
+            ? newSheet.popUpButtons["Action Type"]
+            : newSheet.popUpButtons.element(boundBy: 0)
+        actionPicker.waitAndTap()
+        actionPicker.menuItems["Open URL / File"].waitAndTap()
+
+        let urlField = newSheet.textFields["URL or Path"].exists
+            ? newSheet.textFields["URL or Path"]
+            : newSheet.textFields.element(boundBy: 1)
+        urlField.clearAndType("/Applications/Safari.app")
+
+        XCTAssertTrue(
+            newSheet.staticTexts["Blocked executable, script, or application target"].waitForExistence(timeout: 3)
+        )
+        let createButton = newSheet.buttons["Create Hotkey"]
+        XCTAssertFalse(createButton.isEnabled)
+
+        urlField.clearAndType("https://example.com")
+        XCTAssertTrue(createButton.isEnabled)
+
+        newSheet.buttons["Cancel"].waitAndTap()
+        XCTAssertTrue(newSheet.waitForNonExistence(timeout: 3))
+    }
 }

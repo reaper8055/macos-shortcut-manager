@@ -122,10 +122,10 @@ final class RecorderSession {
     @ObservationIgnored private var keyMonitor: Any?
     @ObservationIgnored private var mouseMonitor: Any?
     @ObservationIgnored private var resignObserver: NSObjectProtocol?
+    @ObservationIgnored private var windowResignObserver: NSObjectProtocol?
 
     static func postAnnouncement(_ message: String, window: NSWindow? = nil) {
-        guard !message.isEmpty else { return }
-        let element: Any = window ?? (NSApp as Any)
+        guard !message.isEmpty, let element: Any = window ?? NSApp else { return }
         NSAccessibility.post(
             element: element,
             notification: .announcementRequested,
@@ -134,6 +134,12 @@ final class RecorderSession {
                 .priority: NSAccessibilityPriorityLevel.high.rawValue
             ]
         )
+    }
+
+    static func resignTextEditorIfNeeded(in window: NSWindow?) {
+        if let window, window.firstResponder is NSTextView {
+            window.makeFirstResponder(nil)
+        }
     }
 
     func clearValidation() {
@@ -159,9 +165,13 @@ final class RecorderSession {
     ) {
         guard !isRecording else { return }
         validationMessage = nil
-        anchorBox.view?.window?.makeFirstResponder(nil)
+        Self.resignTextEditorIfNeeded(in: anchorBox.view?.window)
         isRecording = true
         store.beginRecording(recorderID)
+        Self.postAnnouncement(
+            "Recording shortcut. Press a key combination, Escape to cancel, or Delete to clear.",
+            window: anchorBox.view?.window
+        )
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self, weak store] event in
             guard let self, let store else { return event }
@@ -218,6 +228,19 @@ final class RecorderSession {
                 self.stop(store: store)
             }
         }
+
+        if let window = anchorBox.view?.window {
+            windowResignObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: window,
+                queue: .main
+            ) { [weak self, weak store] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let store else { return }
+                    self.stop(store: store)
+                }
+            }
+        }
     }
 
     func stop(store: ShortcutStore) {
@@ -233,6 +256,10 @@ final class RecorderSession {
         if let resignObserver {
             NotificationCenter.default.removeObserver(resignObserver)
             self.resignObserver = nil
+        }
+        if let windowResignObserver {
+            NotificationCenter.default.removeObserver(windowResignObserver)
+            self.windowResignObserver = nil
         }
         if isRecording {
             isRecording = false
@@ -265,11 +292,13 @@ final class RecorderSession {
         case .cancel:
             validationMessage = nil
             stop(store: store)
+            Self.postAnnouncement("Shortcut recording cancelled", window: anchorBox.view?.window)
             return true
         case .clear:
             stop(store: store)
             validationMessage = nil
             onCommit(nil)
+            Self.postAnnouncement("Shortcut cleared", window: anchorBox.view?.window)
             return true
         case .passThrough:
             stop(store: store)
@@ -283,6 +312,7 @@ final class RecorderSession {
             validationMessage = nil
             stop(store: store)
             onCommit(captured)
+            Self.postAnnouncement("Shortcut set to \(captured.displayString)", window: anchorBox.view?.window)
             return true
         }
     }

@@ -39,6 +39,7 @@ struct CustomHotkeyDetailView: View {
                                 Text(current.action.summary)
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer()
                             Button(role: .destructive) {
@@ -88,7 +89,7 @@ struct CustomHotkeyDetailView: View {
                                     }
                                 }
                                 .buttonStyle(.borderedProminent)
-                                .disabled(!isDirty || !draft.isValidForSave)
+                                .disabled(!isDirty || !CustomHotkeyFormValidation.canSave(draft))
 
                                 Button {
                                     cancelTestTask()
@@ -104,7 +105,7 @@ struct CustomHotkeyDetailView: View {
                                 } label: {
                                     Label(isTesting ? "Running…" : "Test Action", systemImage: "play.fill")
                                 }
-                                .disabled(isTesting || !draft.action.isValidForSave)
+                                .disabled(isTesting || !CustomHotkeyFormValidation.canTest(draft.action))
                             }
 
                             if let feedback = store.lastActionFeedback,

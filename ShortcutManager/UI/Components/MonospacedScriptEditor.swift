@@ -4,6 +4,7 @@ import SwiftUI
 struct MonospacedScriptEditor: View {
     @Binding var text: String
     var minHeight: CGFloat = 90
+    var accessibilityLabel: String = "Script editor"
 
     var body: some View {
         TextEditor(text: $text)
@@ -13,5 +14,7 @@ struct MonospacedScriptEditor: View {
             .padding(4)
             .background(.background.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityHint("Enter multi-line script source")
     }
 }

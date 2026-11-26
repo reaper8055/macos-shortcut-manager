@@ -51,7 +51,7 @@ struct StatusBanner: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
             Image(systemName: systemImage ?? severity.defaultSystemImage)
                 .foregroundStyle(severity.color)
                 .accessibilityHidden(true)
@@ -59,10 +59,12 @@ struct StatusBanner: View {
                 Text(message)
                     .font(.caption)
                     .foregroundStyle(tintText ? severity.color : .primary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let recovery, !recovery.isEmpty {
                     Text(recovery)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .accessibilityElement(children: .combine)

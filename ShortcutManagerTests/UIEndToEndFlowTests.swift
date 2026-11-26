@@ -738,4 +738,131 @@ final class UIEndToEndFlowTests: XCTestCase {
         pumpRunLoop(seconds: 0.25)
         assertAllPickersValid(in: pickerWindow.contentView, since: start)
     }
+
+    func testFlow13_AppDelegateWindowPredicatesNavigationProtectionAndFormValidation() async throws {
+        // 1. AppDelegate.isRegularNonMainWindow predicates
+        let settingsWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 400),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        settingsWindow.identifier = NSUserInterfaceItemIdentifier("com_apple_SwiftUI_Settings_window")
+        XCTAssertTrue(AppDelegate.isRegularNonMainWindow(settingsWindow))
+
+        let mainWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 400),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        mainWindow.identifier = NSUserInterfaceItemIdentifier("main-AppWindow-1")
+        XCTAssertFalse(AppDelegate.isRegularNonMainWindow(mainWindow))
+
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+            styleMask: [.titled, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        XCTAssertFalse(AppDelegate.isRegularNonMainWindow(panel))
+
+        let borderless = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        XCTAssertFalse(AppDelegate.isRegularNonMainWindow(borderless))
+
+        let floating = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        floating.level = .floating
+        XCTAssertFalse(AppDelegate.isRegularNonMainWindow(floating))
+
+        XCTAssertFalse(AppDelegate.isRegularNonMainWindow(
+            isPanel: false, isSheet: true, hasSheetParent: false,
+            styleMask: [.titled], level: .normal, identifier: "settings"
+        ))
+        XCTAssertFalse(AppDelegate.isRegularNonMainWindow(
+            isPanel: false, isSheet: false, hasSheetParent: true,
+            styleMask: [.titled], level: .normal, identifier: "settings"
+        ))
+
+        // 2. UIState.requestNavigate protects unsaved detail edits
+        let ui = UIState()
+        ui.sidebar = .custom
+        ui.selectedEntryID = "custom.123"
+        ui.searchText = "filter"
+        ui.hasUnsavedDetailEdits = true
+
+        ui.requestNavigate(sidebar: .conflicts, selecting: nil, clearFilters: true)
+        XCTAssertEqual(ui.sidebar, .custom)
+        XCTAssertEqual(ui.selectedEntryID, "custom.123")
+        XCTAssertEqual(ui.searchText, "filter")
+        XCTAssertTrue(ui.hasUnsavedDetailEdits)
+        XCTAssertEqual(ui.pendingNavigation, .navigate(sidebar: .conflicts, entryID: nil, clearFilters: true))
+
+        ui.cancelPendingNavigation()
+        XCTAssertNil(ui.pendingNavigation)
+        XCTAssertTrue(ui.hasUnsavedDetailEdits)
+
+        let nonceBefore = ui.discardDraftNonce
+        ui.requestNavigate(sidebar: .all, selecting: "system.79", clearFilters: true)
+        ui.confirmDiscardPendingNavigation()
+        XCTAssertEqual(ui.sidebar, .all)
+        XCTAssertEqual(ui.selectedEntryID, "system.79")
+        XCTAssertEqual(ui.searchText, "")
+        XCTAssertFalse(ui.hasUnsavedDetailEdits)
+        XCTAssertEqual(ui.discardDraftNonce, nonceBefore + 1)
+
+        // 3. CustomHotkeyFormValidation inline validation (URL + control/bidi characters)
+        let blockedAppURL = CustomHotkey(
+            name: "Bad URL",
+            combo: nil,
+            action: HotkeyAction(kind: .openURL, value: "/Applications/Safari.app")
+        )
+        XCTAssertNotNil(CustomHotkeyFormValidation.actionValidationError(for: blockedAppURL.action))
+        XCTAssertFalse(CustomHotkeyFormValidation.canSave(blockedAppURL))
+
+        let blockedSchemeURL = CustomHotkey(
+            name: "Bad Scheme",
+            combo: nil,
+            action: HotkeyAction(kind: .openURL, value: "javascript:alert(1)")
+        )
+        XCTAssertNotNil(CustomHotkeyFormValidation.actionValidationError(for: blockedSchemeURL.action))
+        XCTAssertFalse(CustomHotkeyFormValidation.canSave(blockedSchemeURL))
+
+        let bidiName = CustomHotkey(
+            name: "Evil\u{202E}Name",
+            combo: nil,
+            action: HotkeyAction(kind: .openURL, value: "https://example.com")
+        )
+        XCTAssertNotNil(CustomHotkeyFormValidation.nameValidationError(for: bidiName.name))
+        XCTAssertFalse(CustomHotkeyFormValidation.canSave(bidiName))
+
+        let validDoc = CustomHotkey(
+            name: "Notes PDF",
+            combo: nil,
+            action: HotkeyAction(kind: .openURL, value: "~/Documents/Notes.pdf")
+        )
+        XCTAssertNil(CustomHotkeyFormValidation.actionValidationError(for: validDoc.action))
+        XCTAssertTrue(CustomHotkeyFormValidation.canSave(validDoc))
+
+        // 4. AppMenuShortcutFormValidation filters TCC-protected domains & rejects empty '>' segments
+        let apps = [
+            AppInfo(bundleID: "com.apple.Safari", name: "Safari", url: URL(fileURLWithPath: "/Applications/Safari.app")),
+            AppInfo(bundleID: "com.apple.Music", name: "Music", url: URL(fileURLWithPath: "/System/Applications/Music.app")),
+            AppInfo(bundleID: "com.apple.Photos", name: "Photos", url: URL(fileURLWithPath: "/System/Applications/Photos.app")),
+            AppInfo(bundleID: "com.apple.universalaccess", name: "Universal Access", url: URL(fileURLWithPath: "/System/Applications/Utilities"))
+        ]
+        XCTAssertEqual(AppMenuShortcutFormValidation.selectableApps(from: apps).map(\.bundleID), ["com.apple.Safari"])
+        XCTAssertNotNil(AppMenuShortcutFormValidation.menuTitleValidationError(menuTitle: "File > ", useFullPath: true))
+        XCTAssertNotNil(AppMenuShortcutFormValidation.menuTitleValidationError(menuTitle: "Zoom\n", useFullPath: false))
+        XCTAssertNil(AppMenuShortcutFormValidation.menuTitleValidationError(menuTitle: "File>Export…", useFullPath: true))
+    }
 }

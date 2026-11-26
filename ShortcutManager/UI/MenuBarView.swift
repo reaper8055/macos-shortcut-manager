@@ -41,11 +41,7 @@ struct MenuBarView: View {
                 Spacer()
                 if !store.conflictGroups.isEmpty {
                     Button {
-                        ui.sidebar = .conflicts
-                        ui.searchText = ""
-                        ui.comboFilter = nil
-                        ui.selectedEntryID = nil
-                        ui.hasUnsavedDetailEdits = false
+                        ui.requestNavigate(sidebar: .conflicts, selecting: nil, clearFilters: true)
                         openMainWindow(selecting: nil)
                     } label: {
                         Label("\(store.conflictGroups.count)", systemImage: "exclamationmark.triangle.fill")
@@ -74,7 +70,7 @@ struct MenuBarView: View {
             }
 
             if let error = store.backgroundError {
-                HStack(spacing: 6) {
+                HStack(alignment: .top, spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.red)
                         .accessibilityHidden(true)
@@ -82,6 +78,7 @@ struct MenuBarView: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                         .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityLabel("Error: \(error.message)")
                     Spacer()
                     Button {
@@ -96,7 +93,7 @@ struct MenuBarView: View {
                 Divider()
             }
             if let feedback = store.lastActionFeedback {
-                HStack(spacing: 6) {
+                HStack(alignment: .top, spacing: 6) {
                     Image(systemName: feedback.isError ? "xmark.circle.fill" : "checkmark.circle.fill")
                         .foregroundStyle(feedback.isError ? .red : .secondary)
                         .accessibilityHidden(true)
@@ -104,6 +101,7 @@ struct MenuBarView: View {
                         .font(.caption)
                         .foregroundStyle(feedback.isError ? .red : .secondary)
                         .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityLabel(feedback.isError ? "Error: \(feedback.message)" : feedback.message)
                     Spacer()
                     Button {
@@ -210,11 +208,7 @@ struct MenuBarView: View {
 
                 if store.customHotkeys.count > 6 {
                     Button {
-                        ui.sidebar = .custom
-                        ui.searchText = ""
-                        ui.comboFilter = nil
-                        ui.selectedEntryID = nil
-                        ui.hasUnsavedDetailEdits = false
+                        ui.requestNavigate(sidebar: .custom, selecting: nil, clearFilters: true)
                         openMainWindow(selecting: nil)
                     } label: {
                         Text("+\(store.customHotkeys.count - 6) more")
@@ -230,13 +224,7 @@ struct MenuBarView: View {
 
     private func openMainWindow(selecting id: String?) {
         if let id {
-            ui.sidebar = .all
-            ui.searchText = ""
-            ui.comboFilter = nil
-            if ui.selectedEntryID != id {
-                ui.hasUnsavedDetailEdits = false
-            }
-            ui.selectedEntryID = id
+            ui.requestNavigate(sidebar: .all, selecting: id, clearFilters: true)
         }
         AppDelegate.registerOpenMainWindowAction { openWindow(id: "main") }
         AppDelegate.showMainWindow(using: { openWindow(id: "main") })

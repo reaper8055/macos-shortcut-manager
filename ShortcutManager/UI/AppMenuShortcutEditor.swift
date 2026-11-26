@@ -23,6 +23,7 @@ struct AppMenuShortcutDetailView: View {
     @State private var lastSynced: SyncedSnapshot
     @State private var hasExternalUpdate = false
     @State private var isSaving = false
+    @State private var isDeleting = false
     @State private var relaunchRequest: RelaunchRequest?
     @State private var relaunchError: String?
     @State private var showMenuPicker = false
@@ -59,12 +60,20 @@ struct AppMenuShortcutDetailView: View {
         AppMenuShortcutsProvider.parseUserInput(menuTitle, useFullPath: useFullPath)
     }
 
+    private var menuTitleValidationError: String? {
+        AppMenuShortcutFormValidation.menuTitleValidationError(menuTitle: menuTitle, useFullPath: useFullPath)
+    }
+
     private var isComboEncodable: Bool {
         combo?.isEncodableForAppMenu(layout: KeyboardLayout.shared) == true
     }
 
     private var isRelaunching: Bool {
         relaunchRequest != nil
+    }
+
+    private var isBusy: Bool {
+        isSaving || isDeleting || isRelaunching
     }
 
     var body: some View {
@@ -87,8 +96,9 @@ struct AppMenuShortcutDetailView: View {
                             Button(role: .destructive) {
                                 confirmDelete = true
                             } label: {
-                                Label("Delete", systemImage: "trash")
+                                Label(isDeleting ? "Deleting…" : "Delete", systemImage: "trash")
                             }
+                            .disabled(isBusy)
                         }
 
                         if hasExternalUpdate {
@@ -142,9 +152,12 @@ struct AppMenuShortcutDetailView: View {
                     confirmTitle: "Delete",
                     message: "This will remove the custom shortcut for “\(entry.title)” in \(entry.category)."
                 ) {
+                    guard !isBusy else { return }
                     relaunchRequest = nil
+                    isDeleting = true
                     ui.hasUnsavedDetailEdits = false
                     Task {
+                        defer { isDeleting = false }
                         do {
                             try await store.removeAppMenuShortcut(domain: info.domain, menuTitle: info.title)
                         } catch {
@@ -169,13 +182,14 @@ struct AppMenuShortcutDetailView: View {
                 showMenuPicker = false
                 confirmDelete = false
                 isSaving = false
+                isDeleting = false
                 sync(from: newEntry)
-            } else if !isSaving {
+            } else if !isSaving && !isDeleting {
                 handleExternalUpdate(newEntry)
             }
         }
         .onChange(of: liveEntry) { _, newValue in
-            guard let newValue, !isSaving else { return }
+            guard let newValue, !isSaving, !isDeleting else { return }
             handleExternalUpdate(newValue)
         }
         .task(id: relaunchRequest) {
@@ -192,16 +206,18 @@ struct AppMenuShortcutDetailView: View {
 
     @ViewBuilder
     private func saveChangesButton(info: (domain: String, title: String)) -> some View {
-        Button("Save Changes") {
+        Button(isSaving ? "Saving…" : "Save Changes") {
             saveChanges(info: info)
         }
         .buttonStyle(.borderedProminent)
-        .disabled(!isDirty || !isComboEncodable || parsedMenuTitle.isEmpty || isSaving)
+        .disabled(!isDirty || !isComboEncodable || parsedMenuTitle.isEmpty || menuTitleValidationError != nil || isBusy)
     }
 
     @ViewBuilder
     private func relaunchButton(info: (domain: String, title: String)) -> some View {
-        if info.domain != PreferenceDomains.global && AppRelauncher.isRunning(info.domain) {
+        if info.domain != PreferenceDomains.global
+            && AppRelauncher.isRelaunchable(info.domain)
+            && AppRelauncher.isRunning(info.domain) {
             Button {
                 relaunchError = nil
                 relaunchRequest = RelaunchRequest(domain: info.domain, appName: entry.category)
@@ -209,18 +225,18 @@ struct AppMenuShortcutDetailView: View {
                 Label(isRelaunching ? "Relaunching…" : "Relaunch \(entry.category)",
                       systemImage: "arrow.clockwise")
             }
-            .disabled(isRelaunching)
+            .disabled(isBusy)
         }
     }
 
     private func saveChanges(info: (domain: String, title: String)) {
-        guard !isSaving, let combo, isComboEncodable else { return }
+        guard !isBusy, let combo, isComboEncodable, menuTitleValidationError == nil else { return }
         let storedTitle = parsedMenuTitle
         guard !storedTitle.isEmpty else { return }
         isSaving = true
         let previousEntryID = entry.id
-        let wasSelected = (ui.selectedEntryID == previousEntryID)
         Task {
+            defer { isSaving = false }
             do {
                 try await store.setAppMenuShortcut(
                     domain: info.domain,
@@ -237,12 +253,11 @@ struct AppMenuShortcutDetailView: View {
                 applySnapshot(savedSnapshot)
                 hasExternalUpdate = false
                 ui.hasUnsavedDetailEdits = false
-                isSaving = false
-                if ui.selectedEntryID == previousEntryID || (wasSelected && ui.selectedEntryID == nil) {
-                    ui.selectedEntryID = ShortcutEntry.id(forAppMenu: info.domain, title: storedTitle)
+                let newEntryID = ShortcutEntry.id(forAppMenu: info.domain, title: storedTitle)
+                if !isDeleting, ui.selectedEntryID == previousEntryID, store.entry(id: newEntryID) != nil {
+                    ui.selectedEntryID = newEntryID
                 }
             } catch {
-                isSaving = false
                 presentedError = PresentableError(error)
             }
         }
@@ -308,6 +323,10 @@ struct NewAppMenuShortcutSheet: View {
         AppMenuShortcutsProvider.parseUserInput(menuTitle, useFullPath: useFullPath)
     }
 
+    private var menuTitleValidationError: String? {
+        AppMenuShortcutFormValidation.menuTitleValidationError(menuTitle: menuTitle, useFullPath: useFullPath)
+    }
+
     private var isComboEncodable: Bool {
         combo?.isEncodableForAppMenu(layout: KeyboardLayout.shared) == true
     }
@@ -343,7 +362,7 @@ struct NewAppMenuShortcutSheet: View {
 
             SheetFooterButtons(
                 primaryTitle: isSaving ? "Adding…" : "Add Shortcut",
-                isPrimaryDisabled: !isComboEncodable || parsedMenuTitle.isEmpty || isSaving,
+                isPrimaryDisabled: !isComboEncodable || parsedMenuTitle.isEmpty || menuTitleValidationError != nil || isSaving,
                 isBusy: isSaving,
                 onCancel: { dismiss() },
                 onPrimary: addShortcut
@@ -360,7 +379,7 @@ struct NewAppMenuShortcutSheet: View {
     }
 
     private func addShortcut() {
-        guard !isSaving, let combo, isComboEncodable else { return }
+        guard !isSaving, let combo, isComboEncodable, menuTitleValidationError == nil else { return }
         let storedTitle = parsedMenuTitle
         guard !storedTitle.isEmpty else { return }
         errorMessage = nil
@@ -369,15 +388,13 @@ struct NewAppMenuShortcutSheet: View {
         Task {
             do {
                 try await store.setAppMenuShortcut(domain: domain, menuTitle: storedTitle, combo: combo)
-                ui.searchText = ""
-                ui.comboFilter = nil
-                if ui.sidebar != .all && ui.sidebar != .appMenusAll && ui.sidebar != .appMenuDomain(domain) {
-                    ui.sidebar = .appMenuDomain(domain)
-                }
-                ui.hasUnsavedDetailEdits = false
-                ui.selectedEntryID = ShortcutEntry.id(forAppMenu: domain, title: storedTitle)
+                let targetSidebar: SidebarItem = (ui.sidebar == .all || ui.sidebar == .appMenusAll || ui.sidebar == .appMenuDomain(domain))
+                    ? (ui.sidebar ?? .appMenuDomain(domain))
+                    : .appMenuDomain(domain)
+                let newID = ShortcutEntry.id(forAppMenu: domain, title: storedTitle)
                 isSaving = false
                 dismiss()
+                ui.requestNavigate(sidebar: targetSidebar, selecting: newID, clearFilters: true)
             } catch {
                 isSaving = false
                 errorMessage = PresentableError(error).message

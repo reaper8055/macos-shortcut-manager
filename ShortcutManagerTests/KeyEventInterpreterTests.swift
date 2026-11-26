@@ -332,4 +332,74 @@ final class KeyEventInterpreterTests: XCTestCase {
         XCTAssertEqual(store.filteredEntries(scope: .custom, query: "Terminal", enabledOnly: true).count, 1)
         XCTAssertEqual(store.filteredEntries(scope: .all, comboFilter: combo).count, 2)
     }
+
+    @MainActor
+    func testRecorderSessionFocusPreservationAndWindowDidResignKey() throws {
+        let tempDir = try TemporaryDirectory(prefix: "RecorderWindowTests")
+        defer { tempDir.cleanup() }
+        let store = ShortcutStore.makeTestStore(in: tempDir.url)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 120),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        let otherWindow = NSWindow(
+            contentRect: NSRect(x: 40, y: 40, width: 200, height: 100),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 120))
+        let button = NSButton(title: "Record", target: nil, action: nil)
+        let textView = NSTextView(frame: NSRect(x: 0, y: 40, width: 200, height: 40))
+        let anchorView = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 30))
+        contentView.addSubview(button)
+        contentView.addSubview(textView)
+        contentView.addSubview(anchorView)
+        window.contentView = contentView
+        window.orderBack(nil)
+        defer {
+            window.orderOut(nil)
+            otherWindow.orderOut(nil)
+        }
+
+        let session = RecorderSession()
+        session.anchorBox.view = anchorView
+        let interpreter = KeyEventInterpreter(requireModifier: true, allowFunctionModifier: false)
+
+        // 1. NSTextView first responder is resigned when recording starts
+        XCTAssertTrue(window.makeFirstResponder(textView))
+        XCTAssertTrue(window.firstResponder is NSTextView)
+        session.start(store: store, interpreter: interpreter) { _ in }
+        XCTAssertFalse(window.firstResponder is NSTextView)
+        session.stop(store: store)
+
+        // 2. Non-text responder (NSButton) is preserved so Tab/Shift-Tab key-view loop stays intact
+        XCTAssertTrue(window.makeFirstResponder(button))
+        session.start(store: store, interpreter: interpreter) { _ in }
+        XCTAssertTrue(window.firstResponder === button)
+        XCTAssertFalse(session.handleKeyInput(
+            KeyEventInput(keyCode: UInt16(kVK_Tab), modifiers: [.shift]),
+            store: store,
+            interpreter: interpreter,
+            onCommit: { _ in }
+        ))
+        XCTAssertFalse(session.isRecording)
+        XCTAssertTrue(window.firstResponder === button)
+
+        // 3. Unrelated window resigning key does not stop recording; recorder window resigning key stops recording
+        session.start(store: store, interpreter: interpreter) { _ in }
+        XCTAssertTrue(session.isRecording)
+        XCTAssertTrue(store.isRecording)
+
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: otherWindow)
+        XCTAssertTrue(session.isRecording)
+        XCTAssertTrue(store.isRecording)
+
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        XCTAssertFalse(session.isRecording)
+        XCTAssertFalse(store.isRecording)
+    }
 }

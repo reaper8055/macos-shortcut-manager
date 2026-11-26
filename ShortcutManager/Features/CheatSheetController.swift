@@ -40,8 +40,7 @@ final class CheatSheetController {
     }
 
     var holdDuration: Double {
-        let d = userDefaults.double(forKey: AppSettingsKey.cheatSheetHoldDuration)
-        return d > 0 ? d : 1.0
+        AppSettingsKey.clampedHoldDuration(from: userDefaults.double(forKey: AppSettingsKey.cheatSheetHoldDuration))
     }
 
     static func normalizedModifierFlags(_ rawFlags: NSEvent.ModifierFlags) -> NSEvent.ModifierFlags {

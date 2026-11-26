@@ -17,6 +17,7 @@ struct ImportWarningsBanner: View {
                 )
                 .font(.caption)
                 .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
             }
             if hasMultiLineScripts {
                 Label(
@@ -25,6 +26,7 @@ struct ImportWarningsBanner: View {
                 )
                 .font(.caption)
                 .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
             }
             if hasNonWebURLs {
                 Label(
@@ -33,6 +35,7 @@ struct ImportWarningsBanner: View {
                 )
                 .font(.caption)
                 .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
             }
             if hasCollisions {
                 Label(
@@ -41,6 +44,7 @@ struct ImportWarningsBanner: View {
                 )
                 .font(.caption)
                 .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
             }
             if hasSkippedItems {
                 Label(
@@ -49,6 +53,7 @@ struct ImportWarningsBanner: View {
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
             if containsExecutableScripts {
                 Toggle("Import script, Shortcut & local URL hotkeys as disabled (recommended)", isOn: $disableExecutableScripts)

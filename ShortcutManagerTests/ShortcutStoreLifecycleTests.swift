@@ -557,4 +557,29 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
         await fulfillment(of: [done], timeout: 5.0)
         XCTAssertTrue(store.needsLogout)
     }
+
+    func testAppStoreFactoryIsolationAndShutdownCleanup() throws {
+        XCTAssertTrue(AppEnvironment.isRunningTests)
+
+        let storeA = AppStoreFactory.makeStore()
+        let storeB = AppStoreFactory.makeStore()
+        defer {
+            storeA.shutdown()
+            storeB.shutdown()
+        }
+
+        let rootA = storeA.storage.fileURL.deletingLastPathComponent()
+        let rootB = storeB.storage.fileURL.deletingLastPathComponent()
+        XCTAssertNotEqual(rootA, rootB, "AppStoreFactory must create UUID-isolated temp directories")
+
+        try storeA.addCustomHotkey(CustomHotkey(
+            name: "Isolated Test Hotkey",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_I), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")
+        ))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: rootA.path))
+
+        storeA.shutdown()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rootA.path), "shutdown() must clean up AppStoreFactory tempRoot")
+    }
 }

@@ -6,6 +6,12 @@ struct BackupsSettingsTab: View {
     @Binding var presentedError: PresentableError?
 
     @State private var confirmRestoreBackup: Backup?
+    @State private var isRestoring = false
+    @State private var isCreatingSnapshot = false
+
+    private var isBusy: Bool {
+        isRestoring || isCreatingSnapshot
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -27,8 +33,11 @@ struct BackupsSettingsTab: View {
                     }
                 }
                 .fixedSize()
-                Button("Create Snapshot Now") {
+                Button(isCreatingSnapshot ? "Creating Snapshot…" : "Create Snapshot Now") {
+                    guard !isBusy else { return }
+                    isCreatingSnapshot = true
                     Task {
+                        defer { isCreatingSnapshot = false }
                         do {
                             try await store.createBackup(reason: "Manual snapshot")
                         } catch {
@@ -38,6 +47,7 @@ struct BackupsSettingsTab: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .fixedSize()
+                .disabled(isBusy)
             }
 
             if store.backups.isEmpty {
@@ -48,19 +58,25 @@ struct BackupsSettingsTab: View {
                 )
             } else {
                 List(store.backups) { backup in
+                    let title = backup.reason.isEmpty ? backup.id : backup.reason
+                    let timestamp = backup.createdAt.formatted(date: .abbreviated, time: .standard)
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(backup.reason.isEmpty ? backup.id : backup.reason)
+                            Text(title)
                                 .fontWeight(.medium)
-                            Text(backup.createdAt.formatted(date: .abbreviated, time: .standard))
+                            Text(timestamp)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("\(title), \(timestamp)")
                         Spacer()
                         Button("Restore…") {
                             confirmRestoreBackup = backup
                         }
                         .fixedSize()
+                        .disabled(isBusy)
+                        .accessibilityLabel("Restore \(title) from \(timestamp)")
                     }
                 }
             }
@@ -74,7 +90,10 @@ struct BackupsSettingsTab: View {
                 "This will restore system and app menu shortcuts to the snapshot from \(backup.createdAt.formatted()). A new backup of your current state will be saved first."
             },
             onConfirm: { backup in
+                guard !isBusy else { return }
+                isRestoring = true
                 Task {
+                    defer { isRestoring = false }
                     do {
                         try await store.restore(backup)
                     } catch {

@@ -1,5 +1,36 @@
 import SwiftUI
 
+enum AppMenuShortcutFormValidation {
+    static func selectableApps(from apps: [AppInfo]) -> [AppInfo] {
+        apps.filter { !MenuShortcutValidator.isProtectedDomain($0.bundleID) }
+    }
+
+    static func menuTitleValidationError(menuTitle: String, useFullPath: Bool) -> String? {
+        let hasDisallowedChars = menuTitle.unicodeScalars.contains {
+            CharacterSet.newlines.contains($0)
+                || MenuShortcutValidator.isBidiControlScalar($0)
+                || (CharacterSet.controlCharacters.contains($0) && $0.value != 0x1B)
+        }
+        if hasDisallowedChars {
+            return "Menu item titles cannot contain line breaks or control characters."
+        }
+        let trimmed = menuTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let parsed = AppMenuShortcutsProvider.parseUserInput(menuTitle, useFullPath: useFullPath)
+        if parsed.isEmpty {
+            return useFullPath
+                ? "Nested menu paths cannot have empty '>' segments."
+                : "Enter the exact menu item title."
+        }
+        do {
+            _ = try MenuShortcutValidator.validateMenuTitle(parsed)
+        } catch {
+            return "Menu item titles cannot contain line breaks, control characters, or empty '>' segments."
+        }
+        return nil
+    }
+}
+
 /// Shared form fields for editing or creating an app menu shortcut (`NSUserKeyEquivalents`).
 struct AppMenuShortcutFormFields<Footer: View>: View {
     @Environment(ShortcutStore.self) private var store
@@ -47,23 +78,26 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
     }
 
     var body: some View {
+        let pickerApps = AppMenuShortcutFormValidation.selectableApps(from: store.installedApps)
+        let titleError = AppMenuShortcutFormValidation.menuTitleValidationError(menuTitle: menuTitle, useFullPath: useFullPath)
         Form {
             if let readOnlyTargetCategory {
                 LabeledContent("Target Application") {
                     Text("\(readOnlyTargetCategory) (\(domain))")
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 Picker("Application", selection: $domain) {
                     Text("All Applications (Global)").tag(PreferenceDomains.global)
                     Divider()
                     if domain != PreferenceDomains.global,
-                       !store.installedApps.contains(where: { $0.bundleID == domain }) {
+                       !pickerApps.contains(where: { $0.bundleID == domain }) {
                         let display = InstalledApps.displayName(for: domain)
                         Text(display == domain ? domain : "\(display) (\(domain))")
                             .tag(domain)
                     }
-                    ForEach(store.installedApps) { app in
+                    ForEach(pickerApps) { app in
                         Text("\(app.name) (\(app.bundleID))").tag(app.bundleID)
                     }
                 }
@@ -76,6 +110,12 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
                         .focused($isMenuTitleFocused)
                     Toggle("Use nested path separated by '>' (e.g. File>Export…)", isOn: $useFullPath)
                         .font(.caption)
+                    if let titleError {
+                        Label(titleError, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if domain != PreferenceDomains.global,
                        AppRelauncher.isRunning(domain) {
                         Button(pickerButtonTitle, action: onPickFromRunningApp)
