@@ -44,6 +44,7 @@ enum ShortcutStoreError: LocalizedError, Equatable, Sendable {
     case customHotkeyNotFound(UUID)
     case safetyBackupFailed(detail: String)
     case customHotkeySaveFailed(detail: String)
+    case invalidCustomHotkey(detail: String)
     case backupFailed(detail: String)
     case emptyBackupName
     case profileImportRolledBack(detail: String)
@@ -60,6 +61,8 @@ enum ShortcutStoreError: LocalizedError, Equatable, Sendable {
             "Couldn't create a safety backup, so no changes were made."
         case .customHotkeySaveFailed:
             "Couldn't save custom hotkeys."
+        case .invalidCustomHotkey(let detail):
+            detail.isEmpty ? "This custom hotkey has invalid fields." : detail
         case .backupFailed:
             "Backup failed."
         case .emptyBackupName:
@@ -83,6 +86,8 @@ enum ShortcutStoreError: LocalizedError, Equatable, Sendable {
             detail.isEmpty ? "Check permissions on your Backups folder in Settings → Backups." : detail
         case .customHotkeySaveFailed(let detail):
             detail.isEmpty ? nil : detail
+        case .invalidCustomHotkey:
+            "Enter a valid name and action value without disallowed characters."
         case .backupFailed(let detail):
             detail.isEmpty ? nil : detail
         case .emptyBackupName:

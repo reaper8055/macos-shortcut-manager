@@ -460,11 +460,24 @@ final class ShortcutStore {
 
     // MARK: Custom hotkeys
 
+    private func validateCustomHotkey(_ hotkey: CustomHotkey) throws {
+        do {
+            try hotkey.validate()
+        } catch {
+            throw ShortcutStoreError.invalidCustomHotkey(detail: error.localizedDescription)
+        }
+    }
+
     func normalizedCustomHotkey(_ hotkey: CustomHotkey) -> CustomHotkey {
         ProfileImportPlanner.normalizedCustomHotkey(hotkey)
     }
 
     func addCustomHotkey(_ hotkey: CustomHotkey) throws {
+        guard !isShutDown else {
+            throw ShortcutStoreError.shutDown
+        }
+        try ensureCustomStorageWritable()
+        try validateCustomHotkey(hotkey)
         try mutateCustomHotkeys { current in
             var next = current
             next.append(normalizedCustomHotkey(hotkey))
@@ -473,6 +486,11 @@ final class ShortcutStore {
     }
 
     func updateCustomHotkey(_ hotkey: CustomHotkey) throws {
+        guard !isShutDown else {
+            throw ShortcutStoreError.shutDown
+        }
+        try ensureCustomStorageWritable()
+        try validateCustomHotkey(hotkey)
         try mutateCustomHotkeys { current in
             guard let i = current.firstIndex(where: { $0.id == hotkey.id }) else {
                 throw ShortcutStoreError.customHotkeyNotFound(hotkey.id)
@@ -490,6 +508,13 @@ final class ShortcutStore {
     }
 
     func upsertCustomHotkeys(_ items: [CustomHotkey]) throws {
+        guard !isShutDown else {
+            throw ShortcutStoreError.shutDown
+        }
+        try ensureCustomStorageWritable()
+        for item in items {
+            try validateCustomHotkey(item)
+        }
         try mutateCustomHotkeys { current in
             var next = current
             for rawItem in items {
@@ -547,19 +572,28 @@ final class ShortcutStore {
 
     // MARK: Backups
 
-    func createBackup(reason: String = "Manual snapshot") throws {
-        guard !isShutDown else {
-            throw ShortcutStoreError.shutDown
-        }
-        let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            throw ShortcutStoreError.emptyBackupName
-        }
-        do {
-            try backupManager.createSnapshot(reason: trimmed)
-            refreshBackups()
-        } catch {
-            throw ShortcutStoreError.backupFailed(detail: error.localizedDescription)
+    func createBackup(reason: String = "Manual snapshot") async throws {
+        try await enqueueStoreOperation {
+            guard !self.isShutDown else {
+                throw ShortcutStoreError.shutDown
+            }
+            let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                throw ShortcutStoreError.emptyBackupName
+            }
+            guard trimmed.unicodeScalars.allSatisfy({
+                !CharacterSet.controlCharacters.contains($0)
+                    && !CharacterSet.newlines.contains($0)
+                    && !MenuShortcutValidator.isBidiControlScalar($0)
+            }) else {
+                throw ShortcutStoreError.backupFailed(detail: "Backup name contains invalid characters.")
+            }
+            do {
+                try self.backupManager.createSnapshot(reason: trimmed)
+                self.refreshBackups()
+            } catch {
+                throw ShortcutStoreError.backupFailed(detail: error.localizedDescription)
+            }
         }
     }
 

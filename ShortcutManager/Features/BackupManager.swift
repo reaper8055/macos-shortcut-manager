@@ -124,7 +124,15 @@ struct BackupManager: Sendable {
 
     /// Writes the snapshot back exactly: keys added since are removed. Caller must re-activate settings.
     func restore(_ backup: Backup) throws {
-        guard (try? SecureFileIO.validateNoSymlinkComponents(at: backup.url)) != nil,
+        let id = backup.id
+        guard !id.isEmpty,
+              id != ".",
+              id != "..",
+              !id.contains("/"),
+              !id.contains("\\"),
+              !id.contains("\0"),
+              backup.url.standardizedFileURL.deletingLastPathComponent() == directory.standardizedFileURL,
+              (try? SecureFileIO.validateNoSymlinkComponents(at: backup.url)) != nil,
               SecureFileIO.isRegularDirectoryNoFollow(backup.url),
               let payload = Self.readValidatedPlist(backup.url.appendingPathComponent(Self.fileName)) else {
             throw BackupError.unreadable(backup.id)
@@ -180,14 +188,18 @@ struct BackupManager: Sendable {
 
         var customMenuApps: [String]?
         if let rawApps = dict["customMenuApps"] {
-            guard let apps = rawApps as? [String] else { return nil }
+            guard let apps = rawApps as? [String],
+                  apps.allSatisfy({ (try? MenuShortcutValidator.validateDomain($0)) != nil }) else {
+                return nil
+            }
             customMenuApps = apps
         }
 
         var customHotkeys: [CustomHotkey]?
         if let rawCustom = dict["customHotkeysData"] {
             guard let customData = rawCustom as? Data,
-                  let decoded = try? JSONDecoder().decode([CustomHotkey].self, from: customData) else {
+                  let decoded = try? JSONDecoder().decode([CustomHotkey].self, from: customData),
+                  decoded.allSatisfy({ (try? $0.validate()) != nil }) else {
                 return nil
             }
             customHotkeys = decoded

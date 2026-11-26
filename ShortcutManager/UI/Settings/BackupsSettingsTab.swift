@@ -28,10 +28,12 @@ struct BackupsSettingsTab: View {
                 }
                 .fixedSize()
                 Button("Create Snapshot Now") {
-                    do {
-                        try store.createBackup(reason: "Manual snapshot")
-                    } catch {
-                        presentedError = PresentableError(error, title: "Backup Failed")
+                    Task {
+                        do {
+                            try await store.createBackup(reason: "Manual snapshot")
+                        } catch {
+                            presentedError = PresentableError(error, title: "Backup Failed")
+                        }
                     }
                 }
                 .buttonStyle(.borderedProminent)

@@ -45,12 +45,17 @@ struct ShortcutProfile: Codable, Equatable, Sendable {
 enum ProfileCodec {
     /// Maximum encoded JSON payload size accepted when decoding a profile (5 MB).
     static let maxProfileBytes = 5 * 1024 * 1024
+    static let maxFileBytes = maxProfileBytes
     /// Maximum total shortcut entries across all sections accepted in a profile.
     static let maxTotalEntries = 10_000
+    static let maxSystemNameLength = 512
 
     enum CodecError: LocalizedError {
         case unsupportedVersion(Int)
+        case invalidSystemEntry(String)
         case invalidAppMenuEntry(String)
+        case invalidCustomHotkey(String)
+        case unreadableFile(String)
         case fileTooLarge(bytes: Int, maxBytes: Int)
         case tooManyEntries(count: Int, maxCount: Int)
 
@@ -58,8 +63,14 @@ enum ProfileCodec {
             switch self {
             case .unsupportedVersion(let v):
                 "This profile has an unsupported version (format v\(v))."
+            case .invalidSystemEntry(let reason):
+                "This profile contains an invalid system shortcut entry: \(reason)"
             case .invalidAppMenuEntry(let reason):
                 "This profile contains an invalid app menu shortcut entry: \(reason)"
+            case .invalidCustomHotkey(let reason):
+                "This profile contains an invalid custom hotkey entry: \(reason)"
+            case .unreadableFile(let reason):
+                reason
             case .fileTooLarge(let bytes, let maxBytes):
                 "This profile is too large to import (\(bytes) bytes; maximum allowed is \(maxBytes) bytes)."
             case .tooManyEntries(let count, let maxCount):
@@ -76,11 +87,17 @@ enum ProfileCodec {
     }
 
     static func decode(fileURL: URL) throws -> ShortcutProfile {
-        let values = try fileURL.resourceValues(forKeys: [.fileSizeKey])
-        if let fileSize = values.fileSize, fileSize > maxProfileBytes {
-            throw CodecError.fileTooLarge(bytes: fileSize, maxBytes: maxProfileBytes)
+        let data: Data
+        do {
+            data = try SecureFileIO.readDataNoFollow(at: fileURL, maxBytes: Self.maxFileBytes)
+        } catch let error as SecureFileError {
+            switch error {
+            case .fileTooLarge(_, let bytes, let maxBytes):
+                throw CodecError.fileTooLarge(bytes: bytes, maxBytes: maxBytes)
+            case .symlinkNotAllowed, .notDirectory, .notRegularFile, .untrustedOwner:
+                throw CodecError.unreadableFile(error.localizedDescription)
+            }
         }
-        let data = try Data(contentsOf: fileURL)
         return try decode(data)
     }
 
@@ -100,10 +117,34 @@ enum ProfileCodec {
         guard totalEntries <= maxTotalEntries else {
             throw CodecError.tooManyEntries(count: totalEntries, maxCount: maxTotalEntries)
         }
+        for item in profile.system ?? [] {
+            try validateSystemItem(item)
+        }
         for item in profile.appMenus ?? [] {
             try validateAppMenuItem(item)
         }
+        for hotkey in profile.custom ?? [] {
+            do {
+                try hotkey.validate()
+            } catch {
+                throw CodecError.invalidCustomHotkey(error.localizedDescription)
+            }
+        }
         return profile
+    }
+
+    private static func validateSystemItem(_ item: ShortcutProfile.SystemItem) throws {
+        guard let name = item.name else { return }
+        guard name.count <= maxSystemNameLength else {
+            throw CodecError.invalidSystemEntry("system shortcut name exceeds maximum length.")
+        }
+        guard name.unicodeScalars.allSatisfy({
+            !CharacterSet.controlCharacters.contains($0)
+                && !CharacterSet.newlines.contains($0)
+                && !MenuShortcutValidator.isBidiControlScalar($0)
+        }) else {
+            throw CodecError.invalidSystemEntry("system shortcut name contains disallowed control or directional characters.")
+        }
     }
 
     private static func validateAppMenuItem(_ item: ShortcutProfile.AppMenuItem) throws {
@@ -113,8 +154,14 @@ enum ProfileCodec {
             throw CodecError.invalidAppMenuEntry("domain must not be empty.")
         } catch MenuShortcutValidator.DomainError.containsControlCharacters {
             throw CodecError.invalidAppMenuEntry("domain contains control characters or newlines.")
+        } catch MenuShortcutValidator.DomainError.containsBidiCharacters {
+            throw CodecError.invalidAppMenuEntry("domain contains directional formatting characters.")
+        } catch MenuShortcutValidator.DomainError.invalidFormat {
+            throw CodecError.invalidAppMenuEntry("domain format is invalid.")
         } catch MenuShortcutValidator.DomainError.protectedDomain(let domain) {
             throw CodecError.invalidAppMenuEntry("domain '\(domain)' is protected and cannot be imported.")
+        } catch {
+            throw CodecError.invalidAppMenuEntry("domain is invalid.")
         }
 
         do {
@@ -125,8 +172,12 @@ enum ProfileCodec {
             throw CodecError.invalidAppMenuEntry("menu title contains newlines.")
         } catch MenuShortcutValidator.MenuTitleError.containsControlCharacters {
             throw CodecError.invalidAppMenuEntry("menu title contains control characters.")
+        } catch MenuShortcutValidator.MenuTitleError.containsBidiCharacters {
+            throw CodecError.invalidAppMenuEntry("menu title contains directional formatting characters.")
         } catch MenuShortcutValidator.MenuTitleError.malformedNestedPath {
             throw CodecError.invalidAppMenuEntry("nested menu path is malformed.")
+        } catch {
+            throw CodecError.invalidAppMenuEntry("menu title is invalid.")
         }
     }
 }

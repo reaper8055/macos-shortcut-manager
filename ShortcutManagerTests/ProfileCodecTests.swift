@@ -89,4 +89,75 @@ final class ProfileCodecTests: XCTestCase {
             return false
         }
     }
+
+    func testDecodeFileURLRejectsSymlinksAndDirectories() throws {
+        let profile = ShortcutProfile(
+            appMenus: [.init(domain: "com.apple.Safari", menuTitle: "Reload", keyEquivalent: "@r")]
+        )
+        let realFile = tempDir.appendingPathComponent("real-profile.json")
+        try ProfileCodec.encode(profile).write(to: realFile)
+
+        let symlinkFile = tempDir.appendingPathComponent("symlink-profile.json")
+        try FileManager.default.createSymbolicLink(at: symlinkFile, withDestinationURL: realFile)
+        XCTAssertThrowsMatching(try ProfileCodec.decode(fileURL: symlinkFile), as: ProfileCodec.CodecError.self, "unreadableFile")
+
+        let dirURL = tempDir.appendingPathComponent("folder.json", isDirectory: true)
+        try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+        XCTAssertThrowsMatching(try ProfileCodec.decode(fileURL: dirURL), as: ProfileCodec.CodecError.self, "unreadableFile")
+    }
+
+    func testRejectsBidiScalarsInvalidDomainsAndInvalidCustomHotkeys() throws {
+        // Bidi control scalars in domain, menu title, system name, custom hotkey name & command
+        for bidiScalar in ["\u{202E}", "\u{2066}", "\u{200F}", "\u{061C}"] {
+            let badTitle = ShortcutProfile(appMenus: [.init(domain: "com.apple.Safari", menuTitle: "Open\(bidiScalar)File", keyEquivalent: "@o")])
+            XCTAssertThrowsMatching(try ProfileCodec.decode(ProfileCodec.encode(badTitle)), as: ProfileCodec.CodecError.self)
+
+            let badDomain = ShortcutProfile(appMenus: [.init(domain: "com.apple\(bidiScalar).Safari", menuTitle: "Open", keyEquivalent: "@o")])
+            XCTAssertThrowsMatching(try ProfileCodec.decode(ProfileCodec.encode(badDomain)), as: ProfileCodec.CodecError.self)
+
+            let badSys = ShortcutProfile(system: [.init(id: 79, name: "Move\(bidiScalar)Space", enabled: true, combo: nil)])
+            XCTAssertThrowsMatching(try ProfileCodec.decode(ProfileCodec.encode(badSys)), as: ProfileCodec.CodecError.self)
+
+            let badCustom = ShortcutProfile(custom: [CustomHotkey(name: "Run\(bidiScalar)", combo: nil, action: HotkeyAction(kind: .shellScript, value: "echo ok"))])
+            XCTAssertThrowsMatching(try ProfileCodec.decode(ProfileCodec.encode(badCustom)), as: ProfileCodec.CodecError.self)
+        }
+
+        // Tightened domain validation rejects path separators, traversal, embedded whitespace, and .plist suffixes
+        for badDomain in [
+            "com.apple/Safari",
+            "com.apple\\Safari",
+            "com.apple..Safari",
+            "com.apple Safari",
+            "com.apple.universalaccess.plist",
+            "com.apple.Music.plist",
+            "com.apple.Safari.plist"
+        ] {
+            let profile = ShortcutProfile(appMenus: [.init(domain: badDomain, menuTitle: "Open", keyEquivalent: "@o")])
+            XCTAssertThrowsMatching(try ProfileCodec.decode(ProfileCodec.encode(profile)), as: ProfileCodec.CodecError.self)
+        }
+
+        // Invalid CustomHotkey fields (empty name/value, NUL/control chars, length cap)
+        let invalidHotkeys = [
+            CustomHotkey(name: "   ", combo: nil, action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")),
+            CustomHotkey(name: "Bad\0Name", combo: nil, action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")),
+            CustomHotkey(name: "Line\nName", combo: nil, action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")),
+            CustomHotkey(name: String(repeating: "a", count: CustomHotkey.maxNameLength + 1), combo: nil, action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")),
+            CustomHotkey(name: "Empty Action", combo: nil, action: HotkeyAction(kind: .shellScript, value: "   \n ")),
+            CustomHotkey(name: "NUL Script", combo: nil, action: HotkeyAction(kind: .shellScript, value: "echo\0hi")),
+            CustomHotkey(name: "Newline App", combo: nil, action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder\n"))
+        ]
+        for badHotkey in invalidHotkeys {
+            let profile = ShortcutProfile(custom: [badHotkey])
+            XCTAssertThrowsMatching(try ProfileCodec.decode(ProfileCodec.encode(profile)), as: ProfileCodec.CodecError.self, "invalidCustomHotkey")
+        }
+
+        // Multi-line shell script with newlines and tabs remains valid
+        let multiline = CustomHotkey(
+            name: "Valid Script",
+            combo: nil,
+            action: HotkeyAction(kind: .shellScript, value: "if true; then\n\techo ok\nfi")
+        )
+        let validData = try ProfileCodec.encode(ShortcutProfile(custom: [multiline]))
+        XCTAssertEqual(try ProfileCodec.decode(validData).custom?.count, 1)
+    }
 }

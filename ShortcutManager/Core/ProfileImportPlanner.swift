@@ -67,7 +67,9 @@ enum ProfileImportPlanner {
         var appMenuDomains: [(domain: String, items: [String: String])] = []
         var validDomains: Set<String> = []
 
-        let grouped = Dictionary(grouping: profile.appMenus ?? [], by: \.domain)
+        let grouped = Dictionary(grouping: profile.appMenus ?? []) { item in
+            (try? MenuShortcutValidator.validateDomain(item.domain)) ?? item.domain
+        }
         for domain in grouped.keys.sorted() {
             guard let items = grouped[domain] else { continue }
             guard let validDomain = try? MenuShortcutValidator.validateDomain(domain) else {

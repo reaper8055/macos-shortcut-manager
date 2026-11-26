@@ -424,14 +424,38 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
         XCTAssertEqual(spy.unregistered, [1])
     }
 
-    func testCreateBackupRejectsEmptyName() {
+    func testCreateBackupRejectsEmptyNameAndInvalidCharacters() async {
         let store = makeStore()
-        XCTAssertThrowsMatching(try store.createBackup(reason: "   "), as: ShortcutStoreError.self, "emptyBackupName") {
+        await XCTAssertThrowsMatchingAsync(as: ShortcutStoreError.self, "emptyBackupName", operation: {
+            try await store.createBackup(reason: "   ")
+        }) {
             $0 == .emptyBackupName
+        }
+        await XCTAssertThrowsMatchingAsync(as: ShortcutStoreError.self, "backupFailed", operation: {
+            try await store.createBackup(reason: "Bad\u{202E}Backup")
+        }) {
+            if case .backupFailed = $0 { return true }
+            return false
         }
     }
 
-    func testShutdownIsIdempotentAndRejectsSubsequentMutations() {
+    func testCreateBackupSerializesThroughStoreQueue() async throws {
+        let store = makeStore()
+        await store.reloadAll()
+
+        async let appMenuMutation: Void = store.setAppMenuShortcut(
+            domain: "com.apple.TextEdit",
+            menuTitle: "Zoom",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_Z), modifiers: [.command])
+        )
+        async let backupTask: Void = store.createBackup(reason: "Serialized snapshot")
+        _ = try await (appMenuMutation, backupTask)
+
+        XCTAssertTrue(store.backups.contains { $0.reason == "Serialized snapshot" })
+        XCTAssertNotNil(store.entry(id: "menu.com.apple.TextEdit.Zoom"))
+    }
+
+    func testShutdownIsIdempotentAndRejectsSubsequentMutations() async {
         var shutdownCount = 0
         let store = ShortcutStore.makeTestStore(
             in: tempDir.url,
@@ -445,7 +469,9 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
         store.shutdown()
         XCTAssertEqual(shutdownCount, 1)
 
-        XCTAssertThrowsMatching(try store.createBackup(reason: "After shutdown"), as: ShortcutStoreError.self, "shutDown") {
+        await XCTAssertThrowsMatchingAsync(as: ShortcutStoreError.self, "shutDown", operation: {
+            try await store.createBackup(reason: "After shutdown")
+        }) {
             $0 == .shutDown
         }
         XCTAssertThrowsMatching(try store.setSystemEnabled(id: 64, enabled: false), as: ShortcutStoreError.self, "shutDown") {

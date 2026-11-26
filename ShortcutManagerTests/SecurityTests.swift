@@ -290,4 +290,48 @@ final class SecurityTests: XCTestCase {
         XCTAssertEqual(store.customHotkey(id: customSchemeOpen.id)?.isEnabled, false)
         XCTAssertEqual(store.customHotkey(id: webOpen.id)?.isEnabled, true)
     }
+
+    func testSecureFileIOReadSizeCapAndAppMenuDomainHardening() throws {
+        try FileManager.default.createDirectory(at: tempDir.url, withIntermediateDirectories: true)
+        let largeFile = tempDir.appendingPathComponent("large.bin")
+        try Data(repeating: 0x41, count: 1024).write(to: largeFile)
+
+        XCTAssertThrowsMatching(
+            try SecureFileIO.readDataNoFollow(at: largeFile, maxBytes: 512),
+            as: SecureFileError.self,
+            "fileTooLarge"
+        ) {
+            if case .fileTooLarge(_, let bytes, let maxBytes) = $0 {
+                return bytes == 1024 && maxBytes == 512
+            }
+            return false
+        }
+        XCTAssertEqual(try SecureFileIO.readDataNoFollow(at: largeFile, maxBytes: 1024).count, 1024)
+
+        // MenuShortcutValidator rejects /, \, .., embedded whitespace, .plist suffixes, and bidi scalars
+        for invalidDomain in [
+            "com.apple/Safari",
+            "com.apple\\Safari",
+            "com.apple..Safari",
+            "com.apple Safari",
+            "com.apple.universalaccess.plist",
+            "com.apple.Music.plist",
+            "com.apple.Safari.plist",
+            "com.apple.\u{202E}Safari"
+        ] {
+            XCTAssertThrowsError(try MenuShortcutValidator.validateDomain(invalidDomain), "Expected \(invalidDomain) to fail")
+        }
+        XCTAssertTrue(MenuShortcutValidator.isProtectedDomain("com.apple.universalaccess.plist"))
+        XCTAssertTrue(MenuShortcutValidator.isProtectedDomain("com.apple.Music.plist"))
+
+        // AppMenuShortcutsProvider.setRegisteredDomains validates & deduplicates domains
+        let backend = InMemoryPreferencesBackend()
+        let provider = AppMenuShortcutsProvider(backend: backend, candidateDomains: { [] })
+        try provider.setRegisteredDomains(["  com.apple.Safari ", "com.apple.TextEdit", "com.apple.Safari"])
+        XCTAssertEqual(provider.registeredDomains(), ["com.apple.Safari", "com.apple.TextEdit"])
+
+        XCTAssertThrowsError(try provider.setRegisteredDomains(["com.apple.Safari", "com.apple.universalaccess.plist"]))
+        XCTAssertThrowsError(try provider.setRegisteredDomains(["../evil"]))
+        XCTAssertThrowsError(try provider.setRegisteredDomains(["com.apple.Music"]))
+    }
 }

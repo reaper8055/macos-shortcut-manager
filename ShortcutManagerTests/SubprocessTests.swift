@@ -134,4 +134,69 @@ final class SubprocessTests: XCTestCase {
         XCTAssertTrue(overLimit.output.hasSuffix("[output truncated]"))
         XCTAssertLessThanOrEqual(overLimit.output.count, Subprocess.maxOutputBytes + Subprocess.truncationMarker.count)
     }
+
+    func testEnvironmentScrubbedAndMinimalModes() async {
+        let dirtyBase: [String: String] = [
+            "PATH": "/custom/bin:/usr/bin",
+            "HOME": "/Users/tester",
+            "USER": "tester",
+            "TMPDIR": "/tmp",
+            "LANG": "en_US.UTF-8",
+            "SAFE_CUSTOM": "keep",
+            "DYLD_INSERT_LIBRARIES": "/tmp/evil.dylib",
+            "LD_PRELOAD": "/tmp/evil.so",
+            "ZDOTDIR": "/tmp/zdot",
+            "BASH_ENV": "/tmp/bashenv",
+            "ENV": "/tmp/env",
+            "IFS": ":",
+            "CDPATH": "/tmp",
+            "FPATH": "/tmp/fpath",
+            "SHELLOPTS": "xtrace",
+            "BASHOPTS": "extdebug",
+            "PYTHONSTARTUP": "/tmp/py.py",
+            "PYTHONPATH": "/tmp/py",
+            "RUBYOPT": "-r/tmp/evil",
+            "PERL5OPT": "-Mevil",
+            "NODE_OPTIONS": "--require=/tmp/evil.js",
+            "PROMPT_COMMAND": "echo evil"
+        ]
+
+        let scrubbed = Subprocess.environment(for: .scrubbed, base: dirtyBase)
+        XCTAssertEqual(scrubbed["HOME"], "/Users/tester")
+        XCTAssertEqual(scrubbed["SAFE_CUSTOM"], "keep")
+        for strippedKey in [
+            "DYLD_INSERT_LIBRARIES", "LD_PRELOAD", "ZDOTDIR", "BASH_ENV", "ENV",
+            "IFS", "CDPATH", "FPATH", "SHELLOPTS", "BASHOPTS", "PYTHONSTARTUP",
+            "PYTHONPATH", "RUBYOPT", "PERL5OPT", "NODE_OPTIONS", "PROMPT_COMMAND"
+        ] {
+            XCTAssertNil(scrubbed[strippedKey], "Expected \(strippedKey) to be stripped in .scrubbed mode")
+        }
+
+        let minimal = Subprocess.environment(for: .minimal, base: dirtyBase)
+        XCTAssertEqual(minimal["PATH"], "/usr/bin:/bin:/usr/sbin:/sbin")
+        XCTAssertEqual(minimal["HOME"], "/Users/tester")
+        XCTAssertEqual(minimal["USER"], "tester")
+        XCTAssertEqual(minimal["TMPDIR"], "/tmp")
+        XCTAssertEqual(minimal["LANG"], "en_US.UTF-8")
+        XCTAssertNil(minimal["SAFE_CUSTOM"])
+        XCTAssertNil(minimal["DYLD_INSERT_LIBRARIES"])
+
+        let envOutput = await Subprocess.run(executable: "/usr/bin/env", environmentMode: .minimal)
+        XCTAssertTrue(envOutput.succeeded)
+        let lines = envOutput.output.split(separator: "\n").map(String.init)
+        XCTAssertTrue(lines.contains("PATH=/usr/bin:/bin:/usr/sbin:/sbin"))
+        XCTAssertTrue(lines.allSatisfy { line in
+            ["PATH=", "HOME=", "USER=", "TMPDIR=", "LANG="].contains { line.hasPrefix($0) }
+        })
+    }
+
+    func testNonPositiveTimeoutIsClampedToMinimumAndTimesOut() async {
+        let result = await Subprocess.run(
+            executable: "/bin/sleep",
+            arguments: ["5"],
+            timeout: .zero
+        )
+        XCTAssertFalse(result.succeeded)
+        XCTAssertTrue(result.timedOut)
+    }
 }

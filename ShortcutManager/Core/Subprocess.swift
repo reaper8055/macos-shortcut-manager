@@ -264,20 +264,67 @@ enum Subprocess {
         exitCont?.resume(returning: -1)
     }
 
+    enum EnvironmentMode: Equatable, Sendable {
+        case scrubbed
+        case minimal
+    }
+
+    private static let strippedEnvironmentKeys: Set<String> = [
+        "ZDOTDIR", "BASH_ENV", "ENV", "IFS", "CDPATH", "FPATH",
+        "SHELLOPTS", "BASHOPTS", "RUBYOPT", "PERL5OPT", "NODE_OPTIONS", "PROMPT_COMMAND"
+    ]
+
+    private static let strippedEnvironmentPrefixes: [String] = [
+        "DYLD_", "LD_", "PYTHON"
+    ]
+
+    static func environment(
+        for mode: EnvironmentMode,
+        base: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String: String] {
+        switch mode {
+        case .minimal:
+            var env: [String: String] = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+            for key in ["HOME", "USER", "TMPDIR", "LANG"] {
+                if let value = base[key], !value.isEmpty {
+                    env[key] = value
+                }
+            }
+            return env
+
+        case .scrubbed:
+            return base.filter { key, _ in
+                let upper = key.uppercased()
+                if strippedEnvironmentKeys.contains(upper) {
+                    return false
+                }
+                if strippedEnvironmentPrefixes.contains(where: { upper.hasPrefix($0) }) {
+                    return false
+                }
+                return true
+            }
+        }
+    }
+
     static func run(
         executable: String,
         arguments: [String] = [],
-        timeout: Duration = .seconds(60)
+        timeout: Duration = .seconds(60),
+        environmentMode: EnvironmentMode = .scrubbed
     ) async -> Result {
         if Task.isCancelled {
             return Result(exitCode: -1, output: "", reason: .cancelled)
         }
 
+        let effectiveTimeout = max(timeout, .milliseconds(1))
+
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
+        process.environment = environment(for: environmentMode)
 
         let pipe = Pipe()
+        _ = fcntl(pipe.fileHandleForReading.fileDescriptor, F_SETFD, FD_CLOEXEC)
         process.standardOutput = pipe
         process.standardError = pipe
         process.standardInput = FileHandle.nullDevice
@@ -371,7 +418,7 @@ enum Subprocess {
                 }
 
                 let timeoutTask = Task.detached {
-                    try? await Task.sleep(for: timeout)
+                    try? await Task.sleep(for: effectiveTimeout)
                     guard !Task.isCancelled else { return }
                     let pidToTerminate: pid_t? = state.withLock { s in
                         guard !s.hasTerminated, !s.isCancelled, s.pid > 0 else { return nil }

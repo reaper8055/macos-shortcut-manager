@@ -161,7 +161,7 @@ final class ScreenshotGeneratorTests: XCTestCase {
                 value: "git rev-parse --short HEAD | pbcopy\necho \"Copied HEAD SHA to clipboard\""
             )
         ))
-        try store.createBackup(reason: "Automatic snapshot before first change")
+        try await store.createBackup(reason: "Automatic snapshot before first change")
 
         pumpRunLoop(seconds: 0.4)
         let mainWindow = try XCTUnwrap(

@@ -197,8 +197,15 @@ struct AppMenuShortcutsProvider: Sendable {
     }
 
     func setRegisteredDomains(_ domains: [String]) throws {
-        let filtered = domains.filter { !Self.isProtectedDomain($0) }
-        backend.setValue(filtered.isEmpty ? nil : filtered,
+        var seen: Set<String> = []
+        var validated: [String] = []
+        for domain in domains {
+            let validDomain = try validateDomain(domain)
+            if seen.insert(validDomain).inserted {
+                validated.append(validDomain)
+            }
+        }
+        backend.setValue(validated.isEmpty ? nil : validated,
                          forKey: Self.customMenuAppsKey,
                          domain: PreferenceDomains.universalAccess)
         try backend.synchronize(domain: PreferenceDomains.universalAccess)

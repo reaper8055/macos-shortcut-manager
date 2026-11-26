@@ -144,7 +144,7 @@ final class UILayoutGeometryTests: XCTestCase {
         defer { tempDir.cleanup() }
         let store = ShortcutStore.makeTestStore(in: tempDir.url, backend: InMemoryPreferencesBackend.seededBaseline())
         await store.reloadAll()
-        try store.createBackup(reason: "Pre-layout snapshot")
+        try await store.createBackup(reason: "Pre-layout snapshot")
 
         let (window, _) = hostInWindow(
             SettingsView()

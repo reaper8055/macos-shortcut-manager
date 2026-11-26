@@ -6,6 +6,8 @@ enum SecureFileError: LocalizedError {
     case symlinkNotAllowed(URL)
     case notDirectory(URL)
     case notRegularFile(URL)
+    case untrustedOwner(URL)
+    case fileTooLarge(URL, bytes: Int, maxBytes: Int)
 
     var errorDescription: String? {
         switch self {
@@ -15,6 +17,10 @@ enum SecureFileError: LocalizedError {
             "Expected a directory at \(url.path)."
         case .notRegularFile(let url):
             "Expected a regular file at \(url.path)."
+        case .untrustedOwner(let url):
+            "Refusing to read file not owned by the current user at \(url.path)."
+        case .fileTooLarge(let url, let bytes, let maxBytes):
+            "File at \(url.path) is too large (\(bytes) bytes; maximum allowed is \(maxBytes) bytes)."
         }
     }
 }
@@ -105,7 +111,7 @@ enum SecureFileIO {
         try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try validateNoSymlinkComponents(at: dirURL)
 
-        let fd = Darwin.open(dirURL.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        let fd = Darwin.open(dirURL.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else {
             let err = errno
             if err == ELOOP { throw SecureFileError.symlinkNotAllowed(dirURL) }
@@ -129,10 +135,13 @@ enum SecureFileIO {
         }
     }
 
-    static func readDataNoFollow(at fileURL: URL) throws -> Data {
+    static let defaultMaxReadBytes = 16 * 1024 * 1024
+
+    static func readDataNoFollow(at fileURL: URL, maxBytes: Int = defaultMaxReadBytes) throws -> Data {
         try validateNoSymlinkComponents(at: fileURL)
 
-        let fd = Darwin.open(fileURL.path, O_RDONLY | O_NOFOLLOW)
+        let cappedMaxBytes = max(0, maxBytes)
+        let fd = Darwin.open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else {
             let err = errno
             if err == ELOOP { throw SecureFileError.symlinkNotAllowed(fileURL) }
@@ -147,6 +156,13 @@ enum SecureFileIO {
         guard (st.st_mode & S_IFMT) == S_IFREG else {
             throw SecureFileError.notRegularFile(fileURL)
         }
+        guard st.st_uid == geteuid() else {
+            throw SecureFileError.untrustedOwner(fileURL)
+        }
+        if st.st_size > Int64(cappedMaxBytes) {
+            let reportedBytes = st.st_size > Int64(Int.max) ? Int.max : Int(st.st_size)
+            throw SecureFileError.fileTooLarge(fileURL, bytes: reportedBytes, maxBytes: cappedMaxBytes)
+        }
 
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 65536)
@@ -155,6 +171,9 @@ enum SecureFileIO {
                 Darwin.read(fd, ptr.baseAddress, ptr.count)
             }
             if count > 0 {
+                if data.count + count > cappedMaxBytes {
+                    throw SecureFileError.fileTooLarge(fileURL, bytes: data.count + count, maxBytes: cappedMaxBytes)
+                }
                 data.append(buffer, count: count)
             } else if count == 0 {
                 break
@@ -184,7 +203,7 @@ enum SecureFileIO {
         }
 
         let tempURL = dirURL.appendingPathComponent(".\(targetURL.lastPathComponent).tmp.\(UUID().uuidString)")
-        let fd = Darwin.open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        let fd = Darwin.open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else {
             let err = errno
             if err == ELOOP { throw SecureFileError.symlinkNotAllowed(tempURL) }

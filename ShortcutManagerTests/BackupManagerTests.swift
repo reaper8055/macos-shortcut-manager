@@ -132,4 +132,47 @@ final class BackupManagerTests: XCTestCase {
         let second = try manager.createSnapshot(reason: "Second", date: fixedDate)
         XCTAssertEqual(second.id, "\(first.id)-2")
     }
+
+    func testRestoreEnforcesDirectoryContainmentAndRejectsInvalidCustomHotkeys() throws {
+        let backend = InMemoryPreferencesBackend.seededBaseline()
+        let symbolic = SymbolicHotKeysProvider(backend: backend)
+        let appMenus = AppMenuShortcutsProvider(backend: backend, candidateDomains: { [] })
+        let backupRoot = tempDir.appendingPathComponent("Backups", isDirectory: true)
+        let manager = BackupManager(directory: backupRoot, symbolic: symbolic, appMenus: appMenus)
+
+        let valid = try manager.createSnapshot(reason: "Inside")
+
+        // Copy valid backup.plist outside backupRoot to test containment rejection
+        let outsideFolder = tempDir.appendingPathComponent("OutsideBackup", isDirectory: true)
+        try FileManager.default.createDirectory(at: outsideFolder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(
+            at: valid.url.appendingPathComponent(BackupManager.fileName),
+            to: outsideFolder.appendingPathComponent(BackupManager.fileName)
+        )
+        let outsideBackup = Backup(url: outsideFolder, createdAt: valid.createdAt, reason: "Escaped")
+        XCTAssertThrowsMatching(try manager.restore(outsideBackup), as: BackupManager.BackupError.self)
+
+        // Path traversal / dot backup URL must also be rejected
+        let dotBackup = Backup(url: backupRoot.appendingPathComponent("."), createdAt: valid.createdAt, reason: "Dot")
+        XCTAssertThrowsMatching(try manager.restore(dotBackup), as: BackupManager.BackupError.self)
+
+        // Backup plist containing invalid CustomHotkey (e.g. empty name or NUL byte) is ignored & rejected
+        let badHotkey = CustomHotkey(name: "Bad\0Name", combo: nil, action: HotkeyAction(kind: .shellScript, value: "echo hi"))
+        let badCustomData = try JSONEncoder().encode([badHotkey])
+        let tamperedFolder = backupRoot.appendingPathComponent("2026-11-03T00-00-00", isDirectory: true)
+        try FileManager.default.createDirectory(at: tamperedFolder, withIntermediateDirectories: true)
+        let tamperedDict: [String: Any] = [
+            "version": 1,
+            "createdAt": Date(),
+            "reason": "Tampered",
+            "appMenus": [String: [String: String]](),
+            "customHotkeysData": badCustomData
+        ]
+        let tamperedPlist = try PropertyListSerialization.data(fromPropertyList: tamperedDict, format: .xml, options: 0)
+        try tamperedPlist.write(to: tamperedFolder.appendingPathComponent(BackupManager.fileName))
+
+        XCTAssertFalse(manager.list().contains { $0.id == "2026-11-03T00-00-00" })
+        let tamperedBackup = Backup(url: tamperedFolder, createdAt: Date(), reason: "Tampered")
+        XCTAssertThrowsMatching(try manager.restore(tamperedBackup), as: BackupManager.BackupError.self)
+    }
 }

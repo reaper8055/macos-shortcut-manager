@@ -342,4 +342,56 @@ final class ShortcutStoreImportTests: XCTestCase {
         }
         XCTAssertEqual(store.backups.count, backupCountBefore)
     }
+
+    func testApplyImportMergesUntrimmedDuplicateDomains() async throws {
+        let store = makeStore()
+        await store.reloadAll()
+
+        let profile = ShortcutProfile(
+            appMenus: [
+                .init(domain: "com.apple.Safari", menuTitle: "Show Bookmarks", keyEquivalent: "@$b"),
+                .init(domain: "  com.apple.Safari  ", menuTitle: "Reload Page", keyEquivalent: "@r")
+            ]
+        )
+
+        try await store.applyImport(profile)
+        let safariShortcuts = store.appMenus.shortcuts(in: "com.apple.Safari")
+        XCTAssertEqual(safariShortcuts["Show Bookmarks"], "@$b")
+        XCTAssertEqual(safariShortcuts["Reload Page"], "@r")
+    }
+
+    func testCustomHotkeyMutationsRejectInvalidFieldsWithoutCreatingBackup() async throws {
+        let store = makeStore()
+        await store.reloadAll()
+        XCTAssertTrue(store.backups.isEmpty)
+
+        let invalid = CustomHotkey(
+            name: "Bad\u{202E}Name",
+            combo: nil,
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")
+        )
+        XCTAssertThrowsMatching(try store.addCustomHotkey(invalid), as: ShortcutStoreError.self, "invalidCustomHotkey") {
+            if case .invalidCustomHotkey = $0 { return true }
+            return false
+        }
+        XCTAssertThrowsMatching(try store.upsertCustomHotkeys([invalid]), as: ShortcutStoreError.self, "invalidCustomHotkey") {
+            if case .invalidCustomHotkey = $0 { return true }
+            return false
+        }
+        XCTAssertTrue(store.backups.isEmpty, "Invalid custom hotkey must fail before creating initial safety backup")
+
+        let valid = CustomHotkey(
+            name: "Valid",
+            combo: nil,
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")
+        )
+        try store.addCustomHotkey(valid)
+        var updatedInvalid = valid
+        updatedInvalid.action.value = "   "
+        XCTAssertThrowsMatching(try store.updateCustomHotkey(updatedInvalid), as: ShortcutStoreError.self, "invalidCustomHotkey") {
+            if case .invalidCustomHotkey = $0 { return true }
+            return false
+        }
+        XCTAssertEqual(store.customHotkey(id: valid.id)?.action.value, "com.apple.Finder")
+    }
 }

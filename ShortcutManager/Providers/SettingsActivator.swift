@@ -16,7 +16,12 @@ enum SettingsActivator {
             logger.warning("activateSettings helper is unavailable at \(toolPath, privacy: .public)")
             return false
         }
-        let result = await Subprocess.run(executable: toolPath, arguments: ["-u"], timeout: timeout)
+        let result = await Subprocess.run(
+            executable: toolPath,
+            arguments: ["-u"],
+            timeout: timeout,
+            environmentMode: .minimal
+        )
         if !result.succeeded {
             if result.timedOut {
                 logger.error("activateSettings timed out (exitCode=\(result.exitCode), output=\(result.output, privacy: .public))")

@@ -50,14 +50,63 @@ struct HotkeyAction: Codable, Hashable, Sendable {
         value.contains("\n") || value.contains("\r")
     }
 
+    static let maxSingleLineValueLength = 4_096
+    static let maxScriptValueLength = 65_536
+
+    enum ValidationError: LocalizedError, Equatable, Sendable {
+        case emptyValue
+        case valueTooLong(Int, maxLength: Int)
+        case invalidCharacters
+
+        var errorDescription: String? {
+            switch self {
+            case .emptyValue:
+                "Action value must not be empty."
+            case .valueTooLong(let count, let maxLength):
+                "Action value is too long (\(count) characters; maximum allowed is \(maxLength))."
+            case .invalidCharacters:
+                "Action value contains disallowed control or directional formatting characters."
+            }
+        }
+    }
+
+    func validate() throws {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw ValidationError.emptyValue
+        }
+        let maxLength = (kind == .shellScript || kind == .appleScript) ? Self.maxScriptValueLength : Self.maxSingleLineValueLength
+        guard value.count <= maxLength else {
+            throw ValidationError.valueTooLong(value.count, maxLength: maxLength)
+        }
+        let allowsNewlinesAndTabs = (kind == .shellScript || kind == .appleScript)
+        for scalar in value.unicodeScalars {
+            if scalar.value == 0 || MenuShortcutValidator.isBidiControlScalar(scalar) {
+                throw ValidationError.invalidCharacters
+            }
+            if allowsNewlinesAndTabs {
+                if CharacterSet.controlCharacters.contains(scalar),
+                   scalar.value != 0x0A && scalar.value != 0x0D && scalar.value != 0x09 {
+                    throw ValidationError.invalidCharacters
+                }
+            } else if CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar) {
+                throw ValidationError.invalidCharacters
+            }
+        }
+    }
+
     var isValidForSave: Bool {
-        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        (try? validate()) != nil
     }
 
     static func isWebURL(_ value: String) -> Bool {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
-              trimmed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }),
+              trimmed.unicodeScalars.allSatisfy({
+                  !CharacterSet.controlCharacters.contains($0)
+                      && !CharacterSet.newlines.contains($0)
+                      && !MenuShortcutValidator.isBidiControlScalar($0)
+              }),
               let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
               (scheme == "http" || scheme == "https"),
@@ -90,13 +139,50 @@ struct HotkeyAction: Codable, Hashable, Sendable {
 
 /// A user-defined global hotkey.
 struct CustomHotkey: Codable, Hashable, Identifiable, Sendable {
+    static let maxNameLength = 256
+
+    enum ValidationError: LocalizedError, Equatable, Sendable {
+        case emptyName
+        case nameTooLong(Int, maxLength: Int)
+        case invalidNameCharacters
+
+        var errorDescription: String? {
+            switch self {
+            case .emptyName:
+                "Custom hotkey name must not be empty."
+            case .nameTooLong(let count, let maxLength):
+                "Custom hotkey name is too long (\(count) characters; maximum allowed is \(maxLength))."
+            case .invalidNameCharacters:
+                "Custom hotkey name contains disallowed control or directional formatting characters."
+            }
+        }
+    }
+
     var id: UUID = UUID()
     var name: String
     var combo: KeyCombo?
     var action: HotkeyAction
     var isEnabled: Bool = true
 
+    func validate() throws {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            throw ValidationError.emptyName
+        }
+        guard name.count <= Self.maxNameLength else {
+            throw ValidationError.nameTooLong(name.count, maxLength: Self.maxNameLength)
+        }
+        guard name.unicodeScalars.allSatisfy({
+            !CharacterSet.controlCharacters.contains($0)
+                && !CharacterSet.newlines.contains($0)
+                && !MenuShortcutValidator.isBidiControlScalar($0)
+        }) else {
+            throw ValidationError.invalidNameCharacters
+        }
+        try action.validate()
+    }
+
     var isValidForSave: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && action.isValidForSave
+        (try? validate()) != nil
     }
 }
