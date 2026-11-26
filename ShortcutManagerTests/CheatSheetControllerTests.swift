@@ -4,28 +4,25 @@ import XCTest
 
 @MainActor
 final class CheatSheetControllerTests: XCTestCase {
-    private var previousEnabled: Any?
-    private var previousDuration: Any?
+    private var suiteName: String!
+    private var defaults: UserDefaults!
+    private var controller: CheatSheetController!
 
     override func setUp() async throws {
-        let defaults = UserDefaults.standard
-        previousEnabled = defaults.object(forKey: AppSettingsKey.cheatSheetEnabled)
-        previousDuration = defaults.object(forKey: AppSettingsKey.cheatSheetHoldDuration)
+        suiteName = "CheatSheetControllerTests.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        controller = CheatSheetController(userDefaults: defaults)
     }
 
     override func tearDown() async throws {
-        CheatSheetController.shared.dismiss()
-        let defaults = UserDefaults.standard
-        if let previousEnabled {
-            defaults.set(previousEnabled, forKey: AppSettingsKey.cheatSheetEnabled)
-        } else {
-            defaults.removeObject(forKey: AppSettingsKey.cheatSheetEnabled)
+        controller?.dismiss()
+        controller = nil
+        if let suiteName {
+            defaults?.removePersistentDomain(forName: suiteName)
         }
-        if let previousDuration {
-            defaults.set(previousDuration, forKey: AppSettingsKey.cheatSheetHoldDuration)
-        } else {
-            defaults.removeObject(forKey: AppSettingsKey.cheatSheetHoldDuration)
-        }
+        defaults = nil
+        suiteName = nil
     }
 
     func testNormalizedModifierFlagsStripsCapsLockAndDeviceBits() {
@@ -45,7 +42,6 @@ final class CheatSheetControllerTests: XCTestCase {
     }
 
     func testPreviewModeIgnoresFlagsChangedUntilDismissed() {
-        let controller = CheatSheetController.shared
         controller.dismiss()
         XCTAssertFalse(controller.isShowing)
         XCTAssertFalse(controller.isPreviewMode)
@@ -65,9 +61,6 @@ final class CheatSheetControllerTests: XCTestCase {
     }
 
     func testDisabledOrReleasedCommandCancelsHoldTimer() {
-        let defaults = UserDefaults.standard
-        let controller = CheatSheetController.shared
-
         defaults.set(false, forKey: AppSettingsKey.cheatSheetEnabled)
         controller.handleFlagsChanged(.command)
         XCTAssertFalse(controller.isShowing)

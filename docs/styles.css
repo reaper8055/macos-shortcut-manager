@@ -8,6 +8,8 @@
   --bg-subtle: #12141c;
   --surface: #171922;
   --surface-elevated: #202330;
+  --surface-frame: #1c1d22;
+  --surface-shot: #1e1e1e;
   --border: rgba(255, 255, 255, 0.09);
   --border-strong: rgba(255, 255, 255, 0.15);
   --text: #f3f5f9;
@@ -170,7 +172,7 @@ kbd {
   border-radius: 12px;
   overflow: hidden;
   box-shadow: var(--shadow-screenshot);
-  background: #1c1d22;
+  background: var(--surface-frame);
   line-height: 0;
 }
 
@@ -246,7 +248,7 @@ kbd {
   border-radius: 10px;
   overflow: hidden;
   border: 1px solid var(--border-strong);
-  background: #1e1e1e;
+  background: var(--surface-shot);
   line-height: 0;
 }
 
@@ -254,6 +256,17 @@ kbd {
   width: 100%;
   height: auto;
   display: block;
+}
+
+.detail-shot-wrap--centered {
+  display: flex;
+  justify-content: center;
+  padding: 16px 0;
+}
+
+.detail-shot-wrap--centered img {
+  max-width: 260px;
+  border-radius: 10px;
 }
 
 .detail-card h3 {

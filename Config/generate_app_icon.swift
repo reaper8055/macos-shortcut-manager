@@ -68,14 +68,23 @@ struct SculptedKeycap: View {
     var accentGlow: Color = Color(red: 0.35, green: 0.55, blue: 1.0)
     var badgeColor: Color? = nil
     var symbolScale: CGFloat = 0.34
+    var symbolWeight: Font.Weight = .semibold
+    var skirtOffsetY: CGFloat = 0
+    var dishWidthRatio: CGFloat = 0.83
+    var dishHeightRatio: CGFloat = 0.83
+    var dishCornerRadiusRatio: CGFloat = 0.16
+    var dishOffsetY: CGFloat = -5
+    var shadowOffsetY: CGFloat = 14
+    var shadowBlurRadius: CGFloat = 14
 
     private var isLight: Bool { palette == .ivory }
 
     var body: some View {
         let w = keySize * scale
         let outerRadius = keySize * 0.22 * scale
-        let innerSize = keySize * 0.83 * scale
-        let innerRadius = keySize * 0.16 * scale
+        let dishWidth = keySize * dishWidthRatio * scale
+        let dishHeight = keySize * dishHeightRatio * scale
+        let innerRadius = keySize * dishCornerRadiusRatio * scale
 
         ZStack {
             // Backlit underglow
@@ -87,10 +96,10 @@ struct SculptedKeycap: View {
 
             // Keycap drop shadow in well
             RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
-                .fill(Color.black.opacity(isLight ? 0.38 : 0.68))
+                .fill(Color.black.opacity(isLight ? 0.42 : 0.68))
                 .frame(width: w, height: w)
-                .offset(y: 14 * scale)
-                .blur(radius: 14 * scale)
+                .offset(y: shadowOffsetY * scale)
+                .blur(radius: shadowBlurRadius * scale)
 
             // Keycap 3D skirt / bevel (bottom thickness of the physical key)
             RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
@@ -102,6 +111,7 @@ struct SculptedKeycap: View {
                     )
                 )
                 .frame(width: w, height: w)
+                .offset(y: skirtOffsetY * scale)
                 .overlay(
                     RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
                         .strokeBorder(
@@ -116,6 +126,7 @@ struct SculptedKeycap: View {
                             ),
                             lineWidth: max(1.0, 2.8 * scale)
                         )
+                        .offset(y: skirtOffsetY * scale)
                 )
 
             // Concave top dish of the keycap
@@ -127,8 +138,8 @@ struct SculptedKeycap: View {
                         endPoint: .bottomTrailing
                     )
                 )
-                .frame(width: innerSize, height: innerSize)
-                .offset(y: -5 * scale)
+                .frame(width: dishWidth, height: dishHeight)
+                .offset(y: dishOffsetY * scale)
                 .overlay(
                     RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
                         .strokeBorder(
@@ -143,7 +154,7 @@ struct SculptedKeycap: View {
                             ),
                             lineWidth: max(1.0, 2.2 * scale)
                         )
-                        .offset(y: -5 * scale)
+                        .offset(y: dishOffsetY * scale)
                 )
 
             // Legend (Symbol + Optional Label)
@@ -165,7 +176,7 @@ struct SculptedKeycap: View {
                         }
                         Spacer()
                         Image(systemName: sfSymbol)
-                            .font(.system(size: keySize * symbolScale * scale, weight: .semibold, design: .rounded))
+                            .font(.system(size: keySize * symbolScale * scale, weight: symbolWeight, design: .rounded))
                             .foregroundStyle(symbolGradient)
                             .shadow(color: accentGlow.opacity(isLight ? 0.0 : 0.65), radius: 10 * scale)
                     }
@@ -186,14 +197,14 @@ struct SculptedKeycap: View {
                 }
                 .padding(.horizontal, keySize * 0.11 * scale)
                 .padding(.vertical, keySize * 0.105 * scale)
-                .frame(width: innerSize, height: innerSize)
-                .offset(y: -5 * scale)
+                .frame(width: dishWidth, height: dishHeight)
+                .offset(y: dishOffsetY * scale)
             } else {
                 Image(systemName: sfSymbol)
-                    .font(.system(size: keySize * symbolScale * scale, weight: .semibold, design: .rounded))
+                    .font(.system(size: keySize * symbolScale * scale, weight: symbolWeight, design: .rounded))
                     .foregroundStyle(symbolGradient)
                     .shadow(color: accentGlow.opacity(isLight ? 0.0 : 0.65), radius: 12 * scale)
-                    .offset(y: -5 * scale)
+                    .offset(y: dishOffsetY * scale)
             }
         }
     }
@@ -214,9 +225,9 @@ struct SculptedKeycap: View {
             ]
         case .ivory:
             return [
-                Color(red: 0.98, green: 0.99, blue: 1.0),
-                Color(red: 0.82, green: 0.86, blue: 0.93),
-                Color(red: 0.68, green: 0.73, blue: 0.83)
+                Color(red: 0.82, green: 0.86, blue: 0.95),
+                Color(red: 0.62, green: 0.68, blue: 0.84),
+                Color(red: 0.46, green: 0.52, blue: 0.72)
             ]
         }
     }
@@ -235,8 +246,8 @@ struct SculptedKeycap: View {
             ]
         case .ivory:
             return [
-                Color(red: 0.93, green: 0.95, blue: 0.99),
-                Color(red: 1.0, green: 1.0, blue: 1.0)
+                Color(red: 0.95, green: 0.97, blue: 1.0),
+                Color.white
             ]
         }
     }
@@ -245,8 +256,8 @@ struct SculptedKeycap: View {
         if isLight {
             return LinearGradient(
                 colors: [
-                    Color(red: 0.14, green: 0.20, blue: 0.40),
-                    Color(red: 0.26, green: 0.40, blue: 0.78)
+                    Color(red: 0.16, green: 0.24, blue: 0.58),
+                    Color(red: 0.28, green: 0.38, blue: 0.88)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -417,70 +428,22 @@ struct IconConceptC: View {
                     )
 
                     // Prominent 3D Sculpted Ivory Keycap with thick physical bottom bevel (matches MenuBarTemplateC 1:1)
-                    ZStack {
-                        // Deep drop shadow
-                        RoundedRectangle(cornerRadius: 142 * scale, style: .continuous)
-                            .fill(Color.black.opacity(0.42))
-                            .frame(width: 620 * scale, height: 620 * scale)
-                            .offset(y: 28 * scale)
-                            .blur(radius: 22 * scale)
-
-                        // Thick 3D bottom keycap skirt (cobalt-tinted aluminum/ivory base)
-                        RoundedRectangle(cornerRadius: 142 * scale, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color(red: 0.82, green: 0.86, blue: 0.95),
-                                        Color(red: 0.62, green: 0.68, blue: 0.84),
-                                        Color(red: 0.46, green: 0.52, blue: 0.72)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .frame(width: 620 * scale, height: 620 * scale)
-                            .offset(y: 12 * scale)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 142 * scale, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.65), lineWidth: 3 * scale)
-                                    .offset(y: 12 * scale)
-                            )
-
-                        // Raised concave ivory top keycap dish
-                        RoundedRectangle(cornerRadius: 118 * scale, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color(red: 0.95, green: 0.97, blue: 1.0),
-                                        Color.white
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .frame(width: 548 * scale, height: 516 * scale)
-                            .offset(y: -24 * scale)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 118 * scale, style: .continuous)
-                                    .strokeBorder(Color.white, lineWidth: 3 * scale)
-                                    .offset(y: -24 * scale)
-                            )
-
-                        // Bold centered Cobalt-Indigo ⌘ symbol on the dish
-                        Image(systemName: "command")
-                            .font(.system(size: 276 * scale, weight: .bold, design: .rounded))
-                            .foregroundStyle(
-                                LinearGradient(
-                                    colors: [
-                                        Color(red: 0.16, green: 0.24, blue: 0.58),
-                                        Color(red: 0.28, green: 0.38, blue: 0.88)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .offset(y: -24 * scale)
-                    }
+                    SculptedKeycap(
+                        sfSymbol: "command",
+                        keySize: 620,
+                        scale: scale,
+                        palette: .ivory,
+                        accentGlow: Color(red: 0.38, green: 0.82, blue: 1.0),
+                        symbolScale: 0.445,
+                        symbolWeight: .bold,
+                        skirtOffsetY: 12,
+                        dishWidthRatio: 548.0 / 620.0,
+                        dishHeightRatio: 516.0 / 620.0,
+                        dishCornerRadiusRatio: 118.0 / 620.0,
+                        dishOffsetY: -24,
+                        shadowOffsetY: 28,
+                        shadowBlurRadius: 22
+                    )
                 }
             }
         }
@@ -577,6 +540,30 @@ struct MenuBarTemplateC: View {
 
 // MARK: - Rendering Helper
 
+enum IconConcept: String, CaseIterable {
+    case a = "A"
+    case b = "B"
+    case c = "C"
+
+    @MainActor @ViewBuilder
+    func appIconView(compact: Bool) -> some View {
+        switch self {
+        case .a: IconConceptA(compact: compact)
+        case .b: IconConceptB(compact: compact)
+        case .c: IconConceptC(compact: compact)
+        }
+    }
+
+    @MainActor @ViewBuilder
+    var menuBarView: some View {
+        switch self {
+        case .a: MenuBarTemplateA()
+        case .b: MenuBarTemplateB()
+        case .c: MenuBarTemplateC()
+        }
+    }
+}
+
 @MainActor
 func renderPNG<V: View>(_ view: V, pixelSize: Int, to url: URL) throws {
     let framed = view.frame(width: CGFloat(pixelSize), height: CGFloat(pixelSize))
@@ -593,36 +580,46 @@ func renderPNG<V: View>(_ view: V, pixelSize: Int, to url: URL) throws {
     try data.write(to: url)
 }
 
-@MainActor
-func renderConcept(_ concept: String, compact: Bool, pixelSize: Int, to url: URL) throws {
-    switch concept.uppercased() {
-    case "A":
-        try renderPNG(IconConceptA(compact: compact), pixelSize: pixelSize, to: url)
-    case "B":
-        try renderPNG(IconConceptB(compact: compact), pixelSize: pixelSize, to: url)
-    case "C":
-        try renderPNG(IconConceptC(compact: compact), pixelSize: pixelSize, to: url)
-    default:
-        throw NSError(domain: "IconGen", code: 3, userInfo: [NSLocalizedDescriptionKey: "Unknown concept '\(concept)'. Expected A, B, or C."])
+func writeImagesetContentsJSON(
+    in imagesetDir: URL,
+    file1x: String,
+    file2x: String,
+    isTemplate: Bool = false
+) throws {
+    let propertiesBlock = isTemplate
+        ? """
+        ,
+          "properties" : {
+            "template-rendering-intent" : "template"
+          }
+        """
+        : ""
+
+    let contentsJSON = """
+    {
+      "images" : [
+        {
+          "filename" : "\(file1x)",
+          "idiom" : "mac",
+          "scale" : "1x"
+        },
+        {
+          "filename" : "\(file2x)",
+          "idiom" : "mac",
+          "scale" : "2x"
+        }
+      ],
+      "info" : {
+        "author" : "xcode",
+        "version" : 1
+      }\(propertiesBlock)
     }
+    """
+    try contentsJSON.write(to: imagesetDir.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
 }
 
 @MainActor
-func renderMenuBarConcept(_ concept: String, pixelSize: Int, to url: URL) throws {
-    switch concept.uppercased() {
-    case "A":
-        try renderPNG(MenuBarTemplateA(), pixelSize: pixelSize, to: url)
-    case "B":
-        try renderPNG(MenuBarTemplateB(), pixelSize: pixelSize, to: url)
-    case "C":
-        try renderPNG(MenuBarTemplateC(), pixelSize: pixelSize, to: url)
-    default:
-        throw NSError(domain: "IconGen", code: 3, userInfo: [NSLocalizedDescriptionKey: "Unknown concept '\(concept)'. Expected A, B, or C."])
-    }
-}
-
-@MainActor
-func generateAppIconSet(concept: String, to appIconDir: URL) throws {
+func generateAppIconSet(concept: IconConcept, to appIconDir: URL) throws {
     try FileManager.default.createDirectory(at: appIconDir, withIntermediateDirectories: true)
 
     let specs: [(name: String, size: Int, compact: Bool)] = [
@@ -640,85 +637,40 @@ func generateAppIconSet(concept: String, to appIconDir: URL) throws {
 
     for spec in specs {
         let outURL = appIconDir.appendingPathComponent(spec.name)
-        try renderConcept(concept, compact: spec.compact, pixelSize: spec.size, to: outURL)
+        try renderPNG(concept.appIconView(compact: spec.compact), pixelSize: spec.size, to: outURL)
     }
 }
 
 @MainActor
-func generateImageSet(concept: String, name: String, in xcassetsDir: URL) throws {
+func generateImageSet(concept: IconConcept, name: String, in xcassetsDir: URL) throws {
     let imagesetDir = xcassetsDir.appendingPathComponent("\(name).imageset")
     try FileManager.default.createDirectory(at: imagesetDir, withIntermediateDirectories: true)
 
     let file1x = "\(name).png"
     let file2x = "\(name)@2x.png"
-    try renderConcept(concept, compact: false, pixelSize: 512, to: imagesetDir.appendingPathComponent(file1x))
-    try renderConcept(concept, compact: false, pixelSize: 1024, to: imagesetDir.appendingPathComponent(file2x))
-
-    let contentsJSON = """
-    {
-      "images" : [
-        {
-          "filename" : "\(file1x)",
-          "idiom" : "mac",
-          "scale" : "1x"
-        },
-        {
-          "filename" : "\(file2x)",
-          "idiom" : "mac",
-          "scale" : "2x"
-        }
-      ],
-      "info" : {
-        "author" : "xcode",
-        "version" : 1
-      }
-    }
-    """
-    try contentsJSON.write(to: imagesetDir.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
+    try renderPNG(concept.appIconView(compact: false), pixelSize: 512, to: imagesetDir.appendingPathComponent(file1x))
+    try renderPNG(concept.appIconView(compact: false), pixelSize: 1024, to: imagesetDir.appendingPathComponent(file2x))
+    try writeImagesetContentsJSON(in: imagesetDir, file1x: file1x, file2x: file2x)
 }
 
 @MainActor
-func generateMenuBarImageSet(concept: String, name: String, in xcassetsDir: URL) throws {
+func generateMenuBarImageSet(concept: IconConcept, name: String, in xcassetsDir: URL) throws {
     let imagesetDir = xcassetsDir.appendingPathComponent("\(name).imageset")
     try FileManager.default.createDirectory(at: imagesetDir, withIntermediateDirectories: true)
 
     let file1x = "menubar_18x18.png"
     let file2x = "menubar_18x18@2x.png"
-    try renderMenuBarConcept(concept, pixelSize: 18, to: imagesetDir.appendingPathComponent(file1x))
-    try renderMenuBarConcept(concept, pixelSize: 36, to: imagesetDir.appendingPathComponent(file2x))
-
-    let contentsJSON = """
-    {
-      "images" : [
-        {
-          "filename" : "\(file1x)",
-          "idiom" : "mac",
-          "scale" : "1x"
-        },
-        {
-          "filename" : "\(file2x)",
-          "idiom" : "mac",
-          "scale" : "2x"
-        }
-      ],
-      "info" : {
-        "author" : "xcode",
-        "version" : 1
-      },
-      "properties" : {
-        "template-rendering-intent" : "template"
-      }
-    }
-    """
-    try contentsJSON.write(to: imagesetDir.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
+    try renderPNG(concept.menuBarView, pixelSize: 18, to: imagesetDir.appendingPathComponent(file1x))
+    try renderPNG(concept.menuBarView, pixelSize: 36, to: imagesetDir.appendingPathComponent(file2x))
+    try writeImagesetContentsJSON(in: imagesetDir, file1x: file1x, file2x: file2x, isTemplate: true)
 }
 
 @MainActor
 func main() throws {
-    let rawConcept = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "A"
-    let selectedConcept = rawConcept.uppercased()
-    guard ["A", "B", "C"].contains(selectedConcept) else {
-        fputs("Error: Unknown concept '\(rawConcept)'. Expected one of: A, B, C.\n", stderr)
+    let rawConcept = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : IconConcept.a.rawValue
+    guard let selectedConcept = IconConcept(rawValue: rawConcept.uppercased()) else {
+        let valid = IconConcept.allCases.map(\.rawValue).joined(separator: ", ")
+        fputs("Error: Unknown concept '\(rawConcept)'. Expected one of: \(valid).\n", stderr)
         exit(1)
     }
     let scriptURL = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
@@ -728,9 +680,9 @@ func main() throws {
 
     try generateAppIconSet(concept: selectedConcept, to: appIconDir)
     try generateMenuBarImageSet(concept: selectedConcept, name: "MenuBarIcon", in: xcassetsDir)
-    for c in ["A", "B", "C"] {
-        try generateImageSet(concept: c, name: "AppIcon\(c)", in: xcassetsDir)
-        try generateMenuBarImageSet(concept: c, name: "MenuBarIcon\(c)", in: xcassetsDir)
+    for c in IconConcept.allCases {
+        try generateImageSet(concept: c, name: "AppIcon\(c.rawValue)", in: xcassetsDir)
+        try generateMenuBarImageSet(concept: c, name: "MenuBarIcon\(c.rawValue)", in: xcassetsDir)
     }
     print("Generated AppIcon.appiconset, AppIconA/B/C.imageset, and MenuBarIconA/B/C.imageset in Assets.xcassets.")
 }

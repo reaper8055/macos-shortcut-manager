@@ -13,8 +13,17 @@
     C: { app: "assets/AppIconC.png", bar: "assets/MenuBarIconC.png" },
   };
 
+  function nextTabIndex(current, key, count) {
+    if (count <= 0) return null;
+    if (key === "ArrowRight") return (current + 1) % count;
+    if (key === "ArrowLeft") return (current - 1 + count) % count;
+    if (key === "Home") return 0;
+    if (key === "End") return count - 1;
+    return null;
+  }
+
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { ICONS };
+    module.exports = { ICONS, nextTabIndex };
   }
   if (typeof document === "undefined") return;
 
@@ -42,16 +51,7 @@
     tab.addEventListener("click", () => activateTab(tab));
     tab.addEventListener("keydown", (event) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      let nextIndex = null;
-      if (event.key === "ArrowRight") {
-        nextIndex = (index + 1) % tabs.length;
-      } else if (event.key === "ArrowLeft") {
-        nextIndex = (index - 1 + tabs.length) % tabs.length;
-      } else if (event.key === "Home") {
-        nextIndex = 0;
-      } else if (event.key === "End") {
-        nextIndex = tabs.length - 1;
-      }
+      const nextIndex = nextTabIndex(index, event.key, tabs.length);
       if (nextIndex !== null) {
         event.preventDefault();
         activateTab(tabs[nextIndex], { focus: true });

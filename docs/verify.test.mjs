@@ -70,9 +70,19 @@ test("2. HTML asset references resolve to existing files in docs/", () => {
   let match;
   while ((match = attrRegex.exec(html)) !== null) {
     const ref = match[1];
+    if (/^(?:https?:\/\/|mailto:)/i.test(ref)) continue;
     assert.ok(fs.existsSync(path.join(__dirname, ref)), `Broken reference: ${ref}`);
   }
 });
+
+function findTagByAttribute(html, tagName, attrName, attrValue) {
+  const tagRegex = new RegExp(`<${tagName}\\b[^>]*>`, "gi");
+  const attrRegex = new RegExp(`\\b${attrName}="${attrValue}"`);
+  for (const match of html.matchAll(tagRegex)) {
+    if (attrRegex.test(match[0])) return match[0];
+  }
+  return null;
+}
 
 test("3. Site uses real screenshots, ARIA tab roles with roving tabindex, focus-visible styles, and scoped keyboard navigation", () => {
   const js = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
@@ -91,17 +101,37 @@ test("3. Site uses real screenshots, ARIA tab roles with roving tabindex, focus-
   assert.ok(html.includes("docs/assets/screenshots/"), "index.html footer should document docs/assets/screenshots/ output path");
 
   for (const pane of ["main", "menubar", "cheatsheet", "conflicts"]) {
-    assert.ok(html.includes(`data-pane="${pane}"`), `Missing preview pane: ${pane}`);
-    assert.ok(html.includes(`role="tabpanel" aria-labelledby="tab-${pane}"`), `Missing tabpanel ARIA attributes: ${pane}`);
-    const expectedTabIndex = pane === "main" ? 'tabindex="0"' : 'tabindex="-1"';
-    assert.ok(
-      html.includes(`id="tab-${pane}"`) && html.includes(`aria-controls="pane-${pane}" ${expectedTabIndex}`),
-      `Missing roving tabindex (${expectedTabIndex}) on tab-${pane}`
-    );
+    const tabTag = findTagByAttribute(html, "button", "id", `tab-${pane}`);
+    assert.ok(tabTag, `Missing <button> for tab-${pane}`);
+    assert.match(tabTag, /\brole="tab"/, `tab-${pane} missing role="tab"`);
+    assert.match(tabTag, new RegExp(`\\bdata-tab="${pane}"`), `tab-${pane} missing data-tab="${pane}"`);
+    assert.match(tabTag, new RegExp(`\\baria-controls="pane-${pane}"`), `tab-${pane} missing aria-controls="pane-${pane}"`);
+    const expectedSelected = pane === "main" ? "true" : "false";
+    assert.match(tabTag, new RegExp(`\\baria-selected="${expectedSelected}"`), `tab-${pane} missing aria-selected="${expectedSelected}"`);
+    const expectedTabIndex = pane === "main" ? "0" : "-1";
+    assert.match(tabTag, new RegExp(`\\btabindex="${expectedTabIndex}"`), `Missing roving tabindex (${expectedTabIndex}) on tab-${pane}`);
+
+    const panelTag = findTagByAttribute(html, "div", "id", `pane-${pane}`);
+    assert.ok(panelTag, `Missing preview pane: ${pane}`);
+    assert.match(panelTag, new RegExp(`\\bdata-pane="${pane}"`), `pane-${pane} missing data-pane="${pane}"`);
+    assert.match(panelTag, /\brole="tabpanel"/, `pane-${pane} missing role="tabpanel"`);
+    assert.match(panelTag, new RegExp(`\\baria-labelledby="tab-${pane}"`), `pane-${pane} missing aria-labelledby="tab-${pane}"`);
   }
 
   assert.ok(css.includes(".view-tab:focus-visible"), "styles.css should define :focus-visible style for .view-tab");
   assert.ok(css.includes(".icon-option-btn:focus-visible"), "styles.css should define :focus-visible style for .icon-option-btn");
+});
+
+test("3b. nextTabIndex computes roving tab targets and handles bounds", () => {
+  const { nextTabIndex } = require("./app.js");
+  assert.equal(nextTabIndex(0, "ArrowRight", 4), 1);
+  assert.equal(nextTabIndex(3, "ArrowRight", 4), 0);
+  assert.equal(nextTabIndex(0, "ArrowLeft", 4), 3);
+  assert.equal(nextTabIndex(2, "ArrowLeft", 4), 1);
+  assert.equal(nextTabIndex(2, "Home", 4), 0);
+  assert.equal(nextTabIndex(1, "End", 4), 3);
+  assert.equal(nextTabIndex(1, "Enter", 4), null);
+  assert.equal(nextTabIndex(0, "ArrowRight", 0), null);
 });
 
 test("4. Static HTTP server serves assets with 200, X-Content-Type-Options: nosniff, and enforces 400/403/404/405/HEAD", async () => {

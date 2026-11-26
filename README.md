@@ -25,10 +25,15 @@ Shortcut Manager runs locally with zero network access and only requests macOS p
 No external tools or packages are needed for the macOS app — only Xcode:
 
 ```bash
-make build    # Debug build
-make test     # Run unit test suite (uses an in-memory preferences backend; never touches real user settings)
-make release  # Release build
-make run      # Build and launch ShortcutManager.app
+make build          # Debug build (ShortcutManager.app)
+make release        # Release build (ShortcutManager.app)
+make test           # Run unit test suite (uses an in-memory preferences backend; never touches real user settings)
+make test-sanitize  # Run unit tests with Address Sanitizer and Undefined Behavior Sanitizer enabled
+make ui-test        # Run XCUITest suite (ShortcutManagerUITests)
+make run            # Build and launch ShortcutManager.app
+make clean          # Remove build/ derived data directory
+make icon           # Regenerate app & menu bar icons (CONCEPT=A|B|C, default A) and sync to docs/assets/
+make screenshots    # Regenerate showcase screenshots into docs/assets/screenshots/
 ```
 
 You can also open `ShortcutManager.xcodeproj` directly in Xcode.

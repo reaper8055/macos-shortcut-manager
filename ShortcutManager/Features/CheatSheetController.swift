@@ -18,18 +18,21 @@ final class CheatSheetController {
     private var axScanTask: Task<[MenuItemInfo], Never>?
     private var holdGeneration: UInt64 = 0
     private var panel: NSPanel?
+    private let userDefaults: UserDefaults
     private var isRecordingProvider: @MainActor () -> Bool = { false }
     private(set) var isShowing = false
     private(set) var isPreviewMode = false
 
-    private init() {}
+    init(userDefaults: UserDefaults = .standard) {
+        self.userDefaults = userDefaults
+    }
 
     var isEnabled: Bool {
-        UserDefaults.standard.object(forKey: AppSettingsKey.cheatSheetEnabled) as? Bool ?? true
+        userDefaults.object(forKey: AppSettingsKey.cheatSheetEnabled) as? Bool ?? true
     }
 
     var holdDuration: Double {
-        let d = UserDefaults.standard.double(forKey: AppSettingsKey.cheatSheetHoldDuration)
+        let d = userDefaults.double(forKey: AppSettingsKey.cheatSheetHoldDuration)
         return d > 0 ? d : 1.0
     }
 
