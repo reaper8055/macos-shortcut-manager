@@ -50,6 +50,10 @@ struct HotkeyAction: Codable, Hashable, Sendable {
         value.contains("\n") || value.contains("\r")
     }
 
+    var isValidForSave: Bool {
+        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     static func isWebURL(_ value: String) -> Bool {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
@@ -91,4 +95,8 @@ struct CustomHotkey: Codable, Hashable, Identifiable, Sendable {
     var combo: KeyCombo?
     var action: HotkeyAction
     var isEnabled: Bool = true
+
+    var isValidForSave: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && action.isValidForSave
+    }
 }

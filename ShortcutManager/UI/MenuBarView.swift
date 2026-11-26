@@ -17,10 +17,7 @@ struct MenuBarView: View {
     private var matchingEntries: [ShortcutEntry] {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return [] }
-        return store.allEntries
-            .filter { $0.isEnabled && $0.matches(query: q) }
-            .prefix(8)
-            .map { $0 }
+        return Array(store.filteredEntries(scope: .all, query: q, enabledOnly: true).prefix(8))
     }
 
     var body: some View {
@@ -196,3 +193,11 @@ struct MenuBarView: View {
         AppDelegate.showMainWindow(using: { openWindow(id: "main") })
     }
 }
+
+#if DEBUG
+#Preview("Menu Bar") {
+    MenuBarView()
+        .environment(PreviewFixtures.makeStore())
+        .environment(UIState())
+}
+#endif

@@ -82,3 +82,12 @@ struct SidebarView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Sidebar") {
+    SidebarView()
+        .environment(PreviewFixtures.makeStore())
+        .environment(UIState())
+        .frame(width: 240, height: 500)
+}
+#endif

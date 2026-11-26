@@ -18,6 +18,7 @@ final class ShortcutStore {
     private(set) var backups: [Backup] = []
     private(set) var isLoadingAppMenus = false
     private(set) var customStorageCorrupted = false
+    private(set) var revision: Int = 0
     var lastImportWarnings: [String] = []
 
     /// Shown in a non-modal dismissible banner for unprompted/background failures (startup load, async system apply).
@@ -135,6 +136,68 @@ final class ShortcutStore {
 
     func customHotkey(id: UUID) -> CustomHotkey? { customHotkeys.first { $0.id == id } }
 
+    enum EntryScope: Hashable, Sendable {
+        case all
+        case conflicts
+        case systemAll
+        case systemCategory(String)
+        case appMenusAll
+        case appMenuDomain(String)
+        case custom
+    }
+
+    func filteredEntries(
+        scope: EntryScope = .all,
+        query: String = "",
+        comboFilter: KeyCombo? = nil,
+        enabledOnly: Bool = false,
+        layout: KeyboardLayout = .shared
+    ) -> [ShortcutEntry] {
+        let base: [ShortcutEntry]
+        switch scope {
+        case .all:
+            base = allEntries
+        case .conflicts:
+            base = allEntries.filter { conflictingIDs.contains($0.id) }
+        case .systemAll:
+            base = systemEntries
+        case .systemCategory(let category):
+            base = systemEntries.filter { $0.category == category }
+        case .appMenusAll:
+            base = appMenuEntries
+        case .appMenuDomain(let domain):
+            base = appMenuEntries.filter {
+                if case .appMenu(let d, _) = $0.source { return d == domain }
+                return false
+            }
+        case .custom:
+            base = customEntries
+        }
+
+        let trimmedQuery = query.trimmingCharacters(in: .whitespaces)
+        let hasQuery = !trimmedQuery.isEmpty
+        if !hasQuery && comboFilter == nil && !enabledOnly {
+            return base
+        }
+
+        return base.filter { entry in
+            if enabledOnly && !entry.isEnabled { return false }
+            return entry.matches(query: trimmedQuery, comboFilter: comboFilter, layout: layout)
+        }
+    }
+
+    func filteredConflictGroups(
+        query: String = "",
+        comboFilter: KeyCombo? = nil,
+        layout: KeyboardLayout = .shared
+    ) -> [ConflictGroup] {
+        let trimmedQuery = query.trimmingCharacters(in: .whitespaces)
+        guard !trimmedQuery.isEmpty || comboFilter != nil else { return conflictGroups }
+        return conflictGroups.filter { group in
+            group.entries.contains { $0.matches(query: trimmedQuery, comboFilter: comboFilter, layout: layout) }
+        }
+    }
+
     func conflicts(for combo: KeyCombo, scope: String?, excluding id: String?) -> [ShortcutEntry] {
         ConflictDetector.conflicts(for: combo, scope: scope, excluding: id, in: allEntries)
     }
@@ -210,6 +273,7 @@ final class ShortcutStore {
     func loadCustomHotkeys() {
         do {
             customHotkeys = try storage.load()
+            revision &+= 1
             if customStorageCorrupted {
                 backgroundError = nil
             }
@@ -263,6 +327,7 @@ final class ShortcutStore {
     private func recomputeConflicts() {
         conflictGroups = ConflictDetector.detect(allEntries)
         conflictingIDs = Set(conflictGroups.flatMap { $0.entries.map(\.id) })
+        revision &+= 1
     }
 
     func refreshBackups() { backups = backupManager.list() }

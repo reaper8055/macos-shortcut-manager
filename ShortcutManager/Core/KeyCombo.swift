@@ -134,4 +134,8 @@ struct KeyCombo: Hashable, Codable, Sendable {
         }
         return prefix + key
     }
+
+    func isEncodableForAppMenu(layout: KeyboardLayout) -> Bool {
+        userKeyEquivalent(layout: layout) != nil
+    }
 }

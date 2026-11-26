@@ -1,0 +1,127 @@
+import AppKit
+import SwiftUI
+
+struct GeneralSettingsTab: View {
+    @AppStorage(AppSettingsKey.showMenuBarIcon) private var showMenuBarIcon = true
+    @AppStorage(AppSettingsKey.hideDockIconWhenClosed) private var hideDockIconWhenClosed = true
+    @AppStorage(AppSettingsKey.iconVariant) private var iconVariantRaw = AppIconVariant.optionA.rawValue
+
+    @State private var launchAtLoginStatus = LaunchAtLogin.status
+    @State private var launchAtLoginError: String?
+
+    private var activeVariant: AppIconVariant {
+        AppIconVariant(rawValue: iconVariantRaw) ?? .optionA
+    }
+
+    var body: some View {
+        Form {
+            Section("Startup & Menu Bar") {
+                Toggle("Launch at login", isOn: Binding(
+                    get: { launchAtLoginStatus == .enabled || launchAtLoginStatus == .requiresApproval },
+                    set: { newValue in
+                        do {
+                            try LaunchAtLogin.set(newValue)
+                            launchAtLoginError = nil
+                            launchAtLoginStatus = LaunchAtLogin.status
+                        } catch {
+                            launchAtLoginError = error.localizedDescription
+                            launchAtLoginStatus = LaunchAtLogin.status
+                        }
+                    }
+                ))
+                if launchAtLoginStatus == .requiresApproval {
+                    HStack(spacing: 8) {
+                        Label("Approval required in System Settings → General → Login Items.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button("Open Login Items…") {
+                            LaunchAtLogin.openLoginItemsSettings()
+                        }
+                        .font(.caption)
+                    }
+                }
+                if let launchAtLoginError {
+                    Text(launchAtLoginError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                Toggle("Show icon in menu bar", isOn: $showMenuBarIcon)
+                    .onChange(of: showMenuBarIcon) { _, newValue in
+                        if !newValue { hideDockIconWhenClosed = false }
+                        AppDelegate.updateActivationPolicy()
+                    }
+                Toggle("Hide Dock icon when main window is closed", isOn: $hideDockIconWhenClosed)
+                    .disabled(!showMenuBarIcon)
+                    .onChange(of: hideDockIconWhenClosed) { _, _ in
+                        AppDelegate.updateActivationPolicy()
+                    }
+            }
+
+            Section("Icon Appearance") {
+                HStack(spacing: 12) {
+                    ForEach(AppIconVariant.allCases) { variant in
+                        let isSelected = variant == activeVariant
+                        Button {
+                            iconVariantRaw = variant.rawValue
+                            AppDelegate.applyApplicationIcon(variant: variant)
+                        } label: {
+                            VStack(spacing: 6) {
+                                HStack(spacing: 8) {
+                                    Image(variant.appIconImageName)
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .frame(width: 44, height: 44)
+                                        .accessibilityHidden(true)
+                                    Image(variant.menuBarImageName)
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .frame(width: 18, height: 18)
+                                        .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                                        .accessibilityHidden(true)
+                                }
+                                Text(variant.title)
+                                    .font(.caption.weight(isSelected ? .semibold : .medium))
+                                    .foregroundStyle(isSelected ? .primary : .secondary)
+                                Text(variant.subtitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .padding(.horizontal, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            launchAtLoginStatus = LaunchAtLogin.status
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            launchAtLoginStatus = LaunchAtLogin.status
+        }
+    }
+}
+
+#if DEBUG
+#Preview("General Settings") {
+    GeneralSettingsTab()
+        .frame(width: 500, height: 360)
+}
+#endif

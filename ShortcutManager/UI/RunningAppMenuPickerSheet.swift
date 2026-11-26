@@ -3,6 +3,11 @@ import SwiftUI
 
 /// Reads a running app's menus via Accessibility so the user can pick an exact item.
 struct RunningAppMenuPickerSheet: View {
+    private struct LoadKey: Equatable {
+        let bundleID: String
+        let nonce: Int
+    }
+
     @Environment(\.dismiss) private var dismiss
     let bundleID: String
     let onPick: (String) -> Void
@@ -13,7 +18,7 @@ struct RunningAppMenuPickerSheet: View {
     @State private var selectedItemID: MenuItemInfo.ID?
     @State private var includeFullPath = false
     @State private var accessibilityGranted = Permissions.accessibilityGranted
-    @State private var loadTask: Task<Void, Never>?
+    @State private var refreshNonce = 0
 
     private var filtered: [MenuItemInfo] {
         guard !search.isEmpty else { return items }
@@ -43,7 +48,7 @@ struct RunningAppMenuPickerSheet: View {
                             Permissions.requestAccessibility()
                         }
                         Button("Refresh") {
-                            startLoading()
+                            refreshNonce &+= 1
                         }
                     }
                 }
@@ -79,37 +84,30 @@ struct RunningAppMenuPickerSheet: View {
                 }
             }
 
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                if accessibilityGranted && !isLoading && !items.isEmpty {
-                    Button("Select") {
-                        if let selectedItem {
-                            pick(selectedItem)
-                        }
+            SheetFooterButtons(
+                primaryTitle: (accessibilityGranted && !isLoading && !items.isEmpty) ? "Select" : nil,
+                isPrimaryDisabled: selectedItem == nil,
+                onCancel: { dismiss() },
+                onPrimary: {
+                    if let selectedItem {
+                        pick(selectedItem)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(selectedItem == nil)
                 }
-            }
+            )
         }
         .padding(16)
         .frame(width: 520, height: 420)
-        .onAppear {
-            startLoading()
-        }
         .onChange(of: search) { _, _ in
             syncSelectionToFiltered()
         }
-        .onDisappear {
-            loadTask?.cancel()
-            loadTask = nil
+        .task(id: LoadKey(bundleID: bundleID, nonce: refreshNonce)) {
+            await loadMenuItems()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             let granted = Permissions.accessibilityGranted
-            if granted && (!accessibilityGranted || (items.isEmpty && loadTask == nil)) {
-                startLoading()
+            if granted && (!accessibilityGranted || (items.isEmpty && !isLoading)) {
+                accessibilityGranted = true
+                refreshNonce &+= 1
             } else {
                 accessibilityGranted = granted
             }
@@ -132,32 +130,33 @@ struct RunningAppMenuPickerSheet: View {
         selectedItemID = visible.first?.id
     }
 
-    private func startLoading() {
-        loadTask?.cancel()
+    private func loadMenuItems() async {
         accessibilityGranted = Permissions.accessibilityGranted
         guard accessibilityGranted,
               let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
-            loadTask = nil
             isLoading = false
             return
         }
         isLoading = true
         let pid = app.processIdentifier
         let layout = KeyboardLayout.shared
-        loadTask = Task {
-            let worker = Task.detached(priority: .userInitiated) {
-                AccessibilityMenuReader.readMenuItems(pid: pid, layout: layout)
-            }
-            let loaded = await withTaskCancellationHandler {
-                await worker.value
-            } onCancel: {
-                worker.cancel()
-            }
-            guard !Task.isCancelled else { return }
-            items = loaded
-            syncSelectionToFiltered()
-            isLoading = false
-            loadTask = nil
+        let worker = Task.detached(priority: .userInitiated) {
+            AccessibilityMenuReader.readMenuItems(pid: pid, layout: layout)
         }
+        let loaded = await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        guard !Task.isCancelled else { return }
+        items = loaded
+        syncSelectionToFiltered()
+        isLoading = false
     }
 }
+
+#if DEBUG
+#Preview("Running App Menu Picker") {
+    RunningAppMenuPickerSheet(bundleID: "com.apple.Finder") { _ in }
+}
+#endif

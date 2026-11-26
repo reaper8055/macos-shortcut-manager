@@ -1,0 +1,96 @@
+import SwiftUI
+
+/// Shared form fields for editing or creating an app menu shortcut (`NSUserKeyEquivalents`).
+struct AppMenuShortcutFormFields<Footer: View>: View {
+    @Environment(ShortcutStore.self) private var store
+
+    @Binding var domain: String
+    let readOnlyTargetCategory: String?
+    @Binding var menuTitle: String
+    @Binding var useFullPath: Bool
+    @Binding var combo: KeyCombo?
+    let excludingEntryID: String?
+    var menuTitlePrompt: String = "Exact menu item title"
+    var pickerButtonTitle: String = "Pick from Running App…"
+    var shortcutFieldLabel: String = "Key Combination"
+    let onPickFromRunningApp: () -> Void
+    @ViewBuilder let footer: () -> Footer
+
+    init(
+        domain: Binding<String>,
+        readOnlyTargetCategory: String? = nil,
+        menuTitle: Binding<String>,
+        useFullPath: Binding<Bool>,
+        combo: Binding<KeyCombo?>,
+        excludingEntryID: String?,
+        menuTitlePrompt: String = "Exact menu item title",
+        pickerButtonTitle: String = "Pick from Running App…",
+        shortcutFieldLabel: String = "Key Combination",
+        onPickFromRunningApp: @escaping () -> Void,
+        @ViewBuilder footer: @escaping () -> Footer = { EmptyView() }
+    ) {
+        self._domain = domain
+        self.readOnlyTargetCategory = readOnlyTargetCategory
+        self._menuTitle = menuTitle
+        self._useFullPath = useFullPath
+        self._combo = combo
+        self.excludingEntryID = excludingEntryID
+        self.menuTitlePrompt = menuTitlePrompt
+        self.pickerButtonTitle = pickerButtonTitle
+        self.shortcutFieldLabel = shortcutFieldLabel
+        self.onPickFromRunningApp = onPickFromRunningApp
+        self.footer = footer
+    }
+
+    var body: some View {
+        Form {
+            if let readOnlyTargetCategory {
+                LabeledContent("Target Application") {
+                    Text("\(readOnlyTargetCategory) (\(domain))")
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Picker("Application", selection: $domain) {
+                    Text("All Applications (Global)").tag(PreferenceDomains.global)
+                    Divider()
+                    ForEach(store.installedApps) { app in
+                        Text("\(app.name) (\(app.bundleID))").tag(app.bundleID)
+                    }
+                }
+            }
+
+            LabeledContent("Menu Title") {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        TextField(useFullPath ? "File>Export>PDF…" : menuTitlePrompt, text: $menuTitle)
+                            .textFieldStyle(.roundedBorder)
+                        if domain != PreferenceDomains.global,
+                           AppRelauncher.isRunning(domain) {
+                            Button(pickerButtonTitle, action: onPickFromRunningApp)
+                        }
+                    }
+                    Toggle("Use nested path separated by '>' (e.g. File>Export…)", isOn: $useFullPath)
+                        .font(.caption)
+                }
+            }
+
+            LabeledContent(shortcutFieldLabel) {
+                ShortcutRecorderView(
+                    combo: $combo,
+                    conflictScope: domain == PreferenceDomains.global ? nil : domain,
+                    excludingEntryID: excludingEntryID,
+                    requireModifier: false,
+                    allowFunctionModifier: false,
+                    isValidCombo: { candidate in
+                        candidate.isEncodableForAppMenu(layout: KeyboardLayout.shared)
+                            ? nil
+                            : "This key can't be used for an app menu shortcut."
+                    }
+                )
+            }
+
+            footer()
+        }
+        .formStyle(.grouped)
+    }
+}

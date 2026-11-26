@@ -114,3 +114,11 @@ struct SystemShortcutDetailView: View {
         isEnabled = entry.isEnabled
     }
 }
+
+#if DEBUG
+#Preview("System Shortcut Detail") {
+    SystemShortcutDetailView(entry: PreviewFixtures.sampleSystemEntry)
+        .environment(PreviewFixtures.makeStore())
+        .frame(width: 420, height: 420)
+}
+#endif

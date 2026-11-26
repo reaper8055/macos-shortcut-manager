@@ -1,0 +1,289 @@
+import Carbon.HIToolbox
+import XCTest
+@testable import ShortcutManager
+
+final class KeyEventInterpreterTests: XCTestCase {
+    func testRepeatEventsAreIgnoredRegardlessOfKey() {
+        let interpreter = KeyEventInterpreter(requireModifier: false, allowFunctionModifier: true)
+        XCTAssertEqual(
+            interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_Escape), modifiers: [], isRepeat: true)),
+            .ignoreRepeat
+        )
+        XCTAssertEqual(
+            interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_Delete), modifiers: [], isRepeat: true)),
+            .ignoreRepeat
+        )
+        XCTAssertEqual(
+            interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_ANSI_A), modifiers: [.command], isRepeat: true)),
+            .ignoreRepeat
+        )
+    }
+
+    func testBareEscapeCancelsWhileModifiedEscapeCaptures() {
+        let interpreter = KeyEventInterpreter(requireModifier: true, allowFunctionModifier: true)
+        XCTAssertEqual(
+            interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_Escape), modifiers: [])),
+            .cancel
+        )
+        let cmdEscape = KeyCombo(keyCode: UInt16(kVK_Escape), modifiers: [.command])
+        XCTAssertEqual(
+            interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_Escape), modifiers: [.command])),
+            .capture(cmdEscape)
+        )
+    }
+
+    func testBareDeleteAndForwardDeleteClearWhileModifiedDeleteCaptures() {
+        let interpreter = KeyEventInterpreter(requireModifier: true, allowFunctionModifier: true)
+        XCTAssertEqual(
+            interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_Delete), modifiers: [])),
+            .clear
+        )
+        XCTAssertEqual(
+            interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_ForwardDelete), modifiers: [])),
+            .clear
+        )
+        let optDelete = KeyCombo(keyCode: UInt16(kVK_Delete), modifiers: [.option])
+        XCTAssertEqual(
+            interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_Delete), modifiers: [.option])),
+            .capture(optDelete)
+        )
+    }
+
+    func testBareTabReturnKeypadEnterPassThroughOnlyWhenModifierNotRequired() {
+        let optionalMods = KeyEventInterpreter(requireModifier: false, allowFunctionModifier: true)
+        XCTAssertEqual(
+            optionalMods.interpret(KeyEventInput(keyCode: UInt16(kVK_Tab), modifiers: [])),
+            .passThrough
+        )
+        XCTAssertEqual(
+            optionalMods.interpret(KeyEventInput(keyCode: UInt16(kVK_Return), modifiers: [])),
+            .passThrough
+        )
+        XCTAssertEqual(
+            optionalMods.interpret(KeyEventInput(keyCode: UInt16(kVK_ANSI_KeypadEnter), modifiers: [])),
+            .passThrough
+        )
+
+        let cmdReturn = KeyCombo(keyCode: UInt16(kVK_Return), modifiers: [.command])
+        XCTAssertEqual(
+            optionalMods.interpret(KeyEventInput(keyCode: UInt16(kVK_Return), modifiers: [.command])),
+            .capture(cmdReturn)
+        )
+
+        let requiredMods = KeyEventInterpreter(requireModifier: true, allowFunctionModifier: true)
+        XCTAssertEqual(
+            requiredMods.interpret(KeyEventInput(keyCode: UInt16(kVK_Tab), modifiers: [])),
+            .invalid(KeyEventInterpreter.missingModifierMessage)
+        )
+        XCTAssertEqual(
+            requiredMods.interpret(KeyEventInput(keyCode: UInt16(kVK_Return), modifiers: [])),
+            .invalid(KeyEventInterpreter.missingModifierMessage)
+        )
+    }
+
+    func testModifierRequirementsAndFunctionKeyExceptions() {
+        let strict = KeyEventInterpreter(requireModifier: true, allowFunctionModifier: true)
+        XCTAssertEqual(
+            strict.interpret(KeyEventInput(keyCode: UInt16(kVK_ANSI_A), modifiers: [])),
+            .invalid(KeyEventInterpreter.missingModifierMessage)
+        )
+        XCTAssertEqual(
+            strict.interpret(KeyEventInput(keyCode: UInt16(kVK_ANSI_A), modifiers: [.shift])),
+            .invalid(KeyEventInterpreter.missingModifierMessage)
+        )
+        XCTAssertEqual(
+            strict.interpret(KeyEventInput(keyCode: UInt16(kVK_ANSI_A), modifiers: [.function])),
+            .invalid(KeyEventInterpreter.missingModifierMessage)
+        )
+
+        let f5 = KeyCombo(keyCode: UInt16(kVK_F5), modifiers: [])
+        XCTAssertEqual(
+            strict.interpret(KeyEventInput(keyCode: UInt16(kVK_F5), modifiers: [])),
+            .capture(f5)
+        )
+
+        let optional = KeyEventInterpreter(requireModifier: false, allowFunctionModifier: true)
+        XCTAssertEqual(
+            optional.interpret(KeyEventInput(keyCode: UInt16(kVK_ANSI_A), modifiers: [])),
+            .capture(KeyCombo(keyCode: UInt16(kVK_ANSI_A), modifiers: []))
+        )
+    }
+
+    func testAllowFunctionModifierStripsFunctionWhenDisabled() {
+        let stripped = KeyEventInterpreter(requireModifier: true, allowFunctionModifier: false)
+        XCTAssertEqual(
+            stripped.interpret(KeyEventInput(keyCode: UInt16(kVK_ANSI_K), modifiers: [.command, .function])),
+            .capture(KeyCombo(keyCode: UInt16(kVK_ANSI_K), modifiers: [.command]))
+        )
+
+        let kept = KeyEventInterpreter(requireModifier: true, allowFunctionModifier: true)
+        XCTAssertEqual(
+            kept.interpret(KeyEventInput(keyCode: UInt16(kVK_ANSI_K), modifiers: [.command, .function])),
+            .capture(KeyCombo(keyCode: UInt16(kVK_ANSI_K), modifiers: [.command, .function]))
+        )
+    }
+
+    func testCustomValidationClosureRejectsInvalidCombos() {
+        let interpreter = KeyEventInterpreter(
+            requireModifier: false,
+            allowFunctionModifier: false,
+            isValidCombo: { combo in
+                combo.isEncodableForAppMenu(layout: KeyboardLayout.usANSI)
+                    ? nil
+                    : "Not encodable for app menu"
+            }
+        )
+
+        let valid = KeyCombo(keyCode: UInt16(kVK_ANSI_P), modifiers: [.command])
+        XCTAssertEqual(
+            interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_ANSI_P), modifiers: [.command])),
+            .capture(valid)
+        )
+
+        let invalid = KeyEventInterpreter(
+            requireModifier: false,
+            allowFunctionModifier: false,
+            isValidCombo: { _ in "Blocked combo" }
+        )
+        XCTAssertEqual(
+            invalid.interpret(KeyEventInput(keyCode: UInt16(kVK_ANSI_P), modifiers: [.command])),
+            .invalid("Blocked combo")
+        )
+    }
+
+    @MainActor
+    func testRecorderSessionTransitionsAndStoreState() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("RecorderSessionTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ShortcutStore(
+            backend: InMemoryPreferencesBackend(),
+            storage: CustomHotkeyStorage(fileURL: tempDir.appendingPathComponent("hotkeys.json")),
+            backupDirectory: tempDir.appendingPathComponent("Backups", isDirectory: true),
+            candidateDomains: { [] },
+            liveHotkeys: false,
+            activateSettings: { true }
+        )
+
+        let session = RecorderSession()
+        let interpreter = KeyEventInterpreter(requireModifier: true, allowFunctionModifier: false)
+        var committed: [KeyCombo?] = []
+        var beepCount = 0
+
+        session.start(store: store, interpreter: interpreter) { committed.append($0) }
+        XCTAssertTrue(session.isRecording)
+        XCTAssertTrue(store.isRecording)
+        XCTAssertEqual(store.activeRecorderID, session.recorderID)
+
+        // Repeat stays recording without committing
+        XCTAssertTrue(session.handleKeyInput(
+            KeyEventInput(keyCode: UInt16(kVK_ANSI_A), modifiers: [.command], isRepeat: true),
+            store: store,
+            interpreter: interpreter,
+            beep: { beepCount += 1 },
+            onCommit: { committed.append($0) }
+        ))
+        XCTAssertTrue(session.isRecording)
+        XCTAssertTrue(committed.isEmpty)
+
+        // Invalid combo sets validationMessage, beeps, stays recording
+        XCTAssertTrue(session.handleKeyInput(
+            KeyEventInput(keyCode: UInt16(kVK_ANSI_A), modifiers: []),
+            store: store,
+            interpreter: interpreter,
+            beep: { beepCount += 1 },
+            onCommit: { committed.append($0) }
+        ))
+        XCTAssertEqual(beepCount, 1)
+        XCTAssertEqual(session.validationMessage, KeyEventInterpreter.missingModifierMessage)
+        XCTAssertTrue(session.isRecording)
+        XCTAssertTrue(committed.isEmpty)
+
+        // Valid capture stops recording, clears validationMessage, commits combo
+        let expected = KeyCombo(keyCode: UInt16(kVK_ANSI_K), modifiers: [.command, .option])
+        XCTAssertTrue(session.handleKeyInput(
+            KeyEventInput(keyCode: UInt16(kVK_ANSI_K), modifiers: [.command, .option]),
+            store: store,
+            interpreter: interpreter,
+            beep: { beepCount += 1 },
+            onCommit: { committed.append($0) }
+        ))
+        XCTAssertFalse(session.isRecording)
+        XCTAssertFalse(store.isRecording)
+        XCTAssertNil(session.validationMessage)
+        XCTAssertEqual(committed, [expected])
+
+        // Pass-through returns false and stops recording without committing
+        let optionalInterpreter = KeyEventInterpreter(requireModifier: false, allowFunctionModifier: false)
+        session.start(store: store, interpreter: optionalInterpreter) { committed.append($0) }
+        XCTAssertFalse(session.handleKeyInput(
+            KeyEventInput(keyCode: UInt16(kVK_Tab), modifiers: []),
+            store: store,
+            interpreter: optionalInterpreter,
+            beep: { beepCount += 1 },
+            onCommit: { committed.append($0) }
+        ))
+        XCTAssertFalse(session.isRecording)
+        XCTAssertEqual(committed.count, 1)
+
+        // Clear commits nil and stops recording
+        session.start(store: store, interpreter: optionalInterpreter) { committed.append($0) }
+        XCTAssertTrue(session.handleKeyInput(
+            KeyEventInput(keyCode: UInt16(kVK_Delete), modifiers: []),
+            store: store,
+            interpreter: optionalInterpreter,
+            beep: { beepCount += 1 },
+            onCommit: { committed.append($0) }
+        ))
+        XCTAssertFalse(session.isRecording)
+        XCTAssertEqual(committed.count, 2)
+        XCTAssertNil(committed[1])
+    }
+
+    @MainActor
+    func testCanonicalIDsValidationAndStoreRevisionFiltering() throws {
+        let uuid = UUID()
+        XCTAssertEqual(ShortcutEntry.id(forCustom: uuid), "custom.\(uuid.uuidString)")
+        XCTAssertEqual(ShortcutEntry.id(forAppMenu: "com.apple.Safari", title: "Reload"), "menu.com.apple.Safari.Reload")
+
+        XCTAssertFalse(HotkeyAction(kind: .shellScript, value: "   \n  ").isValidForSave)
+        XCTAssertTrue(HotkeyAction(kind: .shellScript, value: "echo ok").isValidForSave)
+        XCTAssertFalse(CustomHotkey(name: "  ", combo: nil, action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")).isValidForSave)
+        XCTAssertTrue(CustomHotkey(name: "Terminal", combo: nil, action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")).isValidForSave)
+
+        XCTAssertTrue(KeyCombo(keyCode: UInt16(kVK_ANSI_K), modifiers: [.command]).isEncodableForAppMenu(layout: KeyboardLayout.usANSI))
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("StoreFilterTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = ShortcutStore(
+            backend: InMemoryPreferencesBackend(),
+            storage: CustomHotkeyStorage(fileURL: tempDir.appendingPathComponent("hotkeys.json")),
+            backupDirectory: tempDir.appendingPathComponent("Backups", isDirectory: true),
+            candidateDomains: { [] },
+            liveHotkeys: false,
+            activateSettings: { true }
+        )
+        let initialRevision = store.revision
+        let combo = KeyCombo(keyCode: UInt16(kVK_ANSI_T), modifiers: [.command, .option])
+        try store.addCustomHotkey(CustomHotkey(
+            name: "Launch Terminal",
+            combo: combo,
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal"),
+            isEnabled: true
+        ))
+        try store.addCustomHotkey(CustomHotkey(
+            name: "Disabled Action",
+            combo: combo,
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Safari"),
+            isEnabled: false
+        ))
+        XCTAssertGreaterThan(store.revision, initialRevision)
+
+        XCTAssertEqual(store.filteredEntries(scope: .custom).count, 2)
+        XCTAssertEqual(store.filteredEntries(scope: .custom, query: "Terminal", enabledOnly: true).count, 1)
+        XCTAssertEqual(store.filteredEntries(scope: .all, comboFilter: combo).count, 2)
+    }
+}

@@ -85,3 +85,19 @@ struct CheatSheetView: View {
         .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 }
+
+#if DEBUG
+#Preview("Cheat Sheet") {
+    CheatSheetView(
+        appName: "Safari",
+        appIcon: nil,
+        items: [
+            MenuItemInfo(path: ["File", "New Tab"], combo: KeyCombo(keyCode: 17, modifiers: [.command]), isEnabled: true),
+            MenuItemInfo(path: ["View", "Show Web Inspector"], combo: KeyCombo(keyCode: 34, modifiers: [.command, .option]), isEnabled: true)
+        ],
+        isPreview: true,
+        onClose: {}
+    )
+    .frame(width: 600, height: 340)
+}
+#endif

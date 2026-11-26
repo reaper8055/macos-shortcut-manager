@@ -34,10 +34,22 @@ struct ShortcutEntry: Identifiable, Hashable, Sendable {
 
     var id: String {
         switch source {
-        case .system(let id): "system.\(id)"
-        case .appMenu(let domain, let title): "menu.\(domain).\(title)"
-        case .custom(let uuid): "custom.\(uuid.uuidString)"
+        case .system(let id): Self.id(forSystem: id)
+        case .appMenu(let domain, let title): Self.id(forAppMenu: domain, title: title)
+        case .custom(let uuid): Self.id(forCustom: uuid)
         }
+    }
+
+    static func id(forSystem id: Int) -> String {
+        "system.\(id)"
+    }
+
+    static func id(forAppMenu domain: String, title: String) -> String {
+        "menu.\(domain).\(title)"
+    }
+
+    static func id(forCustom id: UUID) -> String {
+        "custom.\(id.uuidString)"
     }
 
     /// App scope for conflict purposes: nil = global (affects every app).

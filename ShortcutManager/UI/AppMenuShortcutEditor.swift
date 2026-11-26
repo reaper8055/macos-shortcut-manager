@@ -1,7 +1,12 @@
-import AppKit
 import SwiftUI
 
 struct AppMenuShortcutDetailView: View {
+    private struct RelaunchRequest: Equatable {
+        let id = UUID()
+        let domain: String
+        let appName: String
+    }
+
     @Environment(ShortcutStore.self) private var store
     @Environment(UIState.self) private var ui
     let entry: ShortcutEntry
@@ -9,8 +14,7 @@ struct AppMenuShortcutDetailView: View {
     @State private var menuTitle: String = ""
     @State private var combo: KeyCombo?
     @State private var useFullPath = false
-    @State private var isRelaunching = false
-    @State private var relaunchTask: Task<Void, Never>?
+    @State private var relaunchRequest: RelaunchRequest?
     @State private var relaunchError: String?
     @State private var showMenuPicker = false
     @State private var confirmDelete = false
@@ -26,7 +30,11 @@ struct AppMenuShortcutDetailView: View {
     }
 
     private var isComboEncodable: Bool {
-        combo?.userKeyEquivalent(layout: KeyboardLayout.shared) != nil
+        combo?.isEncodableForAppMenu(layout: KeyboardLayout.shared) == true
+    }
+
+    private var isRelaunching: Bool {
+        relaunchRequest != nil
     }
 
     var body: some View {
@@ -54,85 +62,26 @@ struct AppMenuShortcutDetailView: View {
 
                     Divider()
 
-                    Form {
-                        LabeledContent("Target Application") {
-                            Text("\(entry.category) (\(info.domain))")
-                                .foregroundStyle(.secondary)
-                        }
-
-                        LabeledContent("Menu Title") {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    TextField(useFullPath ? "File>Export>PDF…" : "Exact menu item title", text: $menuTitle)
-                                        .textFieldStyle(.roundedBorder)
-                                    if info.domain != PreferenceDomains.global,
-                                       AppRelauncher.isRunning(info.domain) {
-                                        Button("Pick from Running App…") {
-                                            showMenuPicker = true
-                                        }
-                                    }
-                                }
-                                Toggle("Use nested path separated by '>' (e.g. File>Export…)", isOn: $useFullPath)
-                                    .font(.caption)
-                            }
-                        }
-
-                        LabeledContent("Key Combination") {
-                            ShortcutRecorderView(
-                                combo: $combo,
-                                conflictScope: info.domain == PreferenceDomains.global ? nil : info.domain,
-                                excludingEntryID: entry.id,
-                                requireModifier: false,
-                                allowFunctionModifier: false,
-                                isValidCombo: { candidate in
-                                    candidate.userKeyEquivalent(layout: KeyboardLayout.shared) != nil
-                                        ? nil
-                                        : "This key can't be used for an app menu shortcut."
-                                }
-                            )
-                        }
-
+                    AppMenuShortcutFormFields(
+                        domain: .constant(info.domain),
+                        readOnlyTargetCategory: entry.category,
+                        menuTitle: $menuTitle,
+                        useFullPath: $useFullPath,
+                        combo: $combo,
+                        excludingEntryID: entry.id,
+                        onPickFromRunningApp: { showMenuPicker = true }
+                    ) {
                         HStack {
                             Button("Save Changes") {
-                                guard let combo, isComboEncodable else { return }
-                                let storedTitle = parsedMenuTitle
-                                guard !storedTitle.isEmpty else { return }
-                                let previousEntryID = entry.id
-                                Task {
-                                    do {
-                                        try await store.setAppMenuShortcut(
-                                            domain: info.domain,
-                                            menuTitle: storedTitle,
-                                            combo: combo,
-                                            replacing: info.title
-                                        )
-                                        if ui.selectedEntryID == previousEntryID {
-                                            ui.selectedEntryID = "menu.\(info.domain).\(storedTitle)"
-                                        }
-                                    } catch {
-                                        presentedError = PresentableError(error)
-                                    }
-                                }
+                                saveChanges(info: info)
                             }
                             .buttonStyle(.borderedProminent)
                             .disabled(!isComboEncodable || parsedMenuTitle.isEmpty)
 
                             if info.domain != PreferenceDomains.global && AppRelauncher.isRunning(info.domain) {
                                 Button {
-                                    cancelRelaunchTask()
                                     relaunchError = nil
-                                    isRelaunching = true
-                                    let domain = info.domain
-                                    let appName = entry.category
-                                    relaunchTask = Task {
-                                        let ok = await AppRelauncher.relaunch(bundleID: domain)
-                                        guard !Task.isCancelled else { return }
-                                        isRelaunching = false
-                                        relaunchTask = nil
-                                        if !ok {
-                                            relaunchError = "Could not relaunch \(appName). Quit and reopen it manually to apply changes."
-                                        }
-                                    }
+                                    relaunchRequest = RelaunchRequest(domain: info.domain, appName: entry.category)
                                 } label: {
                                     Label(isRelaunching ? "Relaunching…" : "Relaunch \(entry.category)",
                                           systemImage: "arrow.clockwise")
@@ -142,12 +91,9 @@ struct AppMenuShortcutDetailView: View {
                         }
 
                         if let relaunchError {
-                            Label(relaunchError, systemImage: "exclamationmark.triangle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.red)
+                            StatusBanner(severity: .error, message: relaunchError, tintText: true)
                         }
                     }
-                    .formStyle(.grouped)
                 }
                 .padding(20)
                 .sheet(isPresented: $showMenuPicker) {
@@ -155,37 +101,63 @@ struct AppMenuShortcutDetailView: View {
                         (menuTitle, useFullPath) = AppMenuShortcutsProvider.editablePath(pickedTitle)
                     }
                 }
-                .confirmationDialog(
+                .destructiveConfirmation(
                     "Delete App Menu Shortcut?",
                     isPresented: $confirmDelete,
-                    titleVisibility: .visible
+                    confirmTitle: "Delete",
+                    message: "This will remove the custom shortcut for “\(entry.title)” in \(entry.category)."
                 ) {
-                    Button("Delete", role: .destructive) {
-                        cancelRelaunchTask()
-                        Task {
-                            do {
-                                try await store.removeAppMenuShortcut(domain: info.domain, menuTitle: info.title)
-                            } catch {
-                                presentedError = PresentableError(error)
-                            }
+                    relaunchRequest = nil
+                    Task {
+                        do {
+                            try await store.removeAppMenuShortcut(domain: info.domain, menuTitle: info.title)
+                        } catch {
+                            presentedError = PresentableError(error)
                         }
                     }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("This will remove the custom shortcut for “\(entry.title)” in \(entry.category).")
                 }
             }
         }
         .onAppear { sync() }
-        .onDisappear { cancelRelaunchTask() }
         .onChange(of: entry) { _, _ in
-            cancelRelaunchTask()
+            relaunchRequest = nil
             relaunchError = nil
             showMenuPicker = false
             confirmDelete = false
             sync()
         }
+        .task(id: relaunchRequest) {
+            guard let request = relaunchRequest else { return }
+            let ok = await AppRelauncher.relaunch(bundleID: request.domain)
+            guard !Task.isCancelled else { return }
+            if !ok {
+                relaunchError = "Could not relaunch \(request.appName). Quit and reopen it manually to apply changes."
+            }
+            relaunchRequest = nil
+        }
         .errorAlert($presentedError)
+    }
+
+    private func saveChanges(info: (domain: String, title: String)) {
+        guard let combo, isComboEncodable else { return }
+        let storedTitle = parsedMenuTitle
+        guard !storedTitle.isEmpty else { return }
+        let previousEntryID = entry.id
+        Task {
+            do {
+                try await store.setAppMenuShortcut(
+                    domain: info.domain,
+                    menuTitle: storedTitle,
+                    combo: combo,
+                    replacing: info.title
+                )
+                if ui.selectedEntryID == previousEntryID {
+                    ui.selectedEntryID = ShortcutEntry.id(forAppMenu: info.domain, title: storedTitle)
+                }
+            } catch {
+                presentedError = PresentableError(error)
+            }
+        }
     }
 
     private func sync() {
@@ -193,12 +165,6 @@ struct AppMenuShortcutDetailView: View {
             (menuTitle, useFullPath) = AppMenuShortcutsProvider.editablePath(rawTitle)
         }
         combo = entry.combo
-    }
-
-    private func cancelRelaunchTask() {
-        relaunchTask?.cancel()
-        relaunchTask = nil
-        isRelaunching = false
     }
 }
 
@@ -220,83 +186,37 @@ struct NewAppMenuShortcutSheet: View {
         AppMenuShortcutsProvider.parseUserInput(menuTitle, useFullPath: useFullPath)
     }
 
+    private var isComboEncodable: Bool {
+        combo?.isEncodableForAppMenu(layout: KeyboardLayout.shared) == true
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("New App Menu Shortcut")
                 .font(.title3.bold())
 
-            Form {
-                Picker("Application", selection: $selectedDomain) {
-                    Text("All Applications (Global)").tag(PreferenceDomains.global)
-                    Divider()
-                    ForEach(store.installedApps) { app in
-                        Text("\(app.name) (\(app.bundleID))").tag(app.bundleID)
-                    }
-                }
-
-                LabeledContent("Menu Title") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            TextField(useFullPath ? "File>Export>PDF…" : "Exact menu item name (e.g. Zoom)", text: $menuTitle)
-                                .textFieldStyle(.roundedBorder)
-                            if selectedDomain != PreferenceDomains.global,
-                               AppRelauncher.isRunning(selectedDomain) {
-                                Button("Pick from Menu…") {
-                                    showMenuPicker = true
-                                }
-                            }
-                        }
-                        Toggle("Use nested path separated by '>' (e.g. File>Export…)", isOn: $useFullPath)
-                            .font(.caption)
-                    }
-                }
-
-                LabeledContent("Shortcut") {
-                    ShortcutRecorderView(
-                        combo: $combo,
-                        conflictScope: selectedDomain == PreferenceDomains.global ? nil : selectedDomain,
-                        excludingEntryID: nil,
-                        requireModifier: false,
-                        allowFunctionModifier: false,
-                        isValidCombo: { candidate in
-                            candidate.userKeyEquivalent(layout: KeyboardLayout.shared) != nil
-                                ? nil
-                                : "This key can't be used for an app menu shortcut."
-                        }
-                    )
-                }
-            }
-            .formStyle(.grouped)
+            AppMenuShortcutFormFields(
+                domain: $selectedDomain,
+                menuTitle: $menuTitle,
+                useFullPath: $useFullPath,
+                combo: $combo,
+                excludingEntryID: nil,
+                menuTitlePrompt: "Exact menu item name (e.g. Zoom)",
+                pickerButtonTitle: "Pick from Menu…",
+                shortcutFieldLabel: "Shortcut",
+                onPickFromRunningApp: { showMenuPicker = true }
+            )
 
             if let errorMessage {
-                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                StatusBanner(severity: .error, message: errorMessage, tintText: true)
             }
 
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) {
-                    dismiss()
-                }
-                Button("Add Shortcut") {
-                    guard let combo, combo.userKeyEquivalent(layout: KeyboardLayout.shared) != nil else { return }
-                    let storedTitle = parsedMenuTitle
-                    guard !storedTitle.isEmpty else { return }
-                    errorMessage = nil
-                    Task {
-                        do {
-                            try await store.setAppMenuShortcut(domain: selectedDomain, menuTitle: storedTitle, combo: combo)
-                            dismiss()
-                        } catch {
-                            errorMessage = PresentableError(error).message
-                        }
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(combo?.userKeyEquivalent(layout: KeyboardLayout.shared) == nil || parsedMenuTitle.isEmpty)
-            }
+            SheetFooterButtons(
+                primaryTitle: "Add Shortcut",
+                isPrimaryDisabled: !isComboEncodable || parsedMenuTitle.isEmpty,
+                onCancel: { dismiss() },
+                onPrimary: addShortcut
+            )
         }
         .padding(20)
         .frame(width: 540)
@@ -309,4 +229,33 @@ struct NewAppMenuShortcutSheet: View {
             }
         }
     }
+
+    private func addShortcut() {
+        guard let combo, isComboEncodable else { return }
+        let storedTitle = parsedMenuTitle
+        guard !storedTitle.isEmpty else { return }
+        errorMessage = nil
+        Task {
+            do {
+                try await store.setAppMenuShortcut(domain: selectedDomain, menuTitle: storedTitle, combo: combo)
+                dismiss()
+            } catch {
+                errorMessage = PresentableError(error).message
+            }
+        }
+    }
 }
+
+#if DEBUG
+#Preview("App Menu Shortcut Detail") {
+    AppMenuShortcutDetailView(entry: PreviewFixtures.sampleAppMenuEntry)
+        .environment(PreviewFixtures.makeStore())
+        .environment(UIState())
+        .frame(width: 440, height: 420)
+}
+
+#Preview("New App Menu Shortcut") {
+    NewAppMenuShortcutSheet(initialDomain: "com.apple.Safari")
+        .environment(PreviewFixtures.makeStore())
+}
+#endif

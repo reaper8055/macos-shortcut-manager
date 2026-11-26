@@ -5,11 +5,7 @@ struct ConflictsListView: View {
     @Environment(UIState.self) private var ui
 
     private var filteredGroups: [ConflictGroup] {
-        let q = ui.searchText.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty || ui.comboFilter != nil else { return store.conflictGroups }
-        return store.conflictGroups.filter { group in
-            group.entries.contains { $0.matches(query: q, comboFilter: ui.comboFilter) }
-        }
+        store.filteredConflictGroups(query: ui.searchText, comboFilter: ui.comboFilter)
     }
 
     var body: some View {
@@ -61,3 +57,12 @@ struct ConflictsListView: View {
         }
     }
 }
+
+#if DEBUG
+#Preview("Conflicts List") {
+    ConflictsListView()
+        .environment(PreviewFixtures.makeStore())
+        .environment(UIState())
+        .frame(width: 500, height: 400)
+}
+#endif
