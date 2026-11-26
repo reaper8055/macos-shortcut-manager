@@ -9,6 +9,7 @@ final class SubprocessAndEntryTests: XCTestCase {
         XCTAssertEqual(result.exitCode, 0)
         XCTAssertFalse(result.timedOut)
         XCTAssertEqual(result.output, "hello world")
+        XCTAssertEqual(result.reason, .exited(0))
     }
 
     func testSubprocessNonZeroExit() async {
@@ -16,6 +17,7 @@ final class SubprocessAndEntryTests: XCTestCase {
         XCTAssertFalse(result.succeeded)
         XCTAssertNotEqual(result.exitCode, 0)
         XCTAssertFalse(result.timedOut)
+        XCTAssertEqual(result.reason, .exited(result.exitCode))
     }
 
     func testSubprocessTimeoutTerminatesProcess() async {
@@ -26,6 +28,7 @@ final class SubprocessAndEntryTests: XCTestCase {
         )
         XCTAssertFalse(result.succeeded)
         XCTAssertTrue(result.timedOut)
+        XCTAssertEqual(result.reason, .timedOut)
     }
 
     func testSubprocessTimeoutEscalatesToSigkillAndReturnsWithOrphanedGrandchild() async {
@@ -58,7 +61,35 @@ final class SubprocessAndEntryTests: XCTestCase {
         task.cancel()
         let result = await task.value
         XCTAssertFalse(result.succeeded)
+        XCTAssertFalse(result.timedOut)
+        XCTAssertEqual(result.reason, .cancelled)
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(10))
+    }
+
+    func testSubprocessTerminationReasons() async {
+        let missing = await Subprocess.run(executable: "/nonexistent/binary/path")
+        XCTAssertFalse(missing.succeeded)
+        XCTAssertEqual(missing.exitCode, -1)
+        XCTAssertFalse(missing.timedOut)
+        if case .spawnFailed(let message) = missing.reason {
+            XCTAssertFalse(message.isEmpty)
+        } else {
+            XCTFail("Expected .spawnFailed, got \(missing.reason)")
+        }
+
+        let exited = await Subprocess.run(executable: "/bin/echo", arguments: ["ok"])
+        XCTAssertEqual(exited.reason, .exited(0))
+
+        let timedOut = await Subprocess.run(executable: "/bin/sleep", arguments: ["5"], timeout: .milliseconds(100))
+        XCTAssertEqual(timedOut.reason, .timedOut)
+
+        let cancelTask = Task {
+            await Subprocess.run(executable: "/bin/sleep", arguments: ["5"], timeout: .seconds(10))
+        }
+        try? await Task.sleep(for: .milliseconds(80))
+        cancelTask.cancel()
+        let cancelled = await cancelTask.value
+        XCTAssertEqual(cancelled.reason, .cancelled)
     }
 
     func testInstalledAppsAndMenuPathHelpersAndActionRunnerValidation() async {
@@ -127,6 +158,7 @@ final class SubprocessAndEntryTests: XCTestCase {
         let result = await task.value
         XCTAssertFalse(result.succeeded)
         XCTAssertEqual(result.exitCode, -1)
+        XCTAssertEqual(result.reason, .cancelled)
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
     }
 

@@ -8,12 +8,20 @@ enum Subprocess {
     static let maxOutputBytes = 1_048_576
     static let truncationMarker = "\n... [output truncated]"
 
+    enum TerminationReason: Equatable, Sendable {
+        case exited(Int32)
+        case timedOut
+        case cancelled
+        case spawnFailed(String)
+    }
+
     struct Result: Sendable, Equatable {
         let exitCode: Int32
-        let timedOut: Bool
         let output: String
+        let reason: TerminationReason
 
-        var succeeded: Bool { !timedOut && exitCode == 0 }
+        var timedOut: Bool { reason == .timedOut }
+        var succeeded: Bool { reason == .exited(0) }
     }
 
     private struct State: Sendable {
@@ -25,21 +33,153 @@ enum Subprocess {
         var didResumeExit = false
         var exitContinuation: CheckedContinuation<Int32, Never>?
         var timeoutTask: Task<Void, Never>?
-        var outputData = Data()
-        var outputTruncated = false
-        var didFinishOutput = false
-        var outputContinuation: CheckedContinuation<(Data, Bool), Never>?
+        var reason: TerminationReason?
     }
 
-    private static func appendOutput(_ bytes: ArraySlice<UInt8>, to state: inout State) {
-        guard !state.didFinishOutput, !bytes.isEmpty else { return }
-        let remaining = maxOutputBytes - state.outputData.count
-        if remaining > 0 {
-            let count = min(remaining, bytes.count)
-            state.outputData.append(contentsOf: bytes.prefix(count))
+    private final class PipeReader: Sendable {
+        private struct OutputState: Sendable {
+            var data = Data()
+            var isTruncated = false
+            var isFinished = false
+            var continuation: CheckedContinuation<(Data, Bool), Never>?
         }
-        if bytes.count > remaining {
-            state.outputTruncated = true
+
+        private enum ReadOutcome {
+            case eofOrError
+            case wouldBlock
+        }
+
+        private let readFd: Int32
+        private let queue: DispatchQueue
+        private let source: any DispatchSourceRead
+        private let state = OSAllocatedUnfairLock(initialState: OutputState())
+
+        init(readHandle: FileHandle) {
+            let fd = readHandle.fileDescriptor
+            self.readFd = fd
+            let fdFlags = fcntl(fd, F_GETFL)
+            if fdFlags >= 0 {
+                _ = fcntl(fd, F_SETFL, fdFlags | O_NONBLOCK)
+            }
+            let queue = DispatchQueue(label: "ShortcutManager.Subprocess.read", qos: .utility)
+            self.queue = queue
+            self.source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+
+            source.setEventHandler { [weak self] in
+                guard let self else { return }
+                if readLoop(stopOnWouldBlock: true) == .eofOrError {
+                    finish()
+                }
+            }
+            source.setCancelHandler {
+                try? readHandle.close()
+            }
+            source.resume()
+        }
+
+        private static func appendOutput(_ bytes: ArraySlice<UInt8>, to state: inout OutputState) {
+            guard !state.isFinished, !bytes.isEmpty else { return }
+            let remaining = Subprocess.maxOutputBytes - state.data.count
+            if remaining > 0 {
+                let count = min(remaining, bytes.count)
+                state.data.append(contentsOf: bytes.prefix(count))
+            }
+            if bytes.count > remaining {
+                state.isTruncated = true
+            }
+        }
+
+        @discardableResult
+        private func readLoop(stopOnWouldBlock: Bool) -> ReadOutcome {
+            var buffer = [UInt8](repeating: 0, count: 16_384)
+            while true {
+                let bytesRead = Darwin.read(readFd, &buffer, buffer.count)
+                if bytesRead > 0 {
+                    let slice = buffer[..<bytesRead]
+                    state.withLock { s in
+                        Self.appendOutput(slice, to: &s)
+                    }
+                } else if bytesRead == 0 {
+                    return .eofOrError
+                } else if errno == EINTR {
+                    continue
+                } else if stopOnWouldBlock && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    return .wouldBlock
+                } else {
+                    return .eofOrError
+                }
+            }
+        }
+
+        private func finish() {
+            let alreadyFinished = state.withLock { $0.isFinished }
+            if !alreadyFinished {
+                _ = readLoop(stopOnWouldBlock: false)
+            }
+            source.cancel()
+            let (continuation, data, truncated) = state.withLock { s -> (CheckedContinuation<(Data, Bool), Never>?, Data, Bool) in
+                guard !s.isFinished else { return (nil, Data(), false) }
+                s.isFinished = true
+                let cont = s.continuation
+                s.continuation = nil
+                return (cont, s.data, s.isTruncated)
+            }
+            continuation?.resume(returning: (data, truncated))
+        }
+
+        func cancel() {
+            let continuation = state.withLock { s -> CheckedContinuation<(Data, Bool), Never>? in
+                s.isFinished = true
+                let cont = s.continuation
+                s.continuation = nil
+                return cont
+            }
+            source.cancel()
+            continuation?.resume(returning: (Data(), false))
+        }
+
+        func drainAndAwaitOutput() async -> String {
+            let (outputData, outputTruncated): (Data, Bool)
+            if let ready = state.withLock({ s -> (Data, Bool)? in
+                s.isFinished ? (s.data, s.isTruncated) : nil
+            }) {
+                (outputData, outputTruncated) = ready
+            } else {
+                // If an orphaned grandchild inherited the pipe write FD, bound the wait for EOF.
+                let drainTask = Task.detached { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(200))
+                    guard !Task.isCancelled, let self else { return }
+                    self.queue.async {
+                        self.finish()
+                    }
+                }
+
+                (outputData, outputTruncated) = await withCheckedContinuation { continuation in
+                    let ready: (Data, Bool)? = state.withLock { s in
+                        if s.isFinished {
+                            return (s.data, s.isTruncated)
+                        }
+                        s.continuation = continuation
+                        return nil
+                    }
+                    if let ready {
+                        continuation.resume(returning: ready)
+                    }
+                }
+
+                drainTask.cancel()
+            }
+
+            source.cancel()
+
+            var output = String(decoding: outputData, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if outputTruncated {
+                output = output.isEmpty
+                    ? Subprocess.truncationMarker.trimmingCharacters(in: .newlines)
+                    : output + Subprocess.truncationMarker
+            }
+            return output
         }
     }
 
@@ -100,13 +240,37 @@ enum Subprocess {
         }
     }
 
+    private static func abortRun(
+        process: Process,
+        writePipe: FileHandle,
+        pipeReader: PipeReader,
+        state: OSAllocatedUnfairLock<State>,
+        reason: TerminationReason
+    ) {
+        process.terminationHandler = nil
+        try? writePipe.close()
+        let exitCont = state.withLock { s -> CheckedContinuation<Int32, Never>? in
+            if case .cancelled = reason {
+                s.isCancelled = true
+            }
+            s.reason = reason
+            s.hasTerminated = true
+            let ec = s.didResumeExit ? nil : s.exitContinuation
+            s.didResumeExit = true
+            s.exitContinuation = nil
+            return ec
+        }
+        pipeReader.cancel()
+        exitCont?.resume(returning: -1)
+    }
+
     static func run(
         executable: String,
         arguments: [String] = [],
         timeout: Duration = .seconds(60)
     ) async -> Result {
         if Task.isCancelled {
-            return Result(exitCode: -1, timedOut: false, output: "")
+            return Result(exitCode: -1, output: "", reason: .cancelled)
         }
 
         let process = Process()
@@ -119,76 +283,8 @@ enum Subprocess {
         process.standardInput = FileHandle.nullDevice
 
         let state = OSAllocatedUnfairLock(initialState: State())
-        let readHandle = pipe.fileHandleForReading
-        let readFd = readHandle.fileDescriptor
-        let fdFlags = fcntl(readFd, F_GETFL)
-        if fdFlags >= 0 {
-            _ = fcntl(readFd, F_SETFL, fdFlags | O_NONBLOCK)
-        }
-
-        let readQueue = DispatchQueue(label: "ShortcutManager.Subprocess.read", qos: .utility)
-
-        let finishOutput: @Sendable (DispatchSourceRead) -> Void = { source in
-            let alreadyFinished = state.withLock { $0.didFinishOutput }
-            if !alreadyFinished {
-                var buffer = [UInt8](repeating: 0, count: 16384)
-                while true {
-                    let bytesRead = Darwin.read(readFd, &buffer, buffer.count)
-                    if bytesRead > 0 {
-                        let slice = buffer[..<bytesRead]
-                        state.withLock { s in
-                            Self.appendOutput(slice, to: &s)
-                        }
-                    } else if bytesRead == 0 {
-                        break
-                    } else if errno == EINTR {
-                        continue
-                    } else {
-                        break
-                    }
-                }
-            }
-            source.cancel()
-            let (cont, data, truncated) = state.withLock { s -> (CheckedContinuation<(Data, Bool), Never>?, Data, Bool) in
-                guard !s.didFinishOutput else { return (nil, Data(), false) }
-                s.didFinishOutput = true
-                let c = s.outputContinuation
-                s.outputContinuation = nil
-                return (c, s.outputData, s.outputTruncated)
-            }
-            cont?.resume(returning: (data, truncated))
-        }
-
-        let readSource = DispatchSource.makeReadSource(
-            fileDescriptor: readFd,
-            queue: readQueue
-        )
-        readSource.setEventHandler {
-            var buffer = [UInt8](repeating: 0, count: 16384)
-            while true {
-                let bytesRead = Darwin.read(readFd, &buffer, buffer.count)
-                if bytesRead > 0 {
-                    let slice = buffer[..<bytesRead]
-                    state.withLock { s in
-                        Self.appendOutput(slice, to: &s)
-                    }
-                } else if bytesRead == 0 {
-                    finishOutput(readSource)
-                    return
-                } else if errno == EINTR {
-                    continue
-                } else if errno == EAGAIN || errno == EWOULDBLOCK {
-                    return
-                } else {
-                    finishOutput(readSource)
-                    return
-                }
-            }
-        }
-        readSource.setCancelHandler {
-            try? readHandle.close()
-        }
-        readSource.resume()
+        let pipeReader = PipeReader(readHandle: pipe.fileHandleForReading)
+        let writePipe = pipe.fileHandleForWriting
 
         return await withTaskCancellationHandler {
             let exitStatus: Int32 = await withCheckedContinuation { continuation in
@@ -198,19 +294,13 @@ enum Subprocess {
                 }
 
                 if cancelledBeforeSetup {
-                    process.terminationHandler = nil
-                    try? pipe.fileHandleForWriting.close()
-                    let exitCont = state.withLock { s -> CheckedContinuation<Int32, Never>? in
-                        s.isCancelled = true
-                        s.hasTerminated = true
-                        s.didFinishOutput = true
-                        let ec = s.didResumeExit ? nil : s.exitContinuation
-                        s.didResumeExit = true
-                        s.exitContinuation = nil
-                        return ec
-                    }
-                    readSource.cancel()
-                    exitCont?.resume(returning: -1)
+                    abortRun(
+                        process: process,
+                        writePipe: writePipe,
+                        pipeReader: pipeReader,
+                        state: state,
+                        reason: .cancelled
+                    )
                     return
                 }
 
@@ -218,6 +308,13 @@ enum Subprocess {
                     terminated.terminationHandler = nil
                     let (cont, timer) = state.withLock { s -> (CheckedContinuation<Int32, Never>?, Task<Void, Never>?) in
                         s.hasTerminated = true
+                        if s.isCancelled {
+                            s.reason = .cancelled
+                        } else if s.didTimeout {
+                            s.reason = .timedOut
+                        } else {
+                            s.reason = .exited(terminated.terminationStatus)
+                        }
                         let c = s.didResumeExit ? nil : s.exitContinuation
                         s.didResumeExit = true
                         s.exitContinuation = nil
@@ -231,42 +328,31 @@ enum Subprocess {
 
                 let cancelledBeforeRun = state.withLock { $0.isCancelled } || Task.isCancelled
                 if cancelledBeforeRun {
-                    process.terminationHandler = nil
-                    try? pipe.fileHandleForWriting.close()
-                    let exitCont = state.withLock { s -> CheckedContinuation<Int32, Never>? in
-                        s.isCancelled = true
-                        s.hasTerminated = true
-                        s.didFinishOutput = true
-                        let ec = s.didResumeExit ? nil : s.exitContinuation
-                        s.didResumeExit = true
-                        s.exitContinuation = nil
-                        return ec
-                    }
-                    readSource.cancel()
-                    exitCont?.resume(returning: -1)
+                    abortRun(
+                        process: process,
+                        writePipe: writePipe,
+                        pipeReader: pipeReader,
+                        state: state,
+                        reason: .cancelled
+                    )
                     return
                 }
 
                 do {
                     try process.run()
                 } catch {
-                    process.terminationHandler = nil
-                    try? pipe.fileHandleForWriting.close()
-                    let exitCont = state.withLock { s -> CheckedContinuation<Int32, Never>? in
-                        s.hasTerminated = true
-                        s.didFinishOutput = true
-                        let ec = s.didResumeExit ? nil : s.exitContinuation
-                        s.didResumeExit = true
-                        s.exitContinuation = nil
-                        return ec
-                    }
-                    readSource.cancel()
-                    exitCont?.resume(returning: -1)
+                    abortRun(
+                        process: process,
+                        writePipe: writePipe,
+                        pipeReader: pipeReader,
+                        state: state,
+                        reason: .spawnFailed(error.localizedDescription)
+                    )
                     return
                 }
 
                 // Close parent's copy of the pipe write FD immediately so EOF triggers as soon as the child exits.
-                try? pipe.fileHandleForWriting.close()
+                try? writePipe.close()
 
                 let spawnedPID = process.processIdentifier
                 let shouldTerminateImmediately: pid_t? = state.withLock { s in
@@ -294,16 +380,8 @@ enum Subprocess {
                         s.didSendTerminate = true
                         return s.pid
                     }
-                    guard let pid = pidToTerminate else { return }
-                    Self.signalProcessTree(pid: pid, signal: SIGTERM)
-                    try? await Task.sleep(for: .milliseconds(200))
-                    guard !Task.isCancelled else { return }
-                    let pidToKill: pid_t? = state.withLock { s in
-                        guard !s.hasTerminated, s.pid == pid, s.pid > 0 else { return nil }
-                        return s.pid
-                    }
-                    if let pidToKill {
-                        Self.signalProcessTree(pid: pidToKill, signal: SIGKILL)
+                    if let pid = pidToTerminate {
+                        Self.escalateTermination(pid: pid, state: state)
                     }
                 }
 
@@ -317,40 +395,9 @@ enum Subprocess {
                 }
             }
 
-            // If an orphaned grandchild inherited the pipe write FD, bound the wait for EOF.
-            let drainTask = Task.detached {
-                try? await Task.sleep(for: .milliseconds(200))
-                guard !Task.isCancelled else { return }
-                readQueue.async {
-                    finishOutput(readSource)
-                }
-            }
-
-            let (outputData, outputTruncated): (Data, Bool) = await withCheckedContinuation { continuation in
-                let ready: (Data, Bool)? = state.withLock { s in
-                    if s.didFinishOutput {
-                        return (s.outputData, s.outputTruncated)
-                    }
-                    s.outputContinuation = continuation
-                    return nil
-                }
-                if let ready {
-                    continuation.resume(returning: ready)
-                }
-            }
-
-            drainTask.cancel()
-            readSource.cancel()
-
-            var output = String(decoding: outputData, as: UTF8.self)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if outputTruncated {
-                output = output.isEmpty
-                    ? truncationMarker.trimmingCharacters(in: .newlines)
-                    : output + truncationMarker
-            }
-            let timedOut = state.withLock { $0.didTimeout }
-            return Result(exitCode: exitStatus, timedOut: timedOut, output: output)
+            let output = await pipeReader.drainAndAwaitOutput()
+            let reason = state.withLock { $0.reason } ?? .exited(exitStatus)
+            return Result(exitCode: exitStatus, output: output, reason: reason)
         } onCancel: {
             let (timer, pidToTerminate) = state.withLock { s -> (Task<Void, Never>?, pid_t?) in
                 s.isCancelled = true
