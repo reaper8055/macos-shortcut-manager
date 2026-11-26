@@ -19,6 +19,7 @@ Shortcut Manager runs locally with zero network access and only requests macOS p
 - **No Startup Permission Prompts**: On launch, Shortcut Manager reads `~/Library/Preferences/com.apple.symbolichotkeys.plist` and only those app preference domains registered in `com.apple.universalaccess` (`com.apple.custommenu.apps`) plus `NSGlobalDomain`. It never scans TCC-protected media preference domains (such as `com.apple.Music`, which would otherwise trigger an Apple Music / Media Library permission prompt via `cfprefsd`).
 - **Accessibility (Optional)**: Only requested if you use the **Pick from Running App…** menu inspector or the **Hold-⌘ Cheat Sheet** overlay (`AXUIElement` inspection of another app's menu bar). Managing system shortcuts, app menu shortcuts by title, and custom global hotkeys (`RegisterEventHotKey`) works without Accessibility access.
 - **Automation / Apple Events (Optional)**: Only requested if you create and trigger a custom hotkey whose action runs an AppleScript targeting another app.
+- **Ad-Hoc Signing (`CODE_SIGN_IDENTITY = -`)**: Development builds are ad-hoc signed, so macOS treats each rebuild as a new code signature and resets granted Accessibility and Automation (Apple Events) TCC permissions across rebuilds unless you configure a stable signing identity.
 
 ## Building & Running
 

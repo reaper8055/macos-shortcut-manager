@@ -577,7 +577,7 @@ func renderPNG<V: View>(_ view: V, pixelSize: Int, to url: URL) throws {
     guard let data = rep.representation(using: .png, properties: [:]) else {
         throw NSError(domain: "IconGen", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to encode PNG"])
     }
-    try data.write(to: url)
+    try data.write(to: url, options: .atomic)
 }
 
 func writeImagesetContentsJSON(
@@ -667,15 +667,24 @@ func generateMenuBarImageSet(concept: IconConcept, name: String, in xcassetsDir:
 
 @MainActor
 func main() throws {
-    let rawConcept = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : IconConcept.a.rawValue
+    guard CommandLine.arguments.count <= 2 else {
+        fputs("Error: Too many arguments. Usage: swift Config/generate_app_icon.swift [A|B|C]\n", stderr)
+        exit(1)
+    }
+    let rawConcept = CommandLine.arguments.count == 2 ? CommandLine.arguments[1] : IconConcept.a.rawValue
     guard let selectedConcept = IconConcept(rawValue: rawConcept.uppercased()) else {
         let valid = IconConcept.allCases.map(\.rawValue).joined(separator: ", ")
         fputs("Error: Unknown concept '\(rawConcept)'. Expected one of: \(valid).\n", stderr)
         exit(1)
     }
-    let scriptURL = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
+    let scriptURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().standardizedFileURL
     let repoRoot = scriptURL.deletingLastPathComponent().deletingLastPathComponent()
     let xcassetsDir = repoRoot.appendingPathComponent("ShortcutManager/Assets.xcassets")
+    var isDir: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: xcassetsDir.path, isDirectory: &isDir), isDir.boolValue else {
+        fputs("Error: Assets.xcassets directory not found at \(xcassetsDir.path).\n", stderr)
+        exit(1)
+    }
     let appIconDir = xcassetsDir.appendingPathComponent("AppIcon.appiconset")
 
     try generateAppIconSet(concept: selectedConcept, to: appIconDir)

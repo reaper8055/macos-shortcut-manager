@@ -49,7 +49,7 @@ body {
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overflow-x: hidden;
+  overflow-x: clip;
   transition: background-color 0.18s ease, color 0.18s ease;
 }
 
@@ -164,6 +164,14 @@ kbd {
 
 .btn-primary:hover {
   background: var(--accent-hover);
+}
+
+html[data-theme="dark"] .btn-primary {
+  background: #0f62cc;
+}
+
+html[data-theme="dark"] .btn-primary:hover {
+  background: #166fe0;
 }
 
 .clone-pill {
@@ -460,9 +468,20 @@ dialog.lightbox {
 }
 
 dialog.lightbox[open] {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  width: 100%;
+  height: 100%;
+  max-width: 100vw;
+  max-height: 100vh;
+  margin: 0;
   display: flex;
   align-items: center;
   justify-content: center;
+  background: rgba(12, 13, 17, 0.84);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 dialog.lightbox::backdrop {

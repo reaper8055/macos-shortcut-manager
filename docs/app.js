@@ -71,24 +71,37 @@
     let resetTimer = null;
     copyBtn.addEventListener("click", async () => {
       const text = copyBtn.getAttribute("data-copy") || "make run";
+      let copied = false;
       try {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           await navigator.clipboard.writeText(text);
-        } else {
-          throw new Error("Clipboard API unavailable");
+          copied = true;
         }
       } catch {
+        copied = false;
+      }
+
+      if (!copied && typeof document.execCommand === "function") {
         const el = document.createElement("textarea");
         el.value = text;
         el.setAttribute("readonly", "");
         el.style.position = "fixed";
         el.style.opacity = "0";
         document.body.appendChild(el);
-        el.select();
-        document.execCommand("copy");
-        el.remove();
+        try {
+          el.select();
+          copied = document.execCommand("copy") === true;
+        } catch {
+          copied = false;
+        } finally {
+          el.remove();
+          if (typeof copyBtn.focus === "function") {
+            copyBtn.focus();
+          }
+        }
       }
-      copyFeedback.textContent = "Copied!";
+
+      copyFeedback.textContent = copied ? "Copied!" : "Copy failed";
       if (resetTimer) clearTimeout(resetTimer);
       resetTimer = setTimeout(() => {
         copyFeedback.textContent = "Copy";
@@ -139,10 +152,30 @@
       lbImg.alt = slide.title;
     }
 
+    function restoreFocus() {
+      const trigger = lastTrigger;
+      lastTrigger = null;
+      if (trigger && typeof trigger.focus === "function") {
+        trigger.focus();
+      }
+    }
+
+    function closeLightbox() {
+      if (typeof lightbox.close === "function") {
+        lightbox.close();
+      } else {
+        lightbox.removeAttribute("open");
+        restoreFocus();
+      }
+    }
+
     document.querySelectorAll("[data-slide-index]").forEach((trigger) => {
       trigger.addEventListener("click", () => {
+        const rawIndex = trigger.getAttribute("data-slide-index");
+        const parsedIndex = rawIndex !== null && rawIndex.trim() !== "" ? Number(rawIndex) : NaN;
+        if (!Number.isInteger(parsedIndex)) return;
         lastTrigger = trigger;
-        renderSlide(Number(trigger.getAttribute("data-slide-index")) || 0);
+        renderSlide(parsedIndex);
         if (typeof lightbox.showModal === "function") {
           lightbox.showModal();
         } else {
@@ -154,22 +187,23 @@
 
     lbPrev.addEventListener("click", () => renderSlide(currentIndex - 1));
     lbNext.addEventListener("click", () => renderSlide(currentIndex + 1));
-    lbClose.addEventListener("click", () => {
-      if (typeof lightbox.close === "function") {
-        lightbox.close();
-      } else {
-        lightbox.removeAttribute("open");
-      }
-    });
+    lbClose.addEventListener("click", closeLightbox);
 
     lightbox.addEventListener("click", (event) => {
-      if (event.target === lightbox && typeof lightbox.close === "function") {
-        lightbox.close();
+      if (event.target === lightbox) {
+        closeLightbox();
       }
     });
 
     lightbox.addEventListener("keydown", (event) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === "Escape") {
+        if (typeof lightbox.showModal !== "function") {
+          event.preventDefault();
+          closeLightbox();
+        }
+        return;
+      }
       const targetIndex = nextSlideIndex(currentIndex, event.key, SLIDES.length);
       if (targetIndex !== null) {
         event.preventDefault();
@@ -177,11 +211,6 @@
       }
     });
 
-    lightbox.addEventListener("close", () => {
-      if (lastTrigger && typeof lastTrigger.focus === "function") {
-        lastTrigger.focus();
-      }
-      lastTrigger = null;
-    });
+    lightbox.addEventListener("close", restoreFocus);
   }
 })();

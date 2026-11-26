@@ -16,6 +16,16 @@ const MIME_TYPES = {
   ".ico": "image/x-icon",
 };
 
+const DEFAULT_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+const SHARED_SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+};
+
 export function parsePort(value, { allowZero = false } = {}) {
   if (value === undefined || value === "") {
     return 8080;
@@ -35,22 +45,24 @@ export function parsePort(value, { allowZero = false } = {}) {
   return port;
 }
 
-function sendText(res, statusCode, body, extraHeaders = {}) {
+function sendText(res, statusCode, body, extraHeaders = {}, method = "GET") {
   res.writeHead(statusCode, {
+    ...SHARED_SECURITY_HEADERS,
+    "Content-Security-Policy": DEFAULT_CSP,
     "Content-Type": "text/plain; charset=utf-8",
-    "X-Content-Type-Options": "nosniff",
+    "Content-Length": String(Buffer.byteLength(body)),
     ...extraHeaders,
   });
-  res.end(body);
+  res.end(method === "HEAD" ? undefined : body);
 }
 
 export function createStaticServer(rootDir = __dirname) {
   const resolvedRoot = path.resolve(rootDir);
   const realRoot = fs.realpathSync(resolvedRoot);
 
-  return http.createServer((req, res) => {
+  const server = http.createServer({ maxHeaderSize: 8192 }, (req, res) => {
     if (req.method !== "GET" && req.method !== "HEAD") {
-      sendText(res, 405, "Method Not Allowed", { Allow: "GET, HEAD" });
+      sendText(res, 405, "Method Not Allowed", { Allow: "GET, HEAD" }, req.method);
       return;
     }
 
@@ -58,46 +70,60 @@ export function createStaticServer(rootDir = __dirname) {
     try {
       decodedPath = decodeURIComponent((req.url || "/").split("?")[0]);
     } catch {
-      sendText(res, 400, "Bad Request");
+      sendText(res, 400, "Bad Request", {}, req.method);
       return;
     }
 
     if (decodedPath.includes("\0")) {
-      sendText(res, 400, "Bad Request");
+      sendText(res, 400, "Bad Request", {}, req.method);
       return;
     }
 
-    const relPath = decodedPath === "/" ? "index.html" : decodedPath.replace(/^\/+/, "");
+    if (decodedPath.includes("\\")) {
+      sendText(res, 403, "Forbidden", {}, req.method);
+      return;
+    }
+
+    const trimmedPath = decodedPath.replace(/^\/+/, "");
+    const relPath = trimmedPath === "" ? "index.html" : trimmedPath;
+    const segments = relPath.split("/").filter((segment) => segment.length > 0);
+    if (segments.some((segment) => segment.startsWith("."))) {
+      sendText(res, 403, "Forbidden", {}, req.method);
+      return;
+    }
+
     const safePath = path.resolve(resolvedRoot, relPath);
 
     if (safePath !== resolvedRoot && !safePath.startsWith(resolvedRoot + path.sep)) {
-      sendText(res, 403, "Forbidden");
+      sendText(res, 403, "Forbidden", {}, req.method);
       return;
     }
 
     fs.realpath(safePath, (realErr, realPath) => {
       if (realErr) {
-        sendText(res, 404, "Not Found");
+        sendText(res, 404, "Not Found", {}, req.method);
         return;
       }
 
       if (realPath !== realRoot && !realPath.startsWith(realRoot + path.sep)) {
-        sendText(res, 403, "Forbidden");
+        sendText(res, 403, "Forbidden", {}, req.method);
         return;
       }
 
       fs.stat(realPath, (statErr, stats) => {
         if (statErr || !stats.isFile()) {
-          sendText(res, 404, "Not Found");
+          sendText(res, 404, "Not Found", {}, req.method);
           return;
         }
 
         const ext = path.extname(realPath).toLowerCase();
+        const csp = ext === ".svg" ? `${DEFAULT_CSP}; sandbox` : DEFAULT_CSP;
         const headers = {
+          ...SHARED_SECURITY_HEADERS,
+          "Content-Security-Policy": csp,
           "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
           "Content-Length": String(stats.size),
           "Cache-Control": "no-cache",
-          "X-Content-Type-Options": "nosniff",
         };
 
         if (req.method === "HEAD") {
@@ -108,7 +134,7 @@ export function createStaticServer(rootDir = __dirname) {
 
         fs.readFile(realPath, (readErr, data) => {
           if (readErr) {
-            sendText(res, 404, "Not Found");
+            sendText(res, 404, "Not Found", {}, req.method);
             return;
           }
           res.writeHead(200, headers);
@@ -117,6 +143,13 @@ export function createStaticServer(rootDir = __dirname) {
       });
     });
   });
+
+  server.requestTimeout = 10_000;
+  server.headersTimeout = 5_000;
+  server.keepAliveTimeout = 5_000;
+  server.maxHeaderSize = 8192;
+
+  return server;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
