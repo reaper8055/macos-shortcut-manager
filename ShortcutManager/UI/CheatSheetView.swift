@@ -1,0 +1,87 @@
+import AppKit
+import SwiftUI
+
+/// HUD overlay view displaying an application's menu shortcuts grouped by top-level menu.
+struct CheatSheetView: View {
+    let appName: String
+    let appIcon: NSImage?
+    let items: [MenuItemInfo]
+    var isPreview: Bool = false
+    let onClose: () -> Void
+
+    private var groupedMenus: [(menu: String, items: [MenuItemInfo])] {
+        var order: [String] = []
+        var dict: [String: [MenuItemInfo]] = [:]
+        for item in items {
+            let top = item.topMenu
+            if dict[top] == nil { order.append(top) }
+            dict[top, default: []].append(item)
+        }
+        return order.map { ($0, dict[$0] ?? []) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                if let appIcon {
+                    Image(nsImage: appIcon)
+                        .resizable()
+                        .frame(width: 28, height: 28)
+                        .accessibilityHidden(true)
+                }
+                Text("\(appName) Shortcuts")
+                    .font(.title3.bold())
+                if isPreview {
+                    Text("Preview")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.18), in: Capsule())
+                }
+                Spacer()
+                Text(isPreview ? "Press Esc or click × to close" : "Release ⌘ to close")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button(action: onClose) {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close cheat sheet")
+            }
+            .padding(.bottom, 4)
+
+            Divider()
+
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), alignment: .topLeading)], spacing: 16) {
+                    ForEach(groupedMenus, id: \.menu) { group in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(group.menu)
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                            ForEach(group.items) { item in
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text(item.path.dropFirst().joined(separator: " ▸ "))
+                                        .font(.callout)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    if let combo = item.combo {
+                                        Text(combo.displayString)
+                                            .font(.system(.callout, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(10)
+                        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+}

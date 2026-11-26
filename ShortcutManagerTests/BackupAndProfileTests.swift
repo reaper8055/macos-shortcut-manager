@@ -53,6 +53,27 @@ final class BackupAndProfileTests: XCTestCase {
         XCTAssertEqual(decoded.system, profile.system)
         XCTAssertEqual(decoded.appMenus, profile.appMenus)
         XCTAssertEqual(decoded.custom, profile.custom)
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fileURL = tempDir.appendingPathComponent("profile.json")
+        try data.write(to: fileURL)
+        let decodedFromFile = try ProfileCodec.decode(fileURL: fileURL)
+        XCTAssertEqual(decodedFromFile.system, profile.system)
+        XCTAssertEqual(decodedFromFile.appMenus, profile.appMenus)
+        XCTAssertEqual(decodedFromFile.custom, profile.custom)
+
+        let oversizedURL = tempDir.appendingPathComponent("oversized.json")
+        try Data(repeating: UInt8(ascii: " "), count: ProfileCodec.maxProfileBytes + 1).write(to: oversizedURL)
+        XCTAssertThrowsError(try ProfileCodec.decode(fileURL: oversizedURL)) { error in
+            guard case ProfileCodec.CodecError.fileTooLarge(let bytes, let maxBytes) = error else {
+                return XCTFail("Expected fileTooLarge, got \(error)")
+            }
+            XCTAssertEqual(bytes, ProfileCodec.maxProfileBytes + 1)
+            XCTAssertEqual(maxBytes, ProfileCodec.maxProfileBytes)
+        }
     }
 
     func testBackupRestoreRollsBackOnMidwayFailureAndCreateSnapshotFailsOnCorruptCustomStorage() throws {

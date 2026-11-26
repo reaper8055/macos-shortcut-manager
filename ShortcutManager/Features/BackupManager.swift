@@ -42,13 +42,17 @@ struct BackupManager: Sendable {
 
     // MARK: Listing
 
+    func ensureDirectory() throws {
+        try SecureFileIO.ensureSecureDirectory(at: directory)
+    }
+
     func list() -> [Backup] {
         let fm = FileManager.default
-        guard (try? CustomHotkeyStorage.validateNoSymlinks(at: directory)) != nil,
-              CustomHotkeyStorage.isRegularDirectoryNoFollow(directory),
+        guard (try? SecureFileIO.validateNoSymlinkComponents(at: directory)) != nil,
+              SecureFileIO.isRegularDirectoryNoFollow(directory),
               let dirs = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
         return dirs.compactMap { dir -> Backup? in
-            guard CustomHotkeyStorage.isRegularDirectoryNoFollow(dir) else { return nil }
+            guard SecureFileIO.isRegularDirectoryNoFollow(dir) else { return nil }
             let file = dir.appendingPathComponent(Self.fileName)
             guard let dict = Self.readValidatedPlist(file),
                   let createdAt = dict["createdAt"] as? Date else { return nil }
@@ -58,11 +62,11 @@ struct BackupManager: Sendable {
     }
 
     var hasAnyBackup: Bool {
-        guard (try? CustomHotkeyStorage.validateNoSymlinks(at: directory)) != nil,
-              CustomHotkeyStorage.isRegularDirectoryNoFollow(directory),
+        guard (try? SecureFileIO.validateNoSymlinkComponents(at: directory)) != nil,
+              SecureFileIO.isRegularDirectoryNoFollow(directory),
               let dirs = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return false }
         return dirs.contains { dir in
-            CustomHotkeyStorage.isRegularDirectoryNoFollow(dir)
+            SecureFileIO.isRegularDirectoryNoFollow(dir)
                 && Self.readValidatedPlist(dir.appendingPathComponent(Self.fileName)) != nil
         }
     }
@@ -78,7 +82,7 @@ struct BackupManager: Sendable {
 
     @discardableResult
     func createSnapshot(reason: String, date: Date = Date(), allowCorruptCustomStorage: Bool = false) throws -> Backup {
-        try CustomHotkeyStorage.ensureSecureDirectory(at: directory)
+        try ensureDirectory()
 
         var dict: [String: Any] = ["createdAt": date, "reason": reason, "version": 1]
         let hotkeys = symbolic.rawHotKeys()
@@ -99,22 +103,11 @@ struct BackupManager: Sendable {
             }
         }
 
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM-dd'T'HH-mm-ss"
-        let baseName = formatter.string(from: date)
-        var folder = directory.appendingPathComponent(baseName)
-        var n = 2
-        while CustomHotkeyStorage.pathExistsNoFollow(folder) {
-            folder = directory.appendingPathComponent("\(baseName)-\(n)")
-            n += 1
-        }
-        try CustomHotkeyStorage.ensureSecureDirectory(at: folder)
+        let folder = SecureFileIO.uniqueTimestampedURL(in: directory, date: date)
+        try SecureFileIO.ensureSecureDirectory(at: folder)
         let data = try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
         let plistURL = folder.appendingPathComponent(Self.fileName)
-        try CustomHotkeyStorage.writeDataAtomically(data, to: plistURL)
+        try SecureFileIO.writeDataAtomically(data, to: plistURL)
         return Backup(url: folder, createdAt: date, reason: reason)
     }
 
@@ -122,8 +115,8 @@ struct BackupManager: Sendable {
 
     /// Writes the snapshot back exactly: keys added since are removed. Caller must re-activate settings.
     func restore(_ backup: Backup) throws {
-        guard (try? CustomHotkeyStorage.validateNoSymlinks(at: backup.url)) != nil,
-              CustomHotkeyStorage.isRegularDirectoryNoFollow(backup.url),
+        guard (try? SecureFileIO.validateNoSymlinkComponents(at: backup.url)) != nil,
+              SecureFileIO.isRegularDirectoryNoFollow(backup.url),
               let dict = Self.readValidatedPlist(backup.url.appendingPathComponent(Self.fileName)),
               let saved = dict["appMenus"] as? [String: [String: String]] else {
             throw BackupError.unreadable(backup.id)
@@ -140,10 +133,10 @@ struct BackupManager: Sendable {
             forKey: AppMenuShortcutsProvider.customMenuAppsKey,
             domain: PreferenceDomains.universalAccess
         ) as? [String]
-        let customExistedBefore = customStorage.map { CustomHotkeyStorage.pathExistsNoFollow($0.fileURL) } ?? false
-        let previousCustomData = customStorage.flatMap { try? CustomHotkeyStorage.readDataNoFollow(at: $0.fileURL) }
+        let customExistedBefore = customStorage.map { SecureFileIO.pathExistsNoFollow($0.fileURL) } ?? false
+        let previousCustomData = customStorage.flatMap { try? SecureFileIO.readDataNoFollow(at: $0.fileURL) }
 
-        let allDomains = Set(saved.keys).union(previousAppMenus.keys).filter { !AppMenuShortcutsProvider.isProtectedDomain($0) }
+        let allDomains = Set(saved.keys).union(previousAppMenus.keys).filter { !MenuShortcutValidator.isProtectedDomain($0) }
 
         do {
             try symbolic.replaceAll(dict["symbolicHotKeys"] as? [String: Any])
@@ -171,8 +164,8 @@ struct BackupManager: Sendable {
 
             if let customStorage {
                 if let previousCustomData {
-                    try? CustomHotkeyStorage.writeDataAtomically(previousCustomData, to: customStorage.fileURL)
-                } else if !customExistedBefore, CustomHotkeyStorage.isRegularFileNoFollow(customStorage.fileURL) {
+                    try? SecureFileIO.writeDataAtomically(previousCustomData, to: customStorage.fileURL)
+                } else if !customExistedBefore, SecureFileIO.isRegularFileNoFollow(customStorage.fileURL) {
                     try? FileManager.default.removeItem(at: customStorage.fileURL)
                 }
             }
@@ -181,7 +174,7 @@ struct BackupManager: Sendable {
     }
 
     private static func readValidatedPlist(_ url: URL) -> [String: Any]? {
-        guard let data = try? CustomHotkeyStorage.readDataNoFollow(at: url),
+        guard let data = try? SecureFileIO.readDataNoFollow(at: url),
               let dict = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
               let version = dict["version"] as? Int, version == 1,
               dict["createdAt"] is Date,

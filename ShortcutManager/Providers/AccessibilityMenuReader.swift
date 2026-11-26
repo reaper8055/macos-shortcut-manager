@@ -87,24 +87,12 @@ enum AccessibilityMenuReader {
         cmdGlyph: Int?,
         layout: KeyboardLayout
     ) -> KeyCombo? {
-        var mods = Modifiers(axMenuModifiers: cmdModifiers)
+        let mods = Modifiers(axMenuModifiers: cmdModifiers)
         if let vk = cmdVirtualKey, vk >= 0, vk < 0xFFFF {
             return KeyCombo(keyCode: UInt16(vk), modifiers: mods)
         }
-        if let char = cmdChar, !char.isEmpty {
-            if let special = SpecialKeys.byUserKeyEquivalent[char] {
-                return KeyCombo(keyCode: special.keyCode, modifiers: mods)
-            }
-            if char != char.lowercased() && char.lowercased() != char.uppercased() {
-                mods.insert(.shift)
-            }
-            if let code = layout.keyCode(for: char) {
-                return KeyCombo(keyCode: code, modifiers: mods)
-            }
-            if let shiftedCode = layout.shiftedKeyCode(for: char) {
-                mods.insert(.shift)
-                return KeyCombo(keyCode: shiftedCode, modifiers: mods)
-            }
+        if let char = cmdChar, let combo = KeyCombo(menuKey: char, modifiers: mods, layout: layout) {
+            return combo
         }
         if let glyph = cmdGlyph, let code = glyphKeyCodes[glyph] {
             return KeyCombo(keyCode: code, modifiers: mods)

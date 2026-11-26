@@ -24,7 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Self.applyApplicationIcon()
         Self.store?.start()
         if !AppEnvironment.isUITesting {
-            CheatSheetController.shared.start()
+            CheatSheetController.shared.start {
+                AppDelegate.store?.isRecording == true
+            }
         }
 
         let center = NotificationCenter.default

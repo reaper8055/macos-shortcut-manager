@@ -18,6 +18,7 @@ final class CheatSheetController {
     private var axScanTask: Task<[MenuItemInfo], Never>?
     private var holdGeneration: UInt64 = 0
     private var panel: NSPanel?
+    private var isRecordingProvider: @MainActor () -> Bool = { false }
     private(set) var isShowing = false
     private(set) var isPreviewMode = false
 
@@ -48,7 +49,8 @@ final class CheatSheetController {
         return NSRect(origin: origin, size: clampedSize)
     }
 
-    func start() {
+    func start(isRecording: @escaping @MainActor () -> Bool = { false }) {
+        self.isRecordingProvider = isRecording
         guard flagsMonitor == nil else { return }
         flagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             let flags = Self.normalizedModifierFlags(event.modifierFlags)
@@ -111,11 +113,12 @@ final class CheatSheetController {
         }
         dismiss()
         panel = nil
+        isRecordingProvider = { false }
     }
 
     func handleFlagsChanged(_ flags: NSEvent.ModifierFlags) {
         if isPreviewMode { return }
-        if AppDelegate.store?.isRecording == true {
+        if isRecordingProvider() {
             cancelOrDismiss()
             return
         }
@@ -171,7 +174,7 @@ final class CheatSheetController {
         holdTask = nil
         axScanTask?.cancel()
         axScanTask = nil
-        let items = Self.readInProcessMenuItems(layout: KeyboardLayout.shared)
+        let items = InProcessMenuReader.readInProcessMenuItems(layout: KeyboardLayout.shared)
         isPreviewMode = true
         presentPanel(
             appName: "Shortcut Manager",
@@ -190,7 +193,7 @@ final class CheatSheetController {
 
         let items: [MenuItemInfo]
         if pid == ProcessInfo.processInfo.processIdentifier {
-            items = Self.readInProcessMenuItems(layout: layout)
+            items = InProcessMenuReader.readInProcessMenuItems(layout: layout)
         } else {
             guard Permissions.accessibilityGranted else { return }
             axScanTask?.cancel()
@@ -212,65 +215,6 @@ final class CheatSheetController {
         guard !Task.isCancelled, !items.isEmpty else { return }
         isPreviewMode = false
         presentPanel(appName: appName, appIcon: appIcon, items: items, isPreview: false)
-    }
-
-    /// Reads Shortcut Manager's own `NSApp.mainMenu` in-process without needing Accessibility permissions.
-    private static func readInProcessMenuItems(layout: KeyboardLayout) -> [MenuItemInfo] {
-        var result: [MenuItemInfo] = []
-        if let mainMenu = NSApp.mainMenu {
-            for top in mainMenu.items.dropFirst() {
-                guard let sub = top.submenu else { continue }
-                let topTitle = top.title.isEmpty ? sub.title : top.title
-                guard !topTitle.isEmpty else { continue }
-                collectNSMenu(menu: sub, path: [topTitle], depth: 1, maxDepth: 4, layout: layout, into: &result)
-            }
-        }
-        if !result.isEmpty { return result }
-
-        // Fallback sample items if mainMenu has not populated yet
-        return [
-            MenuItemInfo(path: ["File", "New Custom Hotkey…"], combo: KeyCombo(keyCode: 45, modifiers: [.command]), isEnabled: true),
-            MenuItemInfo(path: ["File", "New App Menu Shortcut…"], combo: KeyCombo(keyCode: 45, modifiers: [.command, .shift]), isEnabled: true),
-            MenuItemInfo(path: ["File", "Import Profile…"], combo: KeyCombo(keyCode: 31, modifiers: [.command]), isEnabled: true),
-            MenuItemInfo(path: ["File", "Export Profile…"], combo: KeyCombo(keyCode: 14, modifiers: [.command, .shift]), isEnabled: true),
-            MenuItemInfo(path: ["View", "Reload Shortcuts"], combo: KeyCombo(keyCode: 15, modifiers: [.command]), isEnabled: true),
-        ]
-    }
-
-    private static func collectNSMenu(
-        menu: NSMenu,
-        path: [String],
-        depth: Int,
-        maxDepth: Int,
-        layout: KeyboardLayout,
-        into result: inout [MenuItemInfo]
-    ) {
-        guard depth <= maxDepth else { return }
-        for item in menu.items where !item.isSeparatorItem && !item.isHidden {
-            let title = item.title
-            guard !title.isEmpty else { continue }
-            let nextPath = path + [title]
-            if let sub = item.submenu {
-                collectNSMenu(menu: sub, path: nextPath, depth: depth + 1, maxDepth: maxDepth, layout: layout, into: &result)
-            } else if !item.keyEquivalent.isEmpty {
-                var mods = Modifiers(eventFlags: item.keyEquivalentModifierMask)
-                let key = item.keyEquivalent
-                if key != key.lowercased() && key.lowercased() != key.uppercased() {
-                    mods.insert(.shift)
-                }
-                let combo: KeyCombo?
-                if let special = SpecialKeys.byUserKeyEquivalent[key] {
-                    combo = KeyCombo(keyCode: special.keyCode, modifiers: mods)
-                } else if let code = layout.keyCode(for: key.lowercased()) {
-                    combo = KeyCombo(keyCode: code, modifiers: mods)
-                } else {
-                    combo = nil
-                }
-                if let combo {
-                    result.append(MenuItemInfo(path: nextPath, combo: combo, isEnabled: item.isEnabled))
-                }
-            }
-        }
     }
 
     private func presentPanel(appName: String, appIcon: NSImage?, items: [MenuItemInfo], isPreview: Bool) {
@@ -326,89 +270,5 @@ final class CheatSheetController {
         }
         p.orderFrontRegardless()
         isShowing = true
-    }
-}
-
-struct CheatSheetView: View {
-    let appName: String
-    let appIcon: NSImage?
-    let items: [MenuItemInfo]
-    var isPreview: Bool = false
-    let onClose: () -> Void
-
-    private var groupedMenus: [(menu: String, items: [MenuItemInfo])] {
-        var order: [String] = []
-        var dict: [String: [MenuItemInfo]] = [:]
-        for item in items {
-            let top = item.topMenu
-            if dict[top] == nil { order.append(top) }
-            dict[top, default: []].append(item)
-        }
-        return order.map { ($0, dict[$0] ?? []) }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                if let appIcon {
-                    Image(nsImage: appIcon)
-                        .resizable()
-                        .frame(width: 28, height: 28)
-                        .accessibilityHidden(true)
-                }
-                Text("\(appName) Shortcuts")
-                    .font(.title3.bold())
-                if isPreview {
-                    Text("Preview")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.accentColor.opacity(0.18), in: Capsule())
-                }
-                Spacer()
-                Text(isPreview ? "Press Esc or click × to close" : "Release ⌘ to close")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Button(action: onClose) {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close cheat sheet")
-            }
-            .padding(.bottom, 4)
-
-            Divider()
-
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), alignment: .topLeading)], spacing: 16) {
-                    ForEach(groupedMenus, id: \.menu) { group in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(group.menu)
-                                .font(.headline)
-                                .foregroundStyle(.primary)
-                            ForEach(group.items) { item in
-                                HStack(alignment: .firstTextBaseline) {
-                                    Text(item.path.dropFirst().joined(separator: " ▸ "))
-                                        .font(.callout)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 8)
-                                    if let combo = item.combo {
-                                        Text(combo.displayString)
-                                            .font(.system(.callout, design: .monospaced))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                        }
-                        .padding(10)
-                        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
-                    }
-                }
-            }
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 }

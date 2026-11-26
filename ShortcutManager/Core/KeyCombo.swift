@@ -73,6 +73,29 @@ struct KeyCombo: Hashable, Codable, Sendable {
 
     // MARK: NSUserKeyEquivalents  —  e.g. "@~k" = ⌥⌘K, "@$\u{F702}" = ⇧⌘←
 
+    /// Resolves a single menu key character (from `NSUserKeyEquivalents`, AX `kAXMenuItemCmdCharAttribute`, or `NSMenuItem.keyEquivalent`).
+    init?(menuKey key: String, modifiers: Modifiers, layout: KeyboardLayout) {
+        guard !key.isEmpty else { return nil }
+        var mods = modifiers
+        if let special = SpecialKeys.byUserKeyEquivalent[key] {
+            self.init(keyCode: special.keyCode, modifiers: mods)
+            return
+        }
+        if key != key.lowercased() && key.lowercased() != key.uppercased() {
+            mods.insert(.shift) // an uppercase letter implies ⇧
+        }
+        if let code = layout.keyCode(for: key) {
+            self.init(keyCode: code, modifiers: mods)
+            return
+        }
+        if let shiftedCode = layout.shiftedKeyCode(for: key) {
+            mods.insert(.shift)
+            self.init(keyCode: shiftedCode, modifiers: mods)
+            return
+        }
+        return nil
+    }
+
     init?(userKeyEquivalent string: String, layout: KeyboardLayout) {
         guard let last = string.last else { return nil }
         var mods: Modifiers = []
@@ -92,23 +115,7 @@ struct KeyCombo: Hashable, Codable, Sendable {
             self.init(keyCode: keypad.keyCode, modifiers: mods)
             return
         }
-        if let special = SpecialKeys.byUserKeyEquivalent[key] {
-            self.init(keyCode: special.keyCode, modifiers: mods)
-            return
-        }
-        if key != key.lowercased() && key.lowercased() != key.uppercased() {
-            mods.insert(.shift) // an uppercase letter implies ⇧
-        }
-        if let code = layout.keyCode(for: key) {
-            self.init(keyCode: code, modifiers: mods)
-            return
-        }
-        if let shiftedCode = layout.shiftedKeyCode(for: key) {
-            mods.insert(.shift)
-            self.init(keyCode: shiftedCode, modifiers: mods)
-            return
-        }
-        return nil
+        self.init(menuKey: key, modifiers: mods, layout: layout)
     }
 
     func userKeyEquivalent(layout: KeyboardLayout) -> String? {

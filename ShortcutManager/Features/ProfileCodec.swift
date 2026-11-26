@@ -42,25 +42,6 @@ struct ShortcutProfile: Codable, Equatable, Sendable {
     }
 }
 
-/// One line of the import preview.
-struct ProfileChange: Identifiable, Hashable, Sendable {
-    enum Kind: String, Sendable {
-        case add = "Add"
-        case change = "Change"
-        case unchanged = "Unchanged"
-        case skipped = "Skipped"
-    }
-    let id = UUID()
-    let kind: Kind
-    let section: String
-    let title: String
-    let from: String?
-    let to: String
-    var details: String? = nil
-    var fullDetails: String? = nil
-    var warning: String? = nil
-}
-
 enum ProfileCodec {
     /// Maximum encoded JSON payload size accepted when decoding a profile (5 MB).
     static let maxProfileBytes = 5 * 1024 * 1024
@@ -94,6 +75,15 @@ enum ProfileCodec {
         return try encoder.encode(profile)
     }
 
+    static func decode(fileURL: URL) throws -> ShortcutProfile {
+        let values = try fileURL.resourceValues(forKeys: [.fileSizeKey])
+        if let fileSize = values.fileSize, fileSize > maxProfileBytes {
+            throw CodecError.fileTooLarge(bytes: fileSize, maxBytes: maxProfileBytes)
+        }
+        let data = try Data(contentsOf: fileURL)
+        return try decode(data)
+    }
+
     static func decode(_ data: Data) throws -> ShortcutProfile {
         guard data.count <= maxProfileBytes else {
             throw CodecError.fileTooLarge(bytes: data.count, maxBytes: maxProfileBytes)
@@ -117,39 +107,26 @@ enum ProfileCodec {
     }
 
     private static func validateAppMenuItem(_ item: ShortcutProfile.AppMenuItem) throws {
-        let trimmedDomain = item.domain.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedDomain.isEmpty else {
+        do {
+            _ = try MenuShortcutValidator.validateDomain(item.domain)
+        } catch MenuShortcutValidator.DomainError.empty {
             throw CodecError.invalidAppMenuEntry("domain must not be empty.")
-        }
-        guard item.domain.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0) }) else {
+        } catch MenuShortcutValidator.DomainError.containsControlCharacters {
             throw CodecError.invalidAppMenuEntry("domain contains control characters or newlines.")
-        }
-        guard !AppMenuShortcutsProvider.isProtectedDomain(trimmedDomain) else {
-            throw CodecError.invalidAppMenuEntry("domain '\(trimmedDomain)' is protected and cannot be imported.")
+        } catch MenuShortcutValidator.DomainError.protectedDomain(let domain) {
+            throw CodecError.invalidAppMenuEntry("domain '\(domain)' is protected and cannot be imported.")
         }
 
-        let trimmedTitle = item.menuTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty else {
+        do {
+            _ = try MenuShortcutValidator.validateMenuTitle(item.menuTitle)
+        } catch MenuShortcutValidator.MenuTitleError.empty {
             throw CodecError.invalidAppMenuEntry("menu title must not be empty.")
-        }
-        let esc = UnicodeScalar(0x1B)!
-        let hasValidNestedEsc = item.menuTitle.hasPrefix(AppMenuShortcutsProvider.pathSeparator)
-        for scalar in item.menuTitle.unicodeScalars {
-            if CharacterSet.newlines.contains(scalar) {
-                throw CodecError.invalidAppMenuEntry("menu title contains newlines.")
-            }
-            if CharacterSet.controlCharacters.contains(scalar) {
-                guard scalar == esc && hasValidNestedEsc else {
-                    throw CodecError.invalidAppMenuEntry("menu title contains control characters.")
-                }
-            }
-        }
-        if hasValidNestedEsc {
-            let parts = item.menuTitle.split(separator: Character(AppMenuShortcutsProvider.pathSeparator), omittingEmptySubsequences: false)
-            // First element before leading ESC is empty; remaining path components must be non-empty.
-            guard parts.count >= 2, parts.dropFirst().allSatisfy({ !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else {
-                throw CodecError.invalidAppMenuEntry("nested menu path is malformed.")
-            }
+        } catch MenuShortcutValidator.MenuTitleError.containsNewlines {
+            throw CodecError.invalidAppMenuEntry("menu title contains newlines.")
+        } catch MenuShortcutValidator.MenuTitleError.containsControlCharacters {
+            throw CodecError.invalidAppMenuEntry("menu title contains control characters.")
+        } catch MenuShortcutValidator.MenuTitleError.malformedNestedPath {
+            throw CodecError.invalidAppMenuEntry("nested menu path is malformed.")
         }
     }
 }

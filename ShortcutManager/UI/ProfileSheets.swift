@@ -109,7 +109,7 @@ struct ImportProfileSheet: View {
     }
 
     private var hasCollisions: Bool {
-        changes.contains { $0.warning?.contains("UUID collision") == true }
+        changes.contains(where: \.hasUUIDCollision)
     }
 
     private var hasSkippedItems: Bool {
@@ -138,6 +138,14 @@ struct ImportProfileSheet: View {
                 ContentUnavailableView("Cannot Import Profile",
                                        systemImage: "exclamationmark.triangle",
                                        description: Text(loadError))
+            } else if profile == nil {
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text("Loading profile…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if changes.isEmpty {
                 ContentUnavailableView("No Shortcuts in Profile",
                                        systemImage: "doc",
@@ -304,14 +312,16 @@ struct ImportProfileSheet: View {
         .padding(20)
         .frame(width: 780, height: 560)
         .interactiveDismissDisabled(isApplying)
-        .onAppear {
+        .task(id: fileURL) {
+            profile = nil
+            changes = []
+            loadError = nil
+            let url = fileURL
             do {
-                let values = try fileURL.resourceValues(forKeys: [.fileSizeKey])
-                if let fileSize = values.fileSize, fileSize > ProfileCodec.maxProfileBytes {
-                    throw ProfileCodec.CodecError.fileTooLarge(bytes: fileSize, maxBytes: ProfileCodec.maxProfileBytes)
-                }
-                let data = try Data(contentsOf: fileURL)
-                let decoded = try ProfileCodec.decode(data)
+                let decoded = try await Task.detached(priority: .userInitiated) {
+                    try ProfileCodec.decode(fileURL: url)
+                }.value
+                guard !Task.isCancelled else { return }
                 profile = decoded
                 let preview = store.previewImport(decoded)
                 changes = preview
@@ -319,6 +329,7 @@ struct ImportProfileSheet: View {
                     || decoded.containsNonWebURLs
                     || preview.contains { $0.warning != nil }
             } catch {
+                guard !Task.isCancelled else { return }
                 loadError = error.localizedDescription
             }
         }

@@ -44,10 +44,7 @@ extension ShortcutStore {
 
         for item in profile.appMenus ?? [] {
             let trimmedDomain = item.domain.trimmingCharacters(in: .whitespacesAndNewlines)
-            let trimmedTitle = item.menuTitle.trimmingCharacters(in: .whitespaces)
-            let parsedCombo = KeyCombo(userKeyEquivalent: item.keyEquivalent, layout: layout)
-
-            if AppMenuShortcutsProvider.isProtectedDomain(trimmedDomain) {
+            guard let validDomain = try? MenuShortcutValidator.validateDomain(item.domain) else {
                 changes.append(ProfileChange(
                     kind: .skipped,
                     section: trimmedDomain.isEmpty ? "App Menu" : trimmedDomain,
@@ -59,12 +56,28 @@ extension ShortcutStore {
                 ))
                 continue
             }
-            if trimmedTitle.isEmpty || parsedCombo == nil {
-                let reason = trimmedTitle.isEmpty ? "Empty menu title" : "Unsupported key equivalent '\(item.keyEquivalent)'"
+
+            let validTitle: String
+            do {
+                validTitle = try MenuShortcutValidator.validateMenuTitle(item.menuTitle)
+            } catch MenuShortcutValidator.MenuTitleError.empty {
+                let reason = "Empty menu title"
                 changes.append(ProfileChange(
                     kind: .skipped,
-                    section: InstalledApps.displayName(for: trimmedDomain),
+                    section: InstalledApps.displayName(for: validDomain),
                     title: item.menuTitle.isEmpty ? "(empty)" : AppMenuShortcutsProvider.displayTitle(item.menuTitle),
+                    from: nil,
+                    to: item.keyEquivalent,
+                    details: reason,
+                    warning: "\(reason) — entry will be skipped."
+                ))
+                continue
+            } catch {
+                let reason = "Invalid menu title"
+                changes.append(ProfileChange(
+                    kind: .skipped,
+                    section: InstalledApps.displayName(for: validDomain),
+                    title: AppMenuShortcutsProvider.displayTitle(item.menuTitle),
                     from: nil,
                     to: item.keyEquivalent,
                     details: reason,
@@ -73,14 +86,28 @@ extension ShortcutStore {
                 continue
             }
 
-            let existing = appMenus.shortcuts(in: trimmedDomain)[trimmedTitle]
-            let to = parsedCombo?.display(layout: layout) ?? item.keyEquivalent
+            guard let parsedCombo = KeyCombo(userKeyEquivalent: item.keyEquivalent, layout: layout) else {
+                let reason = "Unsupported key equivalent '\(item.keyEquivalent)'"
+                changes.append(ProfileChange(
+                    kind: .skipped,
+                    section: InstalledApps.displayName(for: validDomain),
+                    title: AppMenuShortcutsProvider.displayTitle(validTitle),
+                    from: nil,
+                    to: item.keyEquivalent,
+                    details: reason,
+                    warning: "\(reason) — entry will be skipped."
+                ))
+                continue
+            }
+
+            let existing = appMenus.shortcuts(in: validDomain)[validTitle]
+            let to = parsedCombo.display(layout: layout)
             let from = existing.map { KeyCombo(userKeyEquivalent: $0, layout: layout)?.display(layout: layout) ?? $0 }
             let kind: ProfileChange.Kind = existing == nil ? .add : (existing == item.keyEquivalent ? .unchanged : .change)
             changes.append(ProfileChange(
                 kind: kind,
-                section: InstalledApps.displayName(for: trimmedDomain),
-                title: AppMenuShortcutsProvider.displayTitle(trimmedTitle),
+                section: InstalledApps.displayName(for: validDomain),
+                title: AppMenuShortcutsProvider.displayTitle(validTitle),
                 from: from,
                 to: to
             ))
@@ -122,7 +149,8 @@ extension ShortcutStore {
                 to: format(item.combo, item.isEnabled),
                 details: item.action.summary,
                 fullDetails: item.action.fullDetails,
-                warning: warnings.isEmpty ? nil : warnings.joined(separator: " ")
+                warning: warnings.isEmpty ? nil : warnings.joined(separator: " "),
+                hasUUIDCollision: isCollision
             ))
         }
 
@@ -171,24 +199,23 @@ extension ShortcutStore {
             }
 
             for (domain, items) in Dictionary(grouping: profile.appMenus ?? [], by: \.domain) {
-                let trimmedDomain = domain.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !AppMenuShortcutsProvider.isProtectedDomain(trimmedDomain) else {
+                guard let validDomain = try? MenuShortcutValidator.validateDomain(domain) else {
                     skippedMessages.append("Skipped protected or invalid domain '\(domain)'.")
                     continue
                 }
-                var dict = appMenus.shortcuts(in: trimmedDomain)
+                var dict = appMenus.shortcuts(in: validDomain)
                 var didChange = false
                 for item in items {
-                    let title = item.menuTitle.trimmingCharacters(in: .whitespaces)
-                    guard !title.isEmpty, KeyCombo(userKeyEquivalent: item.keyEquivalent, layout: layout) != nil else {
-                        skippedMessages.append("Skipped invalid menu shortcut '\(item.menuTitle)' in \(trimmedDomain).")
+                    guard let title = try? MenuShortcutValidator.validateMenuTitle(item.menuTitle),
+                          KeyCombo(userKeyEquivalent: item.keyEquivalent, layout: layout) != nil else {
+                        skippedMessages.append("Skipped invalid menu shortcut '\(item.menuTitle)' in \(validDomain).")
                         continue
                     }
                     dict[title] = item.keyEquivalent
                     didChange = true
                 }
                 if didChange {
-                    try appMenus.replace(domain: trimmedDomain, with: dict)
+                    try appMenus.replace(domain: validDomain, with: dict)
                 }
             }
 
@@ -222,8 +249,7 @@ extension ShortcutStore {
         } catch {
             try? symbolic.replaceAll(previousSymbolic)
             let affectedDomains = Set(previousAppMenus.keys)
-                .union((profile.appMenus ?? []).map { $0.domain.trimmingCharacters(in: .whitespacesAndNewlines) })
-                .filter { !AppMenuShortcutsProvider.isProtectedDomain($0) }
+                .union((profile.appMenus ?? []).compactMap { try? MenuShortcutValidator.validateDomain($0.domain) })
             for domain in affectedDomains {
                 try? appMenus.replace(domain: domain, with: previousAppMenus[domain], syncRegisteredDomains: false)
             }

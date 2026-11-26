@@ -12,7 +12,7 @@ import Foundation
 struct AppMenuShortcutsProvider: Sendable {
     static let key = "NSUserKeyEquivalents"
     static let customMenuAppsKey = "com.apple.custommenu.apps"
-    static let pathSeparator = "\u{1b}"
+    static let pathSeparator = MenuShortcutValidator.pathSeparator
 
     let backend: PreferencesBackend
     /// Domains to inspect in addition to the System Settings list (installed apps, plist names…).
@@ -35,15 +35,11 @@ struct AppMenuShortcutsProvider: Sendable {
     }
 
     static func isTCCProtectedDomain(_ domain: String) -> Bool {
-        let trimmed = domain.trimmingCharacters(in: .whitespacesAndNewlines)
-        return tccProtectedDomains.contains { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
+        MenuShortcutValidator.isTCCProtectedDomain(domain)
     }
 
     static func isProtectedDomain(_ domain: String) -> Bool {
-        let trimmed = domain.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return true }
-        if trimmed.caseInsensitiveCompare(PreferenceDomains.universalAccess) == .orderedSame { return true }
-        return isTCCProtectedDomain(trimmed)
+        MenuShortcutValidator.isProtectedDomain(domain)
     }
 
     // MARK: Read
@@ -148,40 +144,15 @@ struct AppMenuShortcutsProvider: Sendable {
         return storedTitle(path: parts)
     }
 
-    private static func isValidMenuTitle(_ title: String) -> Bool {
-        let esc = UnicodeScalar(0x1B)!
-        let hasValidNestedEsc = title.hasPrefix(pathSeparator)
-        for scalar in title.unicodeScalars {
-            if CharacterSet.newlines.contains(scalar) {
-                return false
-            }
-            if CharacterSet.controlCharacters.contains(scalar) {
-                guard scalar == esc && hasValidNestedEsc else { return false }
-            }
-        }
-        if hasValidNestedEsc {
-            let parts = title.split(separator: Character(pathSeparator), omittingEmptySubsequences: false)
-            guard parts.count >= 2, parts.dropFirst().allSatisfy({ !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else {
-                return false
-            }
-        }
-        return true
-    }
-
     // MARK: Write
 
     func set(menuTitle: String, combo: KeyCombo, domain: String, layout: KeyboardLayout) throws {
-        guard !Self.isProtectedDomain(domain) else { throw ProviderError.protectedDomain(domain) }
-        guard domain.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0) }) else {
-            throw ProviderError.protectedDomain(domain)
-        }
-        let title = menuTitle.trimmingCharacters(in: .whitespaces)
-        guard !title.isEmpty else { throw ProviderError.emptyTitle }
-        guard Self.isValidMenuTitle(title) else { throw ProviderError.invalidTitle }
+        let validDomain = try validateDomain(domain)
+        let title = try validateMenuTitle(menuTitle)
         guard let value = combo.userKeyEquivalent(layout: layout) else { throw ProviderError.unencodableCombo }
-        var items = shortcuts(in: domain)
+        var items = shortcuts(in: validDomain)
         items[title] = value
-        try replace(domain: domain, with: items)
+        try replace(domain: validDomain, with: items)
     }
 
     func remove(menuTitle: String, domain: String) throws {
@@ -193,12 +164,35 @@ struct AppMenuShortcutsProvider: Sendable {
 
     /// Replaces a domain's whole dictionary. Empty/nil removes the key.
     func replace(domain: String, with items: [String: String]?, syncRegisteredDomains: Bool = true) throws {
-        guard !Self.isProtectedDomain(domain) else { throw ProviderError.protectedDomain(domain) }
+        let validDomain = try validateDomain(domain)
+        if let items {
+            for title in items.keys {
+                _ = try validateMenuTitle(title)
+            }
+        }
         let value: [String: String]? = (items?.isEmpty ?? true) ? nil : items
-        backend.setValue(value, forKey: Self.key, domain: domain)
-        try backend.synchronize(domain: domain)
+        backend.setValue(value, forKey: Self.key, domain: validDomain)
+        try backend.synchronize(domain: validDomain)
         if syncRegisteredDomains {
-            try updateRegisteredDomains(domain: domain, hasShortcuts: value != nil)
+            try updateRegisteredDomains(domain: validDomain, hasShortcuts: value != nil)
+        }
+    }
+
+    private func validateDomain(_ domain: String) throws -> String {
+        do {
+            return try MenuShortcutValidator.validateDomain(domain)
+        } catch {
+            throw ProviderError.protectedDomain(domain)
+        }
+    }
+
+    private func validateMenuTitle(_ title: String) throws -> String {
+        do {
+            return try MenuShortcutValidator.validateMenuTitle(title)
+        } catch MenuShortcutValidator.MenuTitleError.empty {
+            throw ProviderError.emptyTitle
+        } catch {
+            throw ProviderError.invalidTitle
         }
     }
 
@@ -229,14 +223,7 @@ struct AppMenuShortcutsProvider: Sendable {
 
     /// Bundle identifiers whose preference domains are gated behind macOS TCC prompts
     /// (e.g. `kTCCServiceMediaLibrary` for Apple Music) when queried via `cfprefsd`.
-    static let tccProtectedDomains: Set<String> = [
-        "com.apple.Music",
-        "com.apple.iTunes",
-        "com.apple.amp.mediasharingd",
-        "com.apple.TV",
-        "com.apple.podcasts",
-        "com.apple.Photos"
-    ]
+    static let tccProtectedDomains: Set<String> = MenuShortcutValidator.tccProtectedDomains
 
     /// Default additional candidate domains beyond `com.apple.universalaccess` → `com.apple.custommenu.apps`
     /// and `NSGlobalDomain`.

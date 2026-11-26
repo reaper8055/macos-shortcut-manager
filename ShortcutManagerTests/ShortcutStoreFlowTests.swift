@@ -396,6 +396,7 @@ final class ShortcutStoreFlowTests: XCTestCase {
         XCTAssertEqual(preview.first(where: { $0.section == "com.apple.Music" })?.kind, .skipped)
         let customPreview = preview.first(where: { $0.title == "Malicious Overwrite" })
         XCTAssertEqual(customPreview?.kind, .add)
+        XCTAssertEqual(customPreview?.hasUUIDCollision, true)
         XCTAssertTrue(customPreview?.warning?.contains("UUID collision") == true)
         XCTAssertTrue(customPreview?.fullDetails?.contains("echo line2") == true)
 
@@ -679,6 +680,7 @@ final class ShortcutStoreFlowTests: XCTestCase {
                 .init(domain: "com.apple.TextEdit", menuTitle: "Bad Prefix", keyEquivalent: "?k"),
                 .init(domain: "com.apple.TextEdit", menuTitle: "Empty Key", keyEquivalent: ""),
                 .init(domain: "com.apple.TextEdit", menuTitle: "   ", keyEquivalent: "@a"),
+                .init(domain: "com.apple.TextEdit", menuTitle: "Bad\nTitle", keyEquivalent: "@c"),
                 .init(domain: "com.apple.universalaccess", menuTitle: "Protected", keyEquivalent: "@b"),
                 .init(domain: "com.apple.TextEdit", menuTitle: "Zoom", keyEquivalent: "@z")
             ]
@@ -688,12 +690,13 @@ final class ShortcutStoreFlowTests: XCTestCase {
         XCTAssertEqual(preview.first(where: { $0.title == "Bad Prefix" })?.kind, .skipped)
         XCTAssertEqual(preview.first(where: { $0.title == "Empty Key" })?.kind, .skipped)
         XCTAssertEqual(preview.first(where: { $0.title == "   " })?.kind, .skipped)
+        XCTAssertEqual(preview.first(where: { $0.title == "Bad\nTitle" })?.kind, .skipped)
         XCTAssertEqual(preview.first(where: { $0.section == "com.apple.universalaccess" })?.kind, .skipped)
         XCTAssertEqual(preview.first(where: { $0.title == "Zoom" })?.kind, .add)
 
         let ok = await store.applyImport(profile)
         XCTAssertTrue(ok)
-        XCTAssertEqual(store.lastImportWarnings.count, 4)
+        XCTAssertEqual(store.lastImportWarnings.count, 5)
         XCTAssertEqual(store.appMenus.shortcuts(in: "com.apple.TextEdit"), ["Zoom": "@z"])
         XCTAssertNotNil(store.entry(id: "menu.com.apple.TextEdit.Zoom"))
         XCTAssertNil(store.entry(id: "menu.com.apple.TextEdit.Bad Prefix"))

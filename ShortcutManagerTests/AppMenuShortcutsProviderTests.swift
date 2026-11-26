@@ -68,5 +68,11 @@ final class AppMenuShortcutsProviderTests: XCTestCase {
         XCTAssertThrowsError(try provider.set(menuTitle: "Line1\nLine2", combo: combo, domain: PreferenceDomains.global, layout: layout))
         XCTAssertThrowsError(try provider.set(menuTitle: "Bell\u{07}", combo: combo, domain: PreferenceDomains.global, layout: layout))
         XCTAssertThrowsError(try provider.set(menuTitle: "Bad\u{1b}Path", combo: combo, domain: PreferenceDomains.global, layout: layout))
+
+        // replace() enforces the exact same domain and title rules as set()
+        XCTAssertThrowsError(try provider.replace(domain: "com.apple.Safari\n", with: ["Zoom": "@z"]))
+        XCTAssertThrowsError(try provider.replace(domain: PreferenceDomains.global, with: ["Line1\nLine2": "@z"]))
+        XCTAssertThrowsError(try provider.replace(domain: PreferenceDomains.global, with: ["   ": "@z"]))
+        XCTAssertThrowsError(try provider.replace(domain: PreferenceDomains.global, with: ["\u{1b}File\u{1b}   ": "@z"]))
     }
 }

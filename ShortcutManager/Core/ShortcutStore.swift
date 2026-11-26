@@ -112,7 +112,7 @@ final class ShortcutStore {
 
     // MARK: Derived
 
-    var customEntries: [ShortcutEntry] { customHotkeys.map(CustomHotkeyStorage.entry(for:)) }
+    var customEntries: [ShortcutEntry] { customHotkeys.map { $0.makeShortcutEntry() } }
 
     var allEntries: [ShortcutEntry] { systemEntries + appMenuEntries + customEntries }
 

@@ -343,4 +343,36 @@ final class KeyComboTests: XCTestCase {
         XCTAssertEqual(KeyCombo(symbolicParameters: eisu.symbolicParameters(layout: layout)), eisu)
         XCTAssertEqual(KeyCombo(symbolicParameters: kana.symbolicParameters(layout: layout)), kana)
     }
+
+    @MainActor
+    func testMenuKeyAndInProcessNSMenuShiftedPunctuation() {
+        let layout = KeyboardLayout.usANSI
+
+        XCTAssertEqual(
+            KeyCombo(menuKey: "?", modifiers: [.command], layout: layout),
+            KeyCombo(keyCode: UInt16(kVK_ANSI_Slash), modifiers: [.command, .shift])
+        )
+        XCTAssertEqual(
+            KeyCombo(menuKey: "+", modifiers: [.command], layout: layout),
+            KeyCombo(keyCode: UInt16(kVK_ANSI_Equal), modifiers: [.command, .shift])
+        )
+        XCTAssertNil(KeyCombo(menuKey: "", modifiers: [.command], layout: layout))
+
+        let menu = NSMenu(title: "Help")
+        let helpItem = NSMenuItem(title: "Help Index", action: nil, keyEquivalent: "?")
+        helpItem.keyEquivalentModifierMask = [.command]
+        let zoomInItem = NSMenuItem(title: "Zoom In", action: nil, keyEquivalent: "+")
+        zoomInItem.keyEquivalentModifierMask = [.command]
+        menu.addItem(helpItem)
+        menu.addItem(zoomInItem)
+
+        var collected: [MenuItemInfo] = []
+        InProcessMenuReader.collectNSMenu(menu: menu, path: ["Help"], depth: 1, maxDepth: 4, layout: layout, into: &collected)
+
+        XCTAssertEqual(collected.count, 2)
+        XCTAssertEqual(collected[0].path, ["Help", "Help Index"])
+        XCTAssertEqual(collected[0].combo, KeyCombo(keyCode: UInt16(kVK_ANSI_Slash), modifiers: [.command, .shift]))
+        XCTAssertEqual(collected[1].path, ["Help", "Zoom In"])
+        XCTAssertEqual(collected[1].combo, KeyCombo(keyCode: UInt16(kVK_ANSI_Equal), modifiers: [.command, .shift]))
+    }
 }

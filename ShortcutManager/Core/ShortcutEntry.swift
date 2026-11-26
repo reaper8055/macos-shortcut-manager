@@ -57,3 +57,15 @@ struct ShortcutEntry: Identifiable, Hashable, Sendable {
             || (combo?.displayString.localizedCaseInsensitiveContains(q) ?? false)
     }
 }
+
+extension CustomHotkey {
+    func makeShortcutEntry() -> ShortcutEntry {
+        ShortcutEntry(
+            source: .custom(id),
+            title: name,
+            category: "Custom Hotkeys",
+            combo: combo,
+            isEnabled: isEnabled
+        )
+    }
+}

@@ -250,7 +250,7 @@ struct SettingsView: View {
                 Spacer()
                 Button("Reveal in Finder") {
                     do {
-                        try CustomHotkeyStorage.ensureSecureDirectory(at: store.backupManager.directory)
+                        try store.backupManager.ensureDirectory()
                         if !NSWorkspace.shared.open(store.backupManager.directory) {
                             finderError = "Couldn't open \(store.backupManager.directory.path) in Finder."
                         }
