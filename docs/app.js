@@ -1,7 +1,7 @@
 /* ==========================================================================
-   Shortcut Manager — Featherweight Showcase Script
-   Only switches visual preview tabs (with WAI-ARIA arrow navigation) and icon
-   variant previews. Zero global keyboard hijacking, zero modals, zero state.
+   Shortcut Manager — Indie One-Pager Showcase Script
+   Purely local interactions: theme toggle, command copy, icon preview, and
+   scoped native <dialog> lightbox navigation. Zero global keyboard hijacking.
    ========================================================================== */
 
 (function () {
@@ -13,7 +13,30 @@
     C: { app: "assets/AppIconC.png", bar: "assets/MenuBarIconC.png" },
   };
 
-  function nextTabIndex(current, key, count) {
+  const SLIDES = [
+    {
+      title: "Conflict Detection — Overlapping ⌘Space Shortcuts",
+      src: "assets/screenshots/conflicts-view.png",
+    },
+    {
+      title: "Hold-⌘ Cheat Sheet HUD — Floating Safari Menu Overlay",
+      src: "assets/screenshots/cheatsheet-hud.png",
+    },
+    {
+      title: "Menu Bar Popover — Quick Search & Global Pause",
+      src: "assets/screenshots/menubar-popover.png",
+    },
+    {
+      title: "Global Hotkey Inspector — Carbon Trigger + Shell Action",
+      src: "assets/screenshots/detail-custom-hotkey.png",
+    },
+    {
+      title: "Import Profile Preview — JSON Diff & Script Guard",
+      src: "assets/screenshots/profile-import-diff.png",
+    },
+  ];
+
+  function nextSlideIndex(current, key, count) {
     if (count <= 0) return null;
     if (key === "ArrowRight") return (current + 1) % count;
     if (key === "ArrowLeft") return (current - 1 + count) % count;
@@ -23,59 +46,142 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { ICONS, nextTabIndex };
+    module.exports = { ICONS, SLIDES, nextSlideIndex };
   }
   if (typeof document === "undefined") return;
 
-  // 1. Visual Preview Tab Switcher (WAI-ARIA roving tabindex + arrow keys)
-  const tabs = Array.from(document.querySelectorAll('[role="tab"][data-tab]'));
-  const panes = Array.from(document.querySelectorAll("[data-pane]"));
+  // 1. Light / Dark Theme Toggle
+  const root = document.documentElement;
+  const themeBtn = document.getElementById("theme-toggle");
 
-  function activateTab(tab, { focus = false } = {}) {
-    const target = tab.getAttribute("data-tab");
-    tabs.forEach((t) => {
-      const active = t === tab;
-      t.classList.toggle("active", active);
-      t.setAttribute("aria-selected", String(active));
-      t.setAttribute("tabindex", active ? "0" : "-1");
+  if (themeBtn) {
+    themeBtn.addEventListener("click", () => {
+      const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      root.setAttribute("data-theme", next);
+      themeBtn.textContent = next === "dark" ? "Light" : "Dark";
+      themeBtn.setAttribute("aria-pressed", String(next === "dark"));
     });
-    panes.forEach((pane) => {
-      pane.classList.toggle("active", pane.getAttribute("data-pane") === target);
-    });
-    if (focus) {
-      tab.focus();
-    }
   }
 
-  tabs.forEach((tab, index) => {
-    tab.addEventListener("click", () => activateTab(tab));
-    tab.addEventListener("keydown", (event) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      const nextIndex = nextTabIndex(index, event.key, tabs.length);
-      if (nextIndex !== null) {
-        event.preventDefault();
-        activateTab(tabs[nextIndex], { focus: true });
+  // 2. Copyable Local Build Command Pill
+  const copyBtn = document.getElementById("copy-cmd");
+  const copyFeedback = document.getElementById("copy-feedback");
+
+  if (copyBtn && copyFeedback) {
+    let resetTimer = null;
+    copyBtn.addEventListener("click", async () => {
+      const text = copyBtn.getAttribute("data-copy") || "make run";
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          throw new Error("Clipboard API unavailable");
+        }
+      } catch {
+        const el = document.createElement("textarea");
+        el.value = text;
+        el.setAttribute("readonly", "");
+        el.style.position = "fixed";
+        el.style.opacity = "0";
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand("copy");
+        el.remove();
       }
+      copyFeedback.textContent = "Copied!";
+      if (resetTimer) clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        copyFeedback.textContent = "Copy";
+      }, 1600);
     });
-  });
+  }
 
-  // 2. Icon Variant Preview Switcher
+  // 3. Icon Variant Preview Switcher
   const favicon = document.querySelector('link[rel="icon"]');
+  const iconButtons = Array.from(document.querySelectorAll("[data-icon-variant]"));
 
-  document.querySelectorAll("[data-icon-variant]").forEach((btn) => {
+  iconButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
-      const v = ICONS[btn.getAttribute("data-icon-variant")] || ICONS.A;
-      document.querySelectorAll("[data-icon-variant]").forEach((b) => {
-        const active = b === btn;
-        b.classList.toggle("active", active);
-        b.setAttribute("aria-pressed", String(active));
+      const variant = ICONS[btn.getAttribute("data-icon-variant")] || ICONS.A;
+      iconButtons.forEach((other) => {
+        const active = other === btn;
+        other.classList.toggle("active", active);
+        other.setAttribute("aria-pressed", String(active));
       });
       document.querySelectorAll("[data-app-icon]").forEach((img) => {
-        img.src = v.app;
+        img.src = variant.app;
       });
       if (favicon) {
-        favicon.href = v.app;
+        favicon.href = variant.app;
       }
     });
   });
+
+  // 4. Native <dialog> Lightbox (Scoped Keyboard + Focus Restore)
+  const lightbox = document.getElementById("lightbox");
+  const lbImg = document.getElementById("lb-img");
+  const lbTitle = document.getElementById("lb-title");
+  const lbCounter = document.getElementById("lb-counter");
+  const lbPrev = document.getElementById("lb-prev");
+  const lbNext = document.getElementById("lb-next");
+  const lbClose = document.getElementById("lb-close");
+
+  if (lightbox && lbImg && lbTitle && lbCounter && lbPrev && lbNext && lbClose) {
+    let currentIndex = 0;
+    let lastTrigger = null;
+
+    function renderSlide(index) {
+      currentIndex = ((index % SLIDES.length) + SLIDES.length) % SLIDES.length;
+      const slide = SLIDES[currentIndex];
+      lbTitle.textContent = slide.title;
+      lbCounter.textContent = `${currentIndex + 1} / ${SLIDES.length}`;
+      lbImg.src = slide.src;
+      lbImg.alt = slide.title;
+    }
+
+    document.querySelectorAll("[data-slide-index]").forEach((trigger) => {
+      trigger.addEventListener("click", () => {
+        lastTrigger = trigger;
+        renderSlide(Number(trigger.getAttribute("data-slide-index")) || 0);
+        if (typeof lightbox.showModal === "function") {
+          lightbox.showModal();
+        } else {
+          lightbox.setAttribute("open", "");
+        }
+        lbClose.focus();
+      });
+    });
+
+    lbPrev.addEventListener("click", () => renderSlide(currentIndex - 1));
+    lbNext.addEventListener("click", () => renderSlide(currentIndex + 1));
+    lbClose.addEventListener("click", () => {
+      if (typeof lightbox.close === "function") {
+        lightbox.close();
+      } else {
+        lightbox.removeAttribute("open");
+      }
+    });
+
+    lightbox.addEventListener("click", (event) => {
+      if (event.target === lightbox && typeof lightbox.close === "function") {
+        lightbox.close();
+      }
+    });
+
+    lightbox.addEventListener("keydown", (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const targetIndex = nextSlideIndex(currentIndex, event.key, SLIDES.length);
+      if (targetIndex !== null) {
+        event.preventDefault();
+        renderSlide(targetIndex);
+      }
+    });
+
+    lightbox.addEventListener("close", () => {
+      if (lastTrigger && typeof lastTrigger.focus === "function") {
+        lastTrigger.focus();
+      }
+      lastTrigger = null;
+    });
+  }
 })();

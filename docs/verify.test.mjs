@@ -54,13 +54,20 @@ test("1. All static site files, icons, and real app screenshots exist and are no
     assert.ok(fs.statSync(full).size > 0, `Empty file: ${rel}`);
   }
 
-  const { ICONS } = require("./app.js");
+  const { ICONS, SLIDES } = require("./app.js");
   for (const [variant, entry] of Object.entries(ICONS)) {
     for (const rel of [entry.app, entry.bar]) {
       const full = path.join(__dirname, rel);
       assert.ok(fs.existsSync(full), `ICONS.${variant} missing asset: ${rel}`);
       assert.ok(fs.statSync(full).size > 0, `ICONS.${variant} empty asset: ${rel}`);
     }
+  }
+
+  assert.equal(SLIDES.length, 5, "SLIDES should cover all 5 lightbox screenshots");
+  for (const slide of SLIDES) {
+    const full = path.join(__dirname, slide.src);
+    assert.ok(fs.existsSync(full), `SLIDES missing asset: ${slide.src}`);
+    assert.ok(fs.statSync(full).size > 0, `SLIDES empty asset: ${slide.src}`);
   }
 });
 
@@ -84,7 +91,7 @@ function findTagByAttribute(html, tagName, attrName, attrValue) {
   return null;
 }
 
-test("3. Site uses real screenshots, ARIA tab roles with roving tabindex, focus-visible styles, and scoped keyboard navigation", () => {
+test("3. Site uses Indie One-Pager layout, native dialog lightbox, focus-visible styles, and scoped keyboard navigation", () => {
   const js = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
   const css = fs.readFileSync(path.join(__dirname, "styles.css"), "utf8");
@@ -93,59 +100,65 @@ test("3. Site uses real screenshots, ARIA tab roles with roving tabindex, focus-
   assert.ok(!js.includes("window.addEventListener"), "app.js should not register global window key listeners");
   assert.ok(!js.includes("keyup"), "app.js should not hijack browser keyup shortcuts");
   for (const key of ["ArrowLeft", "ArrowRight", "Home", "End"]) {
-    assert.ok(js.includes(key), `app.js should handle ${key} tab navigation`);
+    assert.ok(js.includes(key), `app.js should handle ${key} lightbox navigation`);
   }
-  assert.ok(js.includes("tabindex"), "app.js should update roving tabindex on tabs");
 
-  assert.ok(html.includes("assets/screenshots/main-window.png"), "index.html should use real app screenshots");
   assert.ok(html.includes("docs/assets/screenshots/"), "index.html footer should document docs/assets/screenshots/ output path");
 
-  for (const pane of ["main", "menubar", "cheatsheet", "conflicts"]) {
-    const tabTag = findTagByAttribute(html, "button", "id", `tab-${pane}`);
-    assert.ok(tabTag, `Missing <button> for tab-${pane}`);
-    assert.match(tabTag, /\brole="tab"/, `tab-${pane} missing role="tab"`);
-    assert.match(tabTag, new RegExp(`\\bdata-tab="${pane}"`), `tab-${pane} missing data-tab="${pane}"`);
-    assert.match(tabTag, new RegExp(`\\baria-controls="pane-${pane}"`), `tab-${pane} missing aria-controls="pane-${pane}"`);
-    const expectedSelected = pane === "main" ? "true" : "false";
-    assert.match(tabTag, new RegExp(`\\baria-selected="${expectedSelected}"`), `tab-${pane} missing aria-selected="${expectedSelected}"`);
-    const expectedTabIndex = pane === "main" ? "0" : "-1";
-    assert.match(tabTag, new RegExp(`\\btabindex="${expectedTabIndex}"`), `Missing roving tabindex (${expectedTabIndex}) on tab-${pane}`);
+  const dialogTag = findTagByAttribute(html, "dialog", "id", "lightbox");
+  assert.ok(dialogTag, "Missing <dialog id=\"lightbox\">");
+  assert.match(dialogTag, /\baria-labelledby="lb-title"/, "Lightbox dialog missing aria-labelledby=\"lb-title\"");
 
-    const panelTag = findTagByAttribute(html, "div", "id", `pane-${pane}`);
-    assert.ok(panelTag, `Missing preview pane: ${pane}`);
-    assert.match(panelTag, new RegExp(`\\bdata-pane="${pane}"`), `pane-${pane} missing data-pane="${pane}"`);
-    assert.match(panelTag, /\brole="tabpanel"/, `pane-${pane} missing role="tabpanel"`);
-    assert.match(panelTag, new RegExp(`\\baria-labelledby="tab-${pane}"`), `pane-${pane} missing aria-labelledby="tab-${pane}"`);
+  assert.ok(findTagByAttribute(html, "button", "id", "theme-toggle"), "Missing #theme-toggle button");
+  assert.ok(findTagByAttribute(html, "button", "id", "copy-cmd"), "Missing #copy-cmd button");
+
+  for (let i = 0; i < 5; i += 1) {
+    assert.ok(
+      findTagByAttribute(html, "button", "data-slide-index", String(i)),
+      `Missing thumbnail trigger with data-slide-index="${i}"`
+    );
   }
 
-  assert.ok(css.includes(".view-tab:focus-visible"), "styles.css should define :focus-visible style for .view-tab");
-  assert.ok(css.includes(".icon-option-btn:focus-visible"), "styles.css should define :focus-visible style for .icon-option-btn");
+  for (const variant of ["A", "B", "C"]) {
+    assert.ok(
+      findTagByAttribute(html, "button", "data-icon-variant", variant),
+      `Missing icon switcher button for variant ${variant}`
+    );
+  }
+
+  for (const selector of [
+    ".theme-toggle:focus-visible",
+    ".thumb-btn:focus-visible",
+    ".icon-pill:focus-visible",
+    ".lb-btn:focus-visible",
+  ]) {
+    assert.ok(css.includes(selector), `styles.css should define ${selector}`);
+  }
   assert.ok(css.includes("prefers-reduced-motion"), "styles.css should respect prefers-reduced-motion");
 
-  const screenshots = [
+  const featuredScreenshots = [
     "assets/screenshots/main-window.png",
     "assets/screenshots/conflicts-view.png",
     "assets/screenshots/cheatsheet-hud.png",
     "assets/screenshots/menubar-popover.png",
     "assets/screenshots/detail-custom-hotkey.png",
     "assets/screenshots/profile-import-diff.png",
-    "assets/screenshots/settings-icons.png",
   ];
-  for (const shot of screenshots) {
+  for (const shot of featuredScreenshots) {
     assert.ok(html.includes(shot), `index.html should reference ${shot}`);
   }
 });
 
-test("3b. nextTabIndex computes roving tab targets and handles bounds", () => {
-  const { nextTabIndex } = require("./app.js");
-  assert.equal(nextTabIndex(0, "ArrowRight", 4), 1);
-  assert.equal(nextTabIndex(3, "ArrowRight", 4), 0);
-  assert.equal(nextTabIndex(0, "ArrowLeft", 4), 3);
-  assert.equal(nextTabIndex(2, "ArrowLeft", 4), 1);
-  assert.equal(nextTabIndex(2, "Home", 4), 0);
-  assert.equal(nextTabIndex(1, "End", 4), 3);
-  assert.equal(nextTabIndex(1, "Enter", 4), null);
-  assert.equal(nextTabIndex(0, "ArrowRight", 0), null);
+test("3b. nextSlideIndex computes wrapping lightbox targets and handles bounds", () => {
+  const { nextSlideIndex } = require("./app.js");
+  assert.equal(nextSlideIndex(0, "ArrowRight", 5), 1);
+  assert.equal(nextSlideIndex(4, "ArrowRight", 5), 0);
+  assert.equal(nextSlideIndex(0, "ArrowLeft", 5), 4);
+  assert.equal(nextSlideIndex(3, "ArrowLeft", 5), 2);
+  assert.equal(nextSlideIndex(3, "Home", 5), 0);
+  assert.equal(nextSlideIndex(1, "End", 5), 4);
+  assert.equal(nextSlideIndex(1, "Enter", 5), null);
+  assert.equal(nextSlideIndex(0, "ArrowRight", 0), null);
 });
 
 test("4. Static HTTP server serves assets with 200, X-Content-Type-Options: nosniff, and enforces 400/403/404/405/HEAD", async () => {
