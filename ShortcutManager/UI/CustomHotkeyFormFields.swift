@@ -54,6 +54,7 @@ struct CustomHotkeyFormFields<Footer: View>: View {
     let excludingEntryID: String?
     let shortcutsList: [String]
     let autoFocusPrimaryField: Bool
+    let isScriptEditorFocused: Binding<Bool>?
     @ViewBuilder let footer: () -> Footer
     @State private var draftValuesByKind: [HotkeyAction.Kind: String] = [:]
     @FocusState private var isNameFocused: Bool
@@ -63,12 +64,14 @@ struct CustomHotkeyFormFields<Footer: View>: View {
         excludingEntryID: String?,
         shortcutsList: [String],
         autoFocusPrimaryField: Bool = false,
+        isScriptEditorFocused: Binding<Bool>? = nil,
         @ViewBuilder footer: @escaping () -> Footer = { EmptyView() }
     ) {
         self._hotkey = hotkey
         self.excludingEntryID = excludingEntryID
         self.shortcutsList = shortcutsList
         self.autoFocusPrimaryField = autoFocusPrimaryField
+        self.isScriptEditorFocused = isScriptEditorFocused
         self.footer = footer
     }
 
@@ -175,14 +178,22 @@ struct CustomHotkeyFormFields<Footer: View>: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Shell Script (/bin/zsh)")
                             .font(.callout)
-                        MonospacedScriptEditor(text: $hotkey.action.value, accessibilityLabel: "Shell script")
+                        MonospacedScriptEditor(
+                            text: $hotkey.action.value,
+                            accessibilityLabel: "Shell script",
+                            onFocusChange: { isScriptEditorFocused?.wrappedValue = $0 }
+                        )
                     }
 
                 case .appleScript:
                     VStack(alignment: .leading, spacing: 6) {
                         Text("AppleScript")
                             .font(.callout)
-                        MonospacedScriptEditor(text: $hotkey.action.value, accessibilityLabel: "AppleScript")
+                        MonospacedScriptEditor(
+                            text: $hotkey.action.value,
+                            accessibilityLabel: "AppleScript",
+                            onFocusChange: { isScriptEditorFocused?.wrappedValue = $0 }
+                        )
                     }
 
                 case .runShortcut:

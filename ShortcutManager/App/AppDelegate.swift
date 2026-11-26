@@ -4,7 +4,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var store: ShortcutStore?
     @MainActor static var ui: UIState?
     @MainActor static var openMainWindowAction: (@MainActor () -> Void)?
+    @MainActor static var openSettingsWindowAction: (@MainActor () -> Void)?
     @MainActor private static var pendingShowMainWindow = false
+    @MainActor private static var pendingShowSettingsWindow = false
 
     @MainActor static func registerOpenMainWindowAction(_ action: @escaping @MainActor () -> Void) {
         openMainWindowAction = action
@@ -14,6 +16,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @MainActor static func registerOpenSettingsWindowAction(_ action: @escaping @MainActor () -> Void) {
+        openSettingsWindowAction = action
+        if pendingShowSettingsWindow {
+            pendingShowSettingsWindow = false
+            showSettingsWindow(using: action)
+        }
+    }
+
+    private var menuBarController: MenuBarController?
     private var observers: [NSObjectProtocol] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -21,6 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         Self.applyApplicationIcon()
         Self.store?.start()
+        if let store = Self.store, let ui = Self.ui {
+            menuBarController = MenuBarController(store: store, ui: ui)
+        }
         if !AppEnvironment.isUITesting {
             CheatSheetController.shared.start {
                 AppDelegate.store?.isRecording == true
@@ -81,6 +95,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         removeObservers()
+        menuBarController?.teardown()
+        menuBarController = nil
         CheatSheetController.shared.stop()
         Self.store?.shutdown()
     }
@@ -186,10 +202,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Opens and activates the Settings window, deminiaturizing and focusing any regular non-main window.
-    @MainActor static func showSettingsWindow(using openSettings: () -> Void) {
+    @MainActor static func showSettingsWindow(using openSettings: (() -> Void)? = nil) {
         NSApp.setActivationPolicy(.regular)
         applyApplicationIcon()
-        openSettings()
+        let action = openSettings ?? openSettingsWindowAction
+        if let action {
+            pendingShowSettingsWindow = false
+            action()
+        } else {
+            pendingShowSettingsWindow = true
+        }
         NSApp.activate()
         DispatchQueue.main.async {
             MainActor.assumeIsolated {

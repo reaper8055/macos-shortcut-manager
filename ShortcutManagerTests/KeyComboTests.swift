@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 import XCTest
 @testable import ShortcutManager
@@ -273,5 +274,173 @@ final class KeyComboTests: XCTestCase {
             KeyCombo(keyCode: UInt16(kVK_ANSI_Equal), modifiers: [.command, .shift])
         )
         XCTAssertNil(KeyCombo(menuKey: "", modifiers: [.command], layout: layout))
+    }
+
+    func testOfficialAppleUnicodeScalarDisplayGlyphs() {
+        let layout = KeyboardLayout.usANSI
+
+        func scalarValue(_ s: String) -> UInt32? {
+            let scalars = Array(s.unicodeScalars)
+            return scalars.count == 1 ? scalars[0].value : nil
+        }
+
+        XCTAssertEqual(scalarValue(Modifiers.command.symbols), 0x2318) // ⌘
+        XCTAssertEqual(scalarValue(Modifiers.shift.symbols), 0x21E7)   // ⇧
+        XCTAssertEqual(scalarValue(Modifiers.option.symbols), 0x2325)  // ⌥
+        XCTAssertEqual(scalarValue(Modifiers.control.symbols), 0x2303) // ⌃
+
+        let expectedSpecialScalars: [(Int, UInt32)] = [
+            (kVK_Escape, 0x238B),          // ⎋
+            (kVK_Return, 0x21A9),          // ↩
+            (kVK_ANSI_KeypadEnter, 0x2324),// ⌤
+            (kVK_Delete, 0x232B),          // ⌫
+            (kVK_ForwardDelete, 0x2326),   // ⌦
+            (kVK_Tab, 0x21E5),             // ⇥
+            (kVK_Home, 0x2196),            // ↖
+            (kVK_End, 0x2198),             // ↘
+            (kVK_PageUp, 0x21DE),          // ⇞
+            (kVK_PageDown, 0x21DF),        // ⇟
+            (kVK_LeftArrow, 0x2190),       // ←
+            (kVK_RightArrow, 0x2192),      // →
+            (kVK_UpArrow, 0x2191),         // ↑
+            (kVK_DownArrow, 0x2193),       // ↓
+            (kVK_ANSI_KeypadClear, 0x2327) // ⌧
+        ]
+        for (code, expectedScalar) in expectedSpecialScalars {
+            let name = KeyCombo(keyCode: UInt16(code), modifiers: []).keyName(layout: layout)
+            XCTAssertEqual(scalarValue(name), expectedScalar, "Unexpected Unicode scalar for keyCode \(code)")
+        }
+        XCTAssertEqual(KeyCombo(keyCode: UInt16(kVK_Space), modifiers: []).keyName(layout: layout), "Space")
+    }
+
+    func testEscapeAndDeleteUserKeyEquivalentsAndLegacyAliases() {
+        let layout = KeyboardLayout.usANSI
+
+        let cmdEsc = KeyCombo(keyCode: UInt16(kVK_Escape), modifiers: [.command])
+        XCTAssertEqual(cmdEsc.userKeyEquivalent(layout: layout), "@\u{1B}")
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "@\u{1B}", layout: layout), cmdEsc)
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "@\u{238B}", layout: layout), cmdEsc)
+
+        let shiftCmdEsc = KeyCombo(keyCode: UInt16(kVK_Escape), modifiers: [.shift, .command])
+        XCTAssertEqual(shiftCmdEsc.userKeyEquivalent(layout: layout), "$@\u{1B}")
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "$@\u{1B}", layout: layout), shiftCmdEsc)
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "$@⎋", layout: layout), shiftCmdEsc)
+
+        let cmdDelete = KeyCombo(keyCode: UInt16(kVK_Delete), modifiers: [.command])
+        XCTAssertEqual(cmdDelete.userKeyEquivalent(layout: layout), "@\u{7F}")
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "@\u{7F}", layout: layout), cmdDelete)
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "@\u{08}", layout: layout), cmdDelete)
+        XCTAssertEqual(KeyCombo(userKeyEquivalent: "@⌫", layout: layout), cmdDelete)
+    }
+
+    func testUserKeyEquivalentRejectsMultiCharAndBarePrefixStrings() {
+        let layout = KeyboardLayout.usANSI
+
+        XCTAssertNil(KeyCombo(userKeyEquivalent: "@F5", layout: layout))
+        XCTAssertNil(KeyCombo(userKeyEquivalent: "@Space", layout: layout))
+        XCTAssertNil(KeyCombo(userKeyEquivalent: "@ab", layout: layout))
+        XCTAssertNil(KeyCombo(userKeyEquivalent: "@a\u{0301}", layout: layout))
+        XCTAssertNil(KeyCombo(userKeyEquivalent: "@\r\n", layout: layout))
+        XCTAssertNil(KeyCombo(userKeyEquivalent: "#@F5", layout: layout))
+        XCTAssertNil(KeyCombo(userKeyEquivalent: "@", layout: layout))
+        XCTAssertNil(KeyCombo(userKeyEquivalent: "$", layout: layout))
+        XCTAssertNil(KeyCombo(userKeyEquivalent: "#", layout: layout))
+        XCTAssertEqual(
+            KeyCombo(userKeyEquivalent: "@@", layout: layout),
+            KeyCombo(keyCode: UInt16(kVK_ANSI_2), modifiers: [.command, .shift])
+        )
+    }
+
+    @MainActor
+    func testAppKitNSMenuPerformKeyEquivalentForEscapeAndDelete() throws {
+        final class MenuTarget: NSObject {
+            var triggeredCount = 0
+            @objc func handleAction(_ sender: Any?) { triggeredCount += 1 }
+        }
+
+        let layout = KeyboardLayout.usANSI
+        let target = MenuTarget()
+
+        let cmdEsc = KeyCombo(keyCode: UInt16(kVK_Escape), modifiers: [.command])
+        let escEncoded = try XCTUnwrap(cmdEsc.userKeyEquivalent(layout: layout))
+        XCTAssertEqual(escEncoded, "@\u{1B}")
+
+        let escMenu = NSMenu(title: "EscapeMenu")
+        let escItem = NSMenuItem(
+            title: "SMTest_Escape_\(UUID().uuidString)",
+            action: #selector(MenuTarget.handleAction(_:)),
+            keyEquivalent: String(escEncoded.dropFirst())
+        )
+        escItem.target = target
+        escItem.keyEquivalentModifierMask = [.command]
+        escMenu.addItem(escItem)
+
+        let escEvent = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.command],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "\u{1B}",
+            charactersIgnoringModifiers: "\u{1B}",
+            isARepeat: false,
+            keyCode: UInt16(kVK_Escape)
+        ))
+        XCTAssertTrue(escMenu.performKeyEquivalent(with: escEvent))
+        XCTAssertEqual(target.triggeredCount, 1)
+
+        // Legacy display glyph "⎋" (U+238B) does not trigger real kVK_Escape events
+        let legacyEscMenu = NSMenu(title: "LegacyEscapeMenu")
+        let legacyEscItem = NSMenuItem(
+            title: "SMTest_LegacyEscape_\(UUID().uuidString)",
+            action: #selector(MenuTarget.handleAction(_:)),
+            keyEquivalent: "\u{238B}"
+        )
+        legacyEscItem.target = target
+        legacyEscItem.keyEquivalentModifierMask = [.command]
+        legacyEscMenu.addItem(legacyEscItem)
+        XCTAssertFalse(legacyEscMenu.performKeyEquivalent(with: escEvent))
+
+        let cmdDelete = KeyCombo(keyCode: UInt16(kVK_Delete), modifiers: [.command])
+        let delEncoded = try XCTUnwrap(cmdDelete.userKeyEquivalent(layout: layout))
+        XCTAssertEqual(delEncoded, "@\u{7F}")
+
+        let delMenu = NSMenu(title: "DeleteMenu")
+        let delItem = NSMenuItem(
+            title: "SMTest_Delete_\(UUID().uuidString)",
+            action: #selector(MenuTarget.handleAction(_:)),
+            keyEquivalent: String(delEncoded.dropFirst())
+        )
+        delItem.target = target
+        delItem.keyEquivalentModifierMask = [.command]
+        delMenu.addItem(delItem)
+
+        let delEvent = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.command],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "\u{7F}",
+            charactersIgnoringModifiers: "\u{7F}",
+            isARepeat: false,
+            keyCode: UInt16(kVK_Delete)
+        ))
+        XCTAssertTrue(delMenu.performKeyEquivalent(with: delEvent))
+        XCTAssertEqual(target.triggeredCount, 2)
+
+        // Legacy U+0008 backspace does not trigger real hardware kVK_Delete events
+        let legacyDelMenu = NSMenu(title: "LegacyDeleteMenu")
+        let legacyDelItem = NSMenuItem(
+            title: "SMTest_LegacyDelete_\(UUID().uuidString)",
+            action: #selector(MenuTarget.handleAction(_:)),
+            keyEquivalent: "\u{08}"
+        )
+        legacyDelItem.target = target
+        legacyDelItem.keyEquivalentModifierMask = [.command]
+        legacyDelMenu.addItem(legacyDelItem)
+        XCTAssertFalse(legacyDelMenu.performKeyEquivalent(with: delEvent))
     }
 }

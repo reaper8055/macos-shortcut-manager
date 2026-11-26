@@ -4,11 +4,10 @@ import SwiftUI
 struct MenuBarView: View {
     @Environment(ShortcutStore.self) private var store
     @Environment(UIState.self) private var ui
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.openSettings) private var openSettings
 
     @AppStorage(AppSettingsKey.iconVariant) private var iconVariantRaw = AppIconVariant.optionA.rawValue
     @State private var query = ""
+    var onDismiss: (@MainActor () -> Void)? = nil
 
     private var activeVariant: AppIconVariant {
         AppIconVariant(rawValue: iconVariantRaw) ?? .optionA
@@ -129,10 +128,12 @@ struct MenuBarView: View {
                 .fixedSize()
                 Spacer()
                 Button("Settings…") {
-                    AppDelegate.showSettingsWindow(using: { openSettings() })
+                    onDismiss?()
+                    AppDelegate.showSettingsWindow()
                 }
                 .fixedSize()
                 Button("Quit") {
+                    onDismiss?()
                     NSApplication.shared.terminate(nil)
                 }
                 .fixedSize()
@@ -140,9 +141,6 @@ struct MenuBarView: View {
         }
         .padding(14)
         .frame(width: 360)
-        .onAppear {
-            AppDelegate.registerOpenMainWindowAction { openWindow(id: "main") }
-        }
     }
 
     @ViewBuilder
@@ -186,24 +184,34 @@ struct MenuBarView: View {
                     .foregroundStyle(.secondary)
 
                 ForEach(store.customHotkeys.prefix(6)) { hotkey in
+                    let regError = store.hotkeyErrors[hotkey.id]
                     Button {
                         Task { await store.run(hotkey.action, hotkeyID: hotkey.id) }
                     } label: {
-                        HStack {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Label(hotkey.name, systemImage: hotkey.action.kind.systemImage)
                                 .lineLimit(1)
-                            Spacer()
+                            Spacer(minLength: 4)
+                            if let regError {
+                                Image(systemName: "exclamationmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                                    .help(regError)
+                                    .accessibilityLabel("Hotkey registration error: \(regError)")
+                            }
                             if let combo = hotkey.combo {
                                 Text(combo.displayString)
                                     .font(.system(.caption, design: .monospaced))
                                     .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .fixedSize()
                             }
                         }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(!hotkey.isEnabled)
-                    .accessibilityHint("Runs custom hotkey action")
+                    .accessibilityHint(regError.map { "Registration error: \($0). Runs custom hotkey action." } ?? "Runs custom hotkey action")
                 }
 
                 if store.customHotkeys.count > 6 {
@@ -223,11 +231,11 @@ struct MenuBarView: View {
     }
 
     private func openMainWindow(selecting id: String?) {
+        onDismiss?()
         if let id {
             ui.requestNavigate(sidebar: .all, selecting: id, clearFilters: true)
         }
-        AppDelegate.registerOpenMainWindowAction { openWindow(id: "main") }
-        AppDelegate.showMainWindow(using: { openWindow(id: "main") })
+        AppDelegate.showMainWindow()
     }
 }
 

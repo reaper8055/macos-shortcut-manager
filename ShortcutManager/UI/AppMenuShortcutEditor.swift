@@ -364,6 +364,7 @@ struct NewAppMenuShortcutSheet: View {
                 primaryTitle: isSaving ? "Adding…" : "Add Shortcut",
                 isPrimaryDisabled: !isComboEncodable || parsedMenuTitle.isEmpty || menuTitleValidationError != nil || isSaving,
                 isBusy: isSaving,
+                isSuppressingShortcuts: store.isRecording,
                 onCancel: { dismiss() },
                 onPrimary: addShortcut
             )

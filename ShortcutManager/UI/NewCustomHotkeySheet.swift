@@ -13,6 +13,11 @@ struct NewCustomHotkeySheet: View {
     @State private var shortcutsList: [String] = []
     @State private var errorMessage: String?
     @State private var isCreating = false
+    @State private var isScriptEditorFocused = false
+
+    private var isEditingMultiLineScript: Bool {
+        isScriptEditorFocused && (draft.action.kind == .shellScript || draft.action.kind == .appleScript)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -26,7 +31,8 @@ struct NewCustomHotkeySheet: View {
                 hotkey: $draft,
                 excludingEntryID: nil,
                 shortcutsList: shortcutsList,
-                autoFocusPrimaryField: true
+                autoFocusPrimaryField: true,
+                isScriptEditorFocused: $isScriptEditorFocused
             )
 
             if let errorMessage {
@@ -41,6 +47,8 @@ struct NewCustomHotkeySheet: View {
                 primaryTitle: isCreating ? "Creating…" : "Create Hotkey",
                 isPrimaryDisabled: !CustomHotkeyFormValidation.canSave(draft) || isCreating,
                 isBusy: isCreating,
+                isSuppressingShortcuts: store.isRecording,
+                isSuppressingDefaultAction: isEditingMultiLineScript,
                 onCancel: { dismiss() },
                 onPrimary: createHotkey
             )

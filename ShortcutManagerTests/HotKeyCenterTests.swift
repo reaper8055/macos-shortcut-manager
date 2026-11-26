@@ -67,4 +67,31 @@ final class HotKeyCenterTests: XCTestCase {
         let fresh2 = try HotKeyCenter.shared.register(combo2, handler: {})
         XCTAssertNotEqual(fresh1, fresh2)
     }
+
+    func testEscapeKeyValidationAndModifiedRegistration() throws {
+        defer { HotKeyCenter.shared.unregisterAll() }
+
+        let bareEscape = KeyCombo(keyCode: UInt16(kVK_Escape), modifiers: [])
+        XCTAssertThrowsMatching(try HotKeyCenter.shared.register(bareEscape, handler: {}), as: HotKeyCenter.RegistrationError.self, "invalidCombo") {
+            if case .invalidCombo = $0 { return true }
+            return false
+        }
+
+        let shiftEscape = KeyCombo(keyCode: UInt16(kVK_Escape), modifiers: [.shift])
+        XCTAssertThrowsMatching(try HotKeyCenter.shared.register(shiftEscape, handler: {}), as: HotKeyCenter.RegistrationError.self, "invalidCombo") {
+            if case .invalidCombo = $0 { return true }
+            return false
+        }
+
+        let fnCmdEscape = KeyCombo(keyCode: UInt16(kVK_Escape), modifiers: [.command, .function])
+        XCTAssertThrowsMatching(try HotKeyCenter.shared.register(fnCmdEscape, handler: {}), as: HotKeyCenter.RegistrationError.self, "unsupportedModifier") {
+            if case .unsupportedModifier = $0 { return true }
+            return false
+        }
+
+        let modifiedEscape = KeyCombo(keyCode: UInt16(kVK_Escape), modifiers: [.control, .option, .shift, .command])
+        let token = try HotKeyCenter.shared.register(modifiedEscape, handler: {})
+        XCTAssertNotEqual(token, 0)
+        HotKeyCenter.shared.unregister(token)
+    }
 }

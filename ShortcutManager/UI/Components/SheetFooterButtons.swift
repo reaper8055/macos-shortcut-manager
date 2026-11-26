@@ -6,6 +6,8 @@ struct SheetFooterButtons: View {
     var cancelTitle: String = "Cancel"
     var isPrimaryDisabled: Bool = false
     var isBusy: Bool = false
+    var isSuppressingShortcuts: Bool = false
+    var isSuppressingDefaultAction: Bool = false
     let onCancel: () -> Void
     var onPrimary: (() -> Void)? = nil
 
@@ -17,11 +19,12 @@ struct SheetFooterButtons: View {
             }
             Spacer()
             Button(cancelTitle, role: .cancel, action: onCancel)
+                .keyboardShortcut(isSuppressingShortcuts ? nil : .cancelAction)
                 .disabled(isBusy)
             if let primaryTitle, let onPrimary {
                 Button(primaryTitle, action: onPrimary)
                     .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut((isSuppressingShortcuts || isSuppressingDefaultAction) ? nil : .defaultAction)
                     .disabled(isPrimaryDisabled || isBusy)
             }
         }

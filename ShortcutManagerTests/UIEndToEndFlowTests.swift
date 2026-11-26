@@ -865,4 +865,76 @@ final class UIEndToEndFlowTests: XCTestCase {
         XCTAssertNotNil(AppMenuShortcutFormValidation.menuTitleValidationError(menuTitle: "Zoom\n", useFullPath: false))
         XCTAssertNil(AppMenuShortcutFormValidation.menuTitleValidationError(menuTitle: "File>Export…", useFullPath: true))
     }
+
+    func testFlow14_HotkeyRegistrationErrorsVisibleAndMenuBarDismissCallback() async throws {
+        @MainActor
+        final class DuplicateFailingHotKeyRegistry: HotKeyRegistering {
+            private var activeByToken: [UInt32: KeyCombo] = [:]
+            private var nextToken: UInt32 = 1
+
+            func register(_ combo: KeyCombo, handler: @escaping () -> Void) throws -> UInt32 {
+                if activeByToken.values.contains(combo) {
+                    throw HotKeyCenter.RegistrationError.alreadyRegisteredInApp
+                }
+                let token = nextToken
+                nextToken += 1
+                activeByToken[token] = combo
+                return token
+            }
+
+            func unregister(_ token: UInt32) {
+                activeByToken.removeValue(forKey: token)
+            }
+        }
+
+        let registry = DuplicateFailingHotKeyRegistry()
+        let store = ShortcutStore.makeTestStore(
+            in: tempDir.url,
+            backend: InMemoryPreferencesBackend.seededBaseline(),
+            liveHotkeys: true,
+            hotKeyRegistry: registry,
+            userDefaults: testDefaults
+        )
+        await store.reloadAll()
+
+        let dupCombo = KeyCombo(keyCode: UInt16(kVK_Escape), modifiers: [.control, .option])
+        let hk1 = CustomHotkey(name: "Esc One", combo: dupCombo, action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal"))
+        let hk2 = CustomHotkey(name: "Esc Two", combo: dupCombo, action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder"))
+        try store.addCustomHotkey(hk1)
+        try store.addCustomHotkey(hk2)
+
+        XCTAssertNil(store.hotkeyErrors[hk1.id])
+        XCTAssertNotNil(store.hotkeyErrors[hk2.id])
+
+        let ui = UIState()
+        let (mainWindow, _) = hostInWindow(
+            MainView()
+                .environment(store)
+                .environment(ui)
+        )
+        defer { mainWindow.orderOut(nil) }
+
+        let mainTable = try XCTUnwrap(entriesTableView(in: mainWindow.contentView))
+        XCTAssertGreaterThanOrEqual(mainTable.numberOfRows, 2)
+
+        // MenuBarView hosts registration error icon cleanly without exceeding 360x560 layout budget
+        var dismissCount = 0
+        let menuHost = NSHostingView(
+            rootView: MenuBarView(onDismiss: { dismissCount += 1 })
+                .environment(store)
+                .environment(ui)
+        )
+        let menuSize = menuHost.fittingSize
+        XCTAssertEqual(menuSize.width, 360, accuracy: 1)
+        XCTAssertLessThanOrEqual(menuSize.height, 560)
+        XCTAssertEqual(dismissCount, 0)
+
+        // AppDelegate.openSettingsWindowAction & showSettingsWindow invoke registered action
+        let previousSettingsAction = AppDelegate.openSettingsWindowAction
+        defer { AppDelegate.openSettingsWindowAction = previousSettingsAction }
+        var settingsOpened = 0
+        AppDelegate.registerOpenSettingsWindowAction { settingsOpened += 1 }
+        AppDelegate.showSettingsWindow()
+        XCTAssertEqual(settingsOpened, 1)
+    }
 }

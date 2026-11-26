@@ -272,7 +272,7 @@ final class ShortcutStore {
 
     func loadCustomHotkeys() {
         do {
-            customHotkeys = try storage.load()
+            customHotkeys = try storage.load().map(normalizedCustomHotkey)
             revision &+= 1
             if customStorageCorrupted {
                 backgroundError = nil

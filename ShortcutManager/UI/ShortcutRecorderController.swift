@@ -52,6 +52,7 @@ struct KeyEventInterpreter {
             return .ignoreRepeat
         }
 
+        let rawModifiersEmpty = input.modifiers.isEmpty
         var mods = input.modifiers
         if !allowFunctionModifier {
             mods.remove(.function)
@@ -59,15 +60,15 @@ struct KeyEventInterpreter {
         let keyCode = input.keyCode
 
         // Bare Escape, Return, and KeypadEnter cancel recording; bare Delete/ForwardDelete clears the shortcut.
-        if mods.isEmpty && (keyCode == UInt16(kVK_Escape) || keyCode == UInt16(kVK_Return) || keyCode == UInt16(kVK_ANSI_KeypadEnter)) {
+        if rawModifiersEmpty && (keyCode == UInt16(kVK_Escape) || keyCode == UInt16(kVK_Return) || keyCode == UInt16(kVK_ANSI_KeypadEnter)) {
             return .cancel
         }
-        if mods.isEmpty && (keyCode == UInt16(kVK_Delete) || keyCode == UInt16(kVK_ForwardDelete)) {
+        if rawModifiersEmpty && (keyCode == UInt16(kVK_Delete) || keyCode == UInt16(kVK_ForwardDelete)) {
             return .clear
         }
 
         // Always allow bare Tab and ⇧Tab to pass through for keyboard focus navigation.
-        if (mods.isEmpty || mods == [.shift]) && keyCode == UInt16(kVK_Tab) {
+        if (rawModifiersEmpty || input.modifiers == [.shift]) && keyCode == UInt16(kVK_Tab) {
             return .passThrough
         }
 
@@ -169,7 +170,7 @@ final class RecorderSession {
         isRecording = true
         store.beginRecording(recorderID)
         Self.postAnnouncement(
-            "Recording shortcut. Press a key combination, Escape to cancel, or Delete to clear.",
+            "Recording shortcut. Press a key combination, Escape or Return to cancel, or Delete to clear.",
             window: anchorBox.view?.window
         )
 

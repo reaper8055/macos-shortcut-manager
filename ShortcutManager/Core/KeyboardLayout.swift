@@ -10,6 +10,8 @@ struct SpecialKey: Sendable {
     let userKeyEquivalent: String?
     /// Alternate spellings accepted when *reading* NSUserKeyEquivalents (e.g. glyphs written by System Settings).
     let aliases: [String]
+    /// Lowercased keywords and alternate Unicode glyphs matched by shortcut search.
+    let searchTerms: [String]
     /// ASCII value stored in symbolichotkeys parameters (65535 = none).
     let ascii: Int
     /// macOS sets the secondary-fn flag for these keys in symbolichotkeys; we treat it as implied.
@@ -22,6 +24,7 @@ struct SpecialKey: Sendable {
         label: String,
         userKeyEquivalent: String?,
         aliases: [String],
+        searchTerms: [String] = [],
         ascii: Int,
         impliesFunction: Bool,
         impliesNumericPad: Bool = false
@@ -30,6 +33,7 @@ struct SpecialKey: Sendable {
         self.label = label
         self.userKeyEquivalent = userKeyEquivalent
         self.aliases = aliases
+        self.searchTerms = searchTerms
         self.ascii = ascii
         self.impliesFunction = impliesFunction
         self.impliesNumericPad = impliesNumericPad
@@ -48,37 +52,220 @@ enum SpecialKeys {
         (kVK_ANSI_KeypadMinus, "-"), (kVK_ANSI_KeypadEquals, "="),
     ]
 
+    static let modifierSearchTerms: [String: Modifiers] = [
+        "command": .command, "cmd": .command, "⌘": .command,
+        "shift": .shift, "⇧": .shift,
+        "option": .option, "opt": .option, "alt": .option, "⌥": .option,
+        "control": .control, "ctrl": .control, "ctl": .control, "⌃": .control,
+        "fn": .function, "function": .function, "globe": .function, "🌐": .function,
+    ]
+
+    static let modifierSymbolCharacters: Set<Character> = ["⌘", "⇧", "⌥", "⌃", "🌐"]
+
+    static let specialSymbolCharacters: Set<Character> = [
+        "⎋", "↩", "⏎", "↵", "⌤", "⌫", "⌦", "⇥", "⇤", "␣", "↖", "↘", "⇞", "⇟", "←", "→", "↑", "↓", "⌧"
+    ]
+
     static let all: [SpecialKey] = {
         var keys: [SpecialKey] = [
-            SpecialKey(keyCode: UInt16(kVK_Return), label: "↩", userKeyEquivalent: "\r", aliases: ["↩", "\n"], ascii: 65535, impliesFunction: false),
-            SpecialKey(keyCode: UInt16(kVK_Tab), label: "⇥", userKeyEquivalent: "\t", aliases: ["⇥"], ascii: 65535, impliesFunction: false),
-            SpecialKey(keyCode: UInt16(kVK_Space), label: "Space", userKeyEquivalent: " ", aliases: ["␣"], ascii: 32, impliesFunction: false),
-            SpecialKey(keyCode: UInt16(kVK_Delete), label: "⌫", userKeyEquivalent: u(0x08), aliases: ["⌫", u(0x7F)], ascii: 65535, impliesFunction: false),
-            SpecialKey(keyCode: UInt16(kVK_Escape), label: "⎋", userKeyEquivalent: "⎋", aliases: [u(0x1B)], ascii: 65535, impliesFunction: false),
-            SpecialKey(keyCode: UInt16(kVK_ForwardDelete), label: "⌦", userKeyEquivalent: u(0xF728), aliases: ["⌦"], ascii: 65535, impliesFunction: true),
-            SpecialKey(keyCode: UInt16(kVK_Home), label: "↖", userKeyEquivalent: u(0xF729), aliases: ["↖"], ascii: 65535, impliesFunction: true),
-            SpecialKey(keyCode: UInt16(kVK_End), label: "↘", userKeyEquivalent: u(0xF72B), aliases: ["↘"], ascii: 65535, impliesFunction: true),
-            SpecialKey(keyCode: UInt16(kVK_PageUp), label: "⇞", userKeyEquivalent: u(0xF72C), aliases: ["⇞"], ascii: 65535, impliesFunction: true),
-            SpecialKey(keyCode: UInt16(kVK_PageDown), label: "⇟", userKeyEquivalent: u(0xF72D), aliases: ["⇟"], ascii: 65535, impliesFunction: true),
-            SpecialKey(keyCode: UInt16(kVK_LeftArrow), label: "←", userKeyEquivalent: u(0xF702), aliases: ["←"], ascii: 65535, impliesFunction: true),
-            SpecialKey(keyCode: UInt16(kVK_RightArrow), label: "→", userKeyEquivalent: u(0xF703), aliases: ["→"], ascii: 65535, impliesFunction: true),
-            SpecialKey(keyCode: UInt16(kVK_DownArrow), label: "↓", userKeyEquivalent: u(0xF701), aliases: ["↓"], ascii: 65535, impliesFunction: true),
-            SpecialKey(keyCode: UInt16(kVK_UpArrow), label: "↑", userKeyEquivalent: u(0xF700), aliases: ["↑"], ascii: 65535, impliesFunction: true),
-            SpecialKey(keyCode: UInt16(kVK_Help), label: "Help", userKeyEquivalent: u(0xF746), aliases: [], ascii: 65535, impliesFunction: true),
-            SpecialKey(keyCode: UInt16(kVK_ANSI_KeypadEnter), label: "⌤", userKeyEquivalent: u(0x03), aliases: ["⌤"], ascii: 65535, impliesFunction: false, impliesNumericPad: true),
-            SpecialKey(keyCode: UInt16(kVK_ANSI_KeypadClear), label: "⌧", userKeyEquivalent: nil, aliases: [], ascii: 65535, impliesFunction: false, impliesNumericPad: true),
-            SpecialKey(keyCode: UInt16(kVK_JIS_Eisu), label: "Eisu", userKeyEquivalent: nil, aliases: ["英数"], ascii: 65535, impliesFunction: false),
-            SpecialKey(keyCode: UInt16(kVK_JIS_Kana), label: "Kana", userKeyEquivalent: nil, aliases: ["かな"], ascii: 65535, impliesFunction: false),
+            SpecialKey(
+                keyCode: UInt16(kVK_Return),
+                label: "↩",
+                userKeyEquivalent: "\r",
+                aliases: ["↩", "\n"],
+                searchTerms: ["return", "enter", "ret", "↩", "⏎", "↵"],
+                ascii: 65535,
+                impliesFunction: false
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_Tab),
+                label: "⇥",
+                userKeyEquivalent: "\t",
+                aliases: ["⇥"],
+                searchTerms: ["tab", "⇥", "⇤"],
+                ascii: 65535,
+                impliesFunction: false
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_Space),
+                label: "Space",
+                userKeyEquivalent: " ",
+                aliases: ["␣"],
+                searchTerms: ["space", "spacebar", "␣"],
+                ascii: 32,
+                impliesFunction: false
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_Delete),
+                label: "⌫",
+                userKeyEquivalent: u(0x7F),
+                aliases: ["⌫", u(0x08)],
+                searchTerms: ["delete", "backspace", "bs", "⌫"],
+                ascii: 65535,
+                impliesFunction: false
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_Escape),
+                label: "⎋",
+                userKeyEquivalent: u(0x1B),
+                aliases: ["⎋"],
+                searchTerms: ["escape", "esc", "⎋"],
+                ascii: 65535,
+                impliesFunction: false
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_ForwardDelete),
+                label: "⌦",
+                userKeyEquivalent: u(0xF728),
+                aliases: ["⌦"],
+                searchTerms: ["forward delete", "fwd delete", "delete", "del", "⌦"],
+                ascii: 65535,
+                impliesFunction: true
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_Home),
+                label: "↖",
+                userKeyEquivalent: u(0xF729),
+                aliases: ["↖"],
+                searchTerms: ["home", "↖"],
+                ascii: 65535,
+                impliesFunction: true
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_End),
+                label: "↘",
+                userKeyEquivalent: u(0xF72B),
+                aliases: ["↘"],
+                searchTerms: ["end", "↘"],
+                ascii: 65535,
+                impliesFunction: true
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_PageUp),
+                label: "⇞",
+                userKeyEquivalent: u(0xF72C),
+                aliases: ["⇞"],
+                searchTerms: ["page up", "pageup", "pgup", "pg up", "⇞"],
+                ascii: 65535,
+                impliesFunction: true
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_PageDown),
+                label: "⇟",
+                userKeyEquivalent: u(0xF72D),
+                aliases: ["⇟"],
+                searchTerms: ["page down", "pagedown", "pgdn", "pg down", "⇟"],
+                ascii: 65535,
+                impliesFunction: true
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_LeftArrow),
+                label: "←",
+                userKeyEquivalent: u(0xF702),
+                aliases: ["←"],
+                searchTerms: ["left", "left arrow", "arrow", "←"],
+                ascii: 65535,
+                impliesFunction: true
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_RightArrow),
+                label: "→",
+                userKeyEquivalent: u(0xF703),
+                aliases: ["→"],
+                searchTerms: ["right", "right arrow", "arrow", "→"],
+                ascii: 65535,
+                impliesFunction: true
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_DownArrow),
+                label: "↓",
+                userKeyEquivalent: u(0xF701),
+                aliases: ["↓"],
+                searchTerms: ["down", "down arrow", "arrow", "↓"],
+                ascii: 65535,
+                impliesFunction: true
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_UpArrow),
+                label: "↑",
+                userKeyEquivalent: u(0xF700),
+                aliases: ["↑"],
+                searchTerms: ["up", "up arrow", "arrow", "↑"],
+                ascii: 65535,
+                impliesFunction: true
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_Help),
+                label: "Help",
+                userKeyEquivalent: u(0xF746),
+                aliases: [],
+                searchTerms: ["help"],
+                ascii: 65535,
+                impliesFunction: true
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_ANSI_KeypadEnter),
+                label: "⌤",
+                userKeyEquivalent: u(0x03),
+                aliases: ["⌤"],
+                searchTerms: ["keypad enter", "numpad enter", "num enter", "enter", "⌤"],
+                ascii: 65535,
+                impliesFunction: false,
+                impliesNumericPad: true
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_ANSI_KeypadClear),
+                label: "⌧",
+                userKeyEquivalent: nil,
+                aliases: [],
+                searchTerms: ["clear", "keypad clear", "numpad clear", "⌧"],
+                ascii: 65535,
+                impliesFunction: false,
+                impliesNumericPad: true
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_JIS_Eisu),
+                label: "Eisu",
+                userKeyEquivalent: nil,
+                aliases: ["英数"],
+                searchTerms: ["eisu", "英数"],
+                ascii: 65535,
+                impliesFunction: false
+            ),
+            SpecialKey(
+                keyCode: UInt16(kVK_JIS_Kana),
+                label: "Kana",
+                userKeyEquivalent: nil,
+                aliases: ["かな"],
+                searchTerms: ["kana", "かな"],
+                ascii: 65535,
+                impliesFunction: false
+            ),
         ]
         let fKeys: [Int] = [kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10,
                             kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20]
         for (i, code) in fKeys.enumerated() {
-            keys.append(SpecialKey(keyCode: UInt16(code), label: "F\(i + 1)", userKeyEquivalent: fn(i),
-                                   aliases: [], ascii: 65535, impliesFunction: true))
+            keys.append(SpecialKey(
+                keyCode: UInt16(code),
+                label: "F\(i + 1)",
+                userKeyEquivalent: fn(i),
+                aliases: [],
+                searchTerms: ["f\(i + 1)"],
+                ascii: 65535,
+                impliesFunction: true
+            ))
         }
         for (code, ch) in keypadDefinitions {
-            keys.append(SpecialKey(keyCode: UInt16(code), label: "Num\(ch)", userKeyEquivalent: nil,
-                                   aliases: [], ascii: 65535, impliesFunction: false, impliesNumericPad: true))
+            keys.append(SpecialKey(
+                keyCode: UInt16(code),
+                label: "Num\(ch)",
+                userKeyEquivalent: nil,
+                aliases: [],
+                searchTerms: ["num\(ch)", "num \(ch)", "keypad \(ch)", "numpad \(ch)"],
+                ascii: 65535,
+                impliesFunction: false,
+                impliesNumericPad: true
+            ))
         }
         return keys
     }()
@@ -104,7 +291,6 @@ enum SpecialKeys {
         for key in all {
             if let v = key.userKeyEquivalent { map[v] = key }
             for a in key.aliases where map[a] == nil { map[a] = key }
-            if map[key.label] == nil { map[key.label] = key }
         }
         return map
     }()

@@ -11,6 +11,7 @@ struct MainView: View {
     @Environment(ShortcutStore.self) private var store
     @Environment(UIState.self) private var ui
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var filterCache = FilteredEntriesCache()
     @State private var presentedError: PresentableError?
@@ -157,6 +158,7 @@ struct MainView: View {
         }
         .onAppear {
             AppDelegate.registerOpenMainWindowAction { openWindow(id: "main") }
+            AppDelegate.registerOpenSettingsWindowAction { openSettings() }
             ui.reconcileSelection(visibleEntryIDs: visibleEntryIDs)
         }
         .onChange(of: reconcileKey) { _, _ in
@@ -246,8 +248,18 @@ struct MainView: View {
             )
             Table(entries, selection: selectionBinding) {
             TableColumn("Shortcut") { entry in
+                let regError = hotkeyRegistrationError(for: entry)
+                let hasConflict = store.conflictingIDs.contains(entry.id)
                 HStack(spacing: 6) {
-                    if store.conflictingIDs.contains(entry.id) {
+                    if let regError {
+                        let tooltip = hasConflict
+                            ? "\(regError) Also conflicts with another active shortcut."
+                            : regError
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .foregroundStyle(.red)
+                            .help(tooltip)
+                            .accessibilityLabel("Hotkey registration error: \(tooltip)")
+                    } else if hasConflict {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                             .help("Conflicts with another active shortcut")
@@ -267,7 +279,7 @@ struct MainView: View {
                 }
                 .accessibilityElement(children: .combine)
             }
-            .width(min: 105, ideal: 130, max: 170)
+            .width(min: 115, ideal: 140, max: 175)
 
             TableColumn("Name") { entry in
                 HStack(spacing: 6) {
@@ -392,6 +404,11 @@ struct MainView: View {
                 description: Text("Choose any shortcut from the list to view or edit its key combination.")
             )
         }
+    }
+
+    private func hotkeyRegistrationError(for entry: ShortcutEntry) -> String? {
+        guard case .custom(let uuid) = entry.source else { return nil }
+        return store.hotkeyErrors[uuid]
     }
 
     private func isAppMenuEntry(_ entry: ShortcutEntry) -> Bool {

@@ -55,6 +55,7 @@ struct ShortcutRecorderView: View {
                             .foregroundStyle(session.isRecording ? .red : .secondary)
                             .accessibilityHidden(true)
                         Text(labelText)
+                            .lineLimit(1)
                             .font(.system(.body, design: combo != nil && !session.isRecording ? .monospaced : .default))
                             .foregroundStyle(session.isRecording ? .primary : (combo == nil ? .secondary : .primary))
                     }
@@ -78,10 +79,10 @@ struct ShortcutRecorderView: View {
                 .buttonStyle(.plain)
                 .focused($isRecorderButtonFocused)
                 .background(RecorderAnchorView(anchorBox: session.anchorBox))
-                .help("Click to record a shortcut. OS-reserved shortcuts (e.g., ⌘Space, ⌘Tab) are intercepted by macOS before reaching local monitors.")
+                .help("Click to record a shortcut. Press Escape or Return to cancel, or Delete to clear. OS-reserved shortcuts (e.g., ⌘Space, ⌘Tab, ⌥⌘⎋) are intercepted by macOS before reaching local monitors.")
                 .accessibilityLabel(accessibilityLabel)
                 .accessibilityValue(session.isRecording ? "Recording" : (combo?.displayString ?? "None"))
-                .accessibilityHint("Activate to record a key combination. Press Escape to cancel, or Delete to clear. OS-reserved shortcuts such as Command-Space or Command-Tab are intercepted by macOS.")
+                .accessibilityHint("Activate to record a key combination. Press Escape or Return to cancel, or Delete to clear. OS-reserved shortcuts such as Command-Space, Command-Tab, or Option-Command-Escape are intercepted by macOS.")
 
                 if combo != nil {
                     Button {
@@ -95,13 +96,14 @@ struct ShortcutRecorderView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .contentShape(Rectangle())
                     .help("Clear shortcut")
                     .accessibilityLabel("Clear shortcut")
                 }
             }
 
             if session.isRecording && showReservedHint {
-                Text("OS-reserved shortcuts (e.g., ⌘Space, ⌘Tab) are intercepted by macOS.")
+                Text("OS-reserved shortcuts (e.g., ⌘Space, ⌘Tab, ⌥⌘⎋) are intercepted by macOS.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -97,23 +97,39 @@ struct KeyCombo: Hashable, Codable, Sendable {
     }
 
     init?(userKeyEquivalent string: String, layout: KeyboardLayout) {
-        guard let last = string.last else { return nil }
+        guard !string.isEmpty else { return nil }
+        let prefixChars: Set<Character> = ["@", "~", "^", "$", "#"]
         var mods: Modifiers = []
         var isNumericPad = false
-        for ch in string.dropLast() {
+        var index = string.startIndex
+
+        while index < string.endIndex {
+            let next = string.index(after: index)
+            let ch = string[index]
+            // Preserve a trailing modifier glyph as the key when preceded by at least one prefix (e.g. "@@").
+            guard prefixChars.contains(ch), next < string.endIndex else { break }
             switch ch {
             case "@": mods.insert(.command)
             case "~": mods.insert(.option)
             case "^": mods.insert(.control)
             case "$": mods.insert(.shift)
             case "#": isNumericPad = true
-            default: return nil
+            default: break
             }
+            index = next
         }
-        let key = String(last)
+
+        let key = String(string[index...])
+        if key.count == 1, let ch = key.first, prefixChars.contains(ch), index == string.startIndex {
+            return nil
+        }
+
         if isNumericPad, let keypad = SpecialKeys.keypadByChar[key] {
             self.init(keyCode: keypad.keyCode, modifiers: mods)
             return
+        }
+        guard SpecialKeys.byUserKeyEquivalent[key] != nil || key.unicodeScalars.count == 1 else {
+            return nil
         }
         self.init(menuKey: key, modifiers: mods, layout: layout)
     }

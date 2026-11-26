@@ -582,4 +582,21 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
         storeA.shutdown()
         XCTAssertFalse(FileManager.default.fileExists(atPath: rootA.path), "shutdown() must clean up AppStoreFactory tempRoot")
     }
+
+    func testLoadCustomHotkeysNormalizesFunctionAndNumericPadModifiers() throws {
+        let persisted = CustomHotkey(
+            name: "Normalized On Load",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_K), modifiers: [.command, .function, .numericPad]),
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")
+        )
+        try storage.save([persisted])
+
+        let store = makeStore()
+        store.loadCustomHotkeys()
+
+        let loaded = try XCTUnwrap(store.customHotkeys.first)
+        XCTAssertEqual(loaded.combo, KeyCombo(keyCode: UInt16(kVK_ANSI_K), modifiers: [.command]))
+        XCTAssertFalse(loaded.combo?.modifiers.contains(.function) ?? true)
+        XCTAssertFalse(loaded.combo?.modifiers.contains(.numericPad) ?? true)
+    }
 }

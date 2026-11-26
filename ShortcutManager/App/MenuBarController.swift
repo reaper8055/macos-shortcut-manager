@@ -1,0 +1,272 @@
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+
+/// Manages the menu bar `NSStatusItem` and `NSPopover` so both left-click and right-click
+/// open the same `MenuBarView` popover without double-toggle or focus bugs.
+@MainActor
+final class MenuBarController: NSObject, NSPopoverDelegate {
+    static let statusButtonSendActionMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
+    static let popoverBehavior: NSPopover.Behavior = .applicationDefined
+    static let hostingSizingOptions: NSHostingSizingOptions = [.preferredContentSize]
+
+    private let store: ShortcutStore
+    private let ui: UIState
+    private let userDefaults: UserDefaults
+    private let statusBar: NSStatusBar
+    private var statusItem: NSStatusItem?
+    private let popover: NSPopover
+    private var currentIconVariant: AppIconVariant?
+    private var defaultsObserver: NSObjectProtocol?
+    private var globalMouseMonitor: Any?
+    private var localMouseMonitor: Any?
+    private var localKeyMonitor: Any?
+    private var isTornDown = false
+
+    var isPopoverShown: Bool { popover.isShown }
+    var isStatusItemVisible: Bool { statusItem?.isVisible ?? false }
+
+    init(
+        store: ShortcutStore,
+        ui: UIState,
+        userDefaults: UserDefaults = .standard,
+        statusBar: NSStatusBar = .system
+    ) {
+        self.store = store
+        self.ui = ui
+        self.userDefaults = userDefaults
+        self.statusBar = statusBar
+        self.popover = NSPopover()
+        super.init()
+
+        popover.behavior = Self.popoverBehavior
+        popover.animates = true
+        popover.delegate = self
+
+        let contentView = MenuBarView(onDismiss: { [weak self] in
+            self?.closePopover()
+        })
+        .environment(store)
+        .environment(ui)
+
+        let hostingController = NSHostingController(rootView: contentView)
+        hostingController.sizingOptions = Self.hostingSizingOptions
+        popover.contentViewController = hostingController
+
+        let item = statusBar.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = item.button {
+            button.target = self
+            button.action = #selector(handleStatusBarButtonClick(_:))
+            button.sendAction(on: Self.statusButtonSendActionMask)
+            button.setAccessibilityLabel("Shortcut Manager")
+            button.toolTip = "Shortcut Manager"
+        }
+        self.statusItem = item
+
+        applySettingsFromDefaults()
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: userDefaults,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.applySettingsFromDefaults()
+            }
+        }
+    }
+
+    static func resolvedShowMenuBarIcon(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: AppSettingsKey.showMenuBarIcon) as? Bool ?? true
+    }
+
+    static func menuBarImage(for variant: AppIconVariant) -> NSImage {
+        if let named = NSImage(named: variant.menuBarImageName)?.copy() as? NSImage {
+            named.isTemplate = true
+            return named
+        }
+        if let fallback = NSImage(systemSymbolName: "keyboard", accessibilityDescription: "Shortcut Manager") {
+            fallback.isTemplate = true
+            return fallback
+        }
+        return NSImage()
+    }
+
+    static func shouldDismissOnLocalMouseDown(
+        eventWindow: NSWindow?,
+        popoverWindow: NSWindow?,
+        statusButtonWindow: NSWindow?,
+        pointInStatusButton: NSPoint?,
+        statusButtonBounds: NSRect
+    ) -> Bool {
+        if let statusButtonWindow,
+           eventWindow === statusButtonWindow,
+           let pointInStatusButton,
+           statusButtonBounds.contains(pointInStatusButton) {
+            return false
+        }
+        if let popoverWindow {
+            if eventWindow === popoverWindow {
+                return false
+            }
+            if let eventWindow, popoverWindow.childWindows?.contains(where: { $0 === eventWindow }) == true {
+                return false
+            }
+        }
+        return true
+    }
+
+    static func shouldDismissOnKeyDown(
+        keyCode: UInt16,
+        modifierFlags: NSEvent.ModifierFlags,
+        eventWindow: NSWindow?,
+        popoverWindow: NSWindow?,
+        keyWindow: NSWindow?
+    ) -> Bool {
+        guard keyCode == UInt16(kVK_Escape) else { return false }
+        let relevantMods = modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting([.capsLock, .function, .numericPad])
+        guard relevantMods.isEmpty, let popoverWindow else { return false }
+        return eventWindow === popoverWindow || keyWindow === popoverWindow
+    }
+
+    func applySettingsFromDefaults() {
+        guard !isTornDown, let statusItem else { return }
+        let shouldShow = Self.resolvedShowMenuBarIcon(in: userDefaults)
+        if statusItem.isVisible != shouldShow {
+            statusItem.isVisible = shouldShow
+        }
+        if !shouldShow && popover.isShown {
+            closePopover()
+        }
+
+        let variant = AppSettingsKey.iconVariant(in: userDefaults)
+        if currentIconVariant != variant {
+            currentIconVariant = variant
+            statusItem.button?.image = Self.menuBarImage(for: variant)
+        }
+    }
+
+    @objc private func handleStatusBarButtonClick(_ sender: Any?) {
+        togglePopover()
+    }
+
+    func togglePopover() {
+        if popover.isShown {
+            closePopover()
+        } else {
+            openPopover()
+        }
+    }
+
+    func openPopover() {
+        guard !isTornDown, !popover.isShown else { return }
+        guard let statusItem, statusItem.isVisible, let button = statusItem.button else { return }
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        installDismissMonitors()
+        activatePopoverWindow()
+    }
+
+    func closePopover() {
+        removeDismissMonitors()
+        if popover.isShown {
+            popover.close()
+        }
+    }
+
+    func teardown() {
+        guard !isTornDown else { return }
+        isTornDown = true
+        closePopover()
+        removeDismissMonitors()
+        if let defaultsObserver {
+            NotificationCenter.default.removeObserver(defaultsObserver)
+            self.defaultsObserver = nil
+        }
+        if let statusItem {
+            statusBar.removeStatusItem(statusItem)
+            self.statusItem = nil
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        removeDismissMonitors()
+    }
+
+    private func activatePopoverWindow() {
+        NSApp.activate()
+        popover.contentViewController?.view.window?.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.isTornDown, self.popover.isShown else { return }
+                NSApp.activate()
+                self.popover.contentViewController?.view.window?.makeKeyAndOrderFront(nil)
+            }
+        }
+    }
+
+    private func installDismissMonitors() {
+        removeDismissMonitors()
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.closePopover()
+                }
+            }
+        }
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, self.popover.isShown else { return }
+                let button = self.statusItem?.button
+                let pointInButton = button.map { $0.convert(event.locationInWindow, from: nil) }
+                if Self.shouldDismissOnLocalMouseDown(
+                    eventWindow: event.window,
+                    popoverWindow: self.popover.contentViewController?.view.window,
+                    statusButtonWindow: button?.window,
+                    pointInStatusButton: pointInButton,
+                    statusButtonBounds: button?.bounds ?? .zero
+                ) {
+                    self.closePopover()
+                }
+            }
+            return event
+        }
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            let shouldConsume = MainActor.assumeIsolated { () -> Bool in
+                guard let self, self.popover.isShown else { return false }
+                let shouldClose = Self.shouldDismissOnKeyDown(
+                    keyCode: event.keyCode,
+                    modifierFlags: event.modifierFlags,
+                    eventWindow: event.window,
+                    popoverWindow: self.popover.contentViewController?.view.window,
+                    keyWindow: NSApp.keyWindow
+                )
+                if shouldClose {
+                    self.closePopover()
+                    return true
+                }
+                return false
+            }
+            return shouldConsume ? nil : event
+        }
+    }
+
+    private func removeDismissMonitors() {
+        if let globalMouseMonitor {
+            NSEvent.removeMonitor(globalMouseMonitor)
+            self.globalMouseMonitor = nil
+        }
+        if let localMouseMonitor {
+            NSEvent.removeMonitor(localMouseMonitor)
+            self.localMouseMonitor = nil
+        }
+        if let localKeyMonitor {
+            NSEvent.removeMonitor(localKeyMonitor)
+            self.localKeyMonitor = nil
+        }
+    }
+}

@@ -30,6 +30,43 @@ final class KeyEventInterpreterTests: XCTestCase {
             interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_Escape), modifiers: [.command])),
             .capture(cmdEscape)
         )
+        let optEscape = KeyCombo(keyCode: UInt16(kVK_Escape), modifiers: [.option])
+        XCTAssertEqual(
+            interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_Escape), modifiers: [.option])),
+            .capture(optEscape)
+        )
+        let ctrlEscape = KeyCombo(keyCode: UInt16(kVK_Escape), modifiers: [.control])
+        XCTAssertEqual(
+            interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_Escape), modifiers: [.control])),
+            .capture(ctrlEscape)
+        )
+        let shiftCmdEscape = KeyCombo(keyCode: UInt16(kVK_Escape), modifiers: [.shift, .command])
+        XCTAssertEqual(
+            interpreter.interpret(KeyEventInput(keyCode: UInt16(kVK_Escape), modifiers: [.shift, .command])),
+            .capture(shiftCmdEscape)
+        )
+    }
+
+    func testFunctionEscapeDoesNotCollapseToCancelWhenFunctionStripped() {
+        let disallowedFnStrict = KeyEventInterpreter(requireModifier: true, allowFunctionModifier: false)
+        XCTAssertEqual(
+            disallowedFnStrict.interpret(KeyEventInput(keyCode: UInt16(kVK_Escape), modifiers: [.function])),
+            .invalid(KeyEventInterpreter.missingModifierMessage)
+        )
+        XCTAssertEqual(
+            disallowedFnStrict.interpret(KeyEventInput(keyCode: UInt16(kVK_Delete), modifiers: [.function])),
+            .invalid(KeyEventInterpreter.missingModifierMessage)
+        )
+        XCTAssertEqual(
+            disallowedFnStrict.interpret(KeyEventInput(keyCode: UInt16(kVK_Tab), modifiers: [.function])),
+            .invalid(KeyEventInterpreter.missingModifierMessage)
+        )
+
+        let allowedFn = KeyEventInterpreter(requireModifier: false, allowFunctionModifier: true)
+        XCTAssertEqual(
+            allowedFn.interpret(KeyEventInput(keyCode: UInt16(kVK_Escape), modifiers: [.function])),
+            .capture(KeyCombo(keyCode: UInt16(kVK_Escape), modifiers: [.function]))
+        )
     }
 
     func testBareDeleteAndForwardDeleteClearWhileModifiedDeleteCaptures() {

@@ -269,4 +269,81 @@ final class ShortcutManagerUITests: XCTestCase {
         newSheet.buttons["Cancel"].waitAndTap()
         XCTAssertTrue(newSheet.waitForNonExistence(timeout: 3))
     }
+
+    @MainActor
+    func testEscapeCancelsRecordingWithoutDismissingSheetAndDismissesWhenIdle() throws {
+        let (_, window) = launchMainWindow()
+
+        // 1. New Custom Hotkey sheet
+        window.buttons["New Custom Hotkey"].waitAndTap()
+        let customSheet = window.sheets.firstMatch
+        XCTAssertTrue(customSheet.waitForExistence(timeout: 3))
+
+        let customRecorder = customSheet.buttons["Shortcut recorder"]
+        customRecorder.waitAndTap()
+        XCTAssertEqual(customRecorder.value as? String, "Recording")
+
+        // Escape while recording stops only recording; sheet stays open
+        customSheet.typeKey(.escape, modifierFlags: [])
+        XCTAssertEqual(customRecorder.value as? String, "None")
+        XCTAssertTrue(customSheet.exists)
+
+        // Escape while idle dismisses the sheet
+        customSheet.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(customSheet.waitForNonExistence(timeout: 3))
+
+        // 2. New App Menu Shortcut sheet
+        window.buttons["New App Shortcut"].waitAndTap()
+        let menuSheet = window.sheets.firstMatch
+        XCTAssertTrue(menuSheet.waitForExistence(timeout: 3))
+
+        let menuRecorder = menuSheet.buttons["Shortcut recorder"]
+        menuRecorder.waitAndTap()
+        XCTAssertEqual(menuRecorder.value as? String, "Recording")
+
+        menuSheet.typeKey(.escape, modifierFlags: [])
+        XCTAssertEqual(menuRecorder.value as? String, "None")
+        XCTAssertTrue(menuSheet.exists)
+
+        menuSheet.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(menuSheet.waitForNonExistence(timeout: 3))
+    }
+
+    @MainActor
+    func testScriptEditorReturnInsertsNewlineInsteadOfSubmittingSheet() throws {
+        let (_, window) = launchMainWindow()
+
+        window.buttons["New Custom Hotkey"].waitAndTap()
+        let newSheet = window.sheets.firstMatch
+        XCTAssertTrue(newSheet.waitForExistence(timeout: 3))
+
+        let nameField = newSheet.textFields["Name"].exists
+            ? newSheet.textFields["Name"]
+            : newSheet.textFields.firstMatch
+        nameField.clearAndType("Multi-line Script Test")
+
+        let actionPicker = newSheet.popUpButtons["Action Type"].exists
+            ? newSheet.popUpButtons["Action Type"]
+            : newSheet.popUpButtons.element(boundBy: 0)
+        actionPicker.waitAndTap()
+        actionPicker.menuItems["Run Shell Script"].waitAndTap()
+
+        let scriptEditor = newSheet.textViews["Shell script"].exists
+            ? newSheet.textViews["Shell script"]
+            : newSheet.textViews.firstMatch
+        scriptEditor.waitAndTap()
+        scriptEditor.typeText("echo first")
+        scriptEditor.typeKey(.return, modifierFlags: [])
+        scriptEditor.typeText("echo second")
+
+        XCTAssertTrue(newSheet.exists, "Pressing Return in MonospacedScriptEditor must not submit the sheet")
+        let editorValue = scriptEditor.value as? String ?? ""
+        XCTAssertTrue(editorValue.contains("echo first\necho second"), "Expected newline in script editor, got: \(editorValue)")
+
+        let createButton = newSheet.buttons["Create Hotkey"]
+        XCTAssertTrue(createButton.isEnabled)
+        createButton.click()
+        XCTAssertTrue(newSheet.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(window.staticTexts["Multi-line Script Test"].waitForExistence(timeout: 3))
+    }
 }

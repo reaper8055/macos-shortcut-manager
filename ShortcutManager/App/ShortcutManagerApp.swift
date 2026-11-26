@@ -130,12 +130,6 @@ struct ShortcutManagerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store: ShortcutStore
     @State private var ui = UIState()
-    @AppStorage(AppSettingsKey.showMenuBarIcon) private var showMenuBarIcon = true
-    @AppStorage(AppSettingsKey.iconVariant) private var iconVariantRaw = AppIconVariant.optionA.rawValue
-
-    private var activeIconVariant: AppIconVariant {
-        AppIconVariant(rawValue: iconVariantRaw) ?? .optionA
-    }
 
     init() {
         AppSettingsKey.registerDefaults()
@@ -161,13 +155,6 @@ struct ShortcutManagerApp: App {
             ShortcutCommands(store: store, ui: ui)
         }
 
-        MenuBarExtra("Shortcut Manager", image: activeIconVariant.menuBarImageName, isInserted: $showMenuBarIcon) {
-            MenuBarView()
-                .environment(store)
-                .environment(ui)
-        }
-        .menuBarExtraStyle(.window)
-
         Settings {
             SettingsView()
                 .environment(store)
@@ -188,6 +175,7 @@ private extension Scene {
 
 private struct ShortcutCommands: Commands {
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     let store: ShortcutStore
     let ui: UIState
 
@@ -199,9 +187,13 @@ private struct ShortcutCommands: Commands {
 
     var body: some Commands {
         let open = openWindow
+        let openSettingsAction = openSettings
         let _ = Task { @MainActor in
             if AppDelegate.openMainWindowAction == nil {
                 AppDelegate.registerOpenMainWindowAction { open(id: "main") }
+            }
+            if AppDelegate.openSettingsWindowAction == nil {
+                AppDelegate.registerOpenSettingsWindowAction { openSettingsAction() }
             }
         }
         CommandGroup(replacing: .newItem) {
