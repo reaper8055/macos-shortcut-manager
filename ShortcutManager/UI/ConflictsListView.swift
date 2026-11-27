@@ -5,7 +5,7 @@ struct ConflictsListView: View {
     @Environment(UIState.self) private var ui
 
     private var filteredGroups: [ConflictGroup] {
-        store.filteredConflictGroups(query: ui.searchText, comboFilter: ui.comboFilter)
+        store.filteredConflictGroups(criteria: ui.filterCriteria)
     }
 
     private var entrySelection: Binding<String?> {
@@ -23,24 +23,34 @@ struct ConflictsListView: View {
                 description: Text("Every enabled shortcut has a unique key combination within its scope.")
             )
         } else if filteredGroups.isEmpty {
+            let trimmedQuery = ui.filterCriteria.trimmedQuery
+            let isComboOnly = trimmedQuery.isEmpty
+                && ui.comboFilter != nil
+                && ui.sourceFilter == .all
+                && ui.categoryFilter == nil
+                && ui.enabledFilter == .all
+                && !ui.modifiedOnly
+            let hasOnlyTextOrCombo = ui.sourceFilter == .all
+                && ui.categoryFilter == nil
+                && ui.enabledFilter == .all
+                && !ui.modifiedOnly
             ContentUnavailableView {
-                if ui.searchText.trimmingCharacters(in: .whitespaces).isEmpty, ui.comboFilter != nil {
+                if isComboOnly {
                     Label("No Matching Conflicts", systemImage: "keyboard")
                 } else {
                     Label("No Matching Conflicts", systemImage: "magnifyingglass")
                 }
             } description: {
-                if ui.searchText.trimmingCharacters(in: .whitespaces).isEmpty, let combo = ui.comboFilter {
+                if isComboOnly, let combo = ui.comboFilter {
                     Text("No conflicts match the key combination \(combo.displayString).")
-                } else if !ui.searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                } else if hasOnlyTextOrCombo && !trimmedQuery.isEmpty {
                     Text("No conflicts match “\(ui.searchText)”\(ui.comboFilter.map { " with \($0.displayString)" } ?? "").")
                 } else {
-                    Text("No conflicts match the active search or key filter.")
+                    Text("No conflicts match the active search or filters.")
                 }
             } actions: {
                 Button("Clear Filters") {
-                    ui.searchText = ""
-                    ui.comboFilter = nil
+                    ui.clearAllFilters()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -55,7 +65,7 @@ struct ConflictsListView: View {
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                                 Spacer(minLength: 8)
-                                Text("\(entry.source.kindName) • \(entry.category)")
+                                Text("\(entry.source.kindName) • \(store.displayCategory(for: entry))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)

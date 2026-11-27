@@ -19,6 +19,7 @@ struct ShortcutRecorderView: View {
     var showReservedHint: Bool = true
     var showInlineFeedback: Bool = true
     var clearButtonPlacement: ClearButtonPlacement = .trailing
+    var minButtonWidth: CGFloat = 168
     var session: RecorderSession? = nil
     var accessibilityLabel: String = "Shortcut recorder"
     var onChange: ((KeyCombo?) -> Void)? = nil
@@ -124,7 +125,7 @@ struct ShortcutRecorderView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .frame(minWidth: 168, alignment: .leading)
+            .frame(minWidth: minButtonWidth, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 6)
                     .fill(activeSession.isRecording ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.12))

@@ -54,9 +54,53 @@ final class UIState {
     var presentedSheet: PresentedSheet?
     var searchText = ""
     var comboFilter: KeyCombo?
+    var sourceFilter: ShortcutSourceFilter = .all
+    var categoryFilter: String? = nil
+    var enabledFilter: ShortcutEnabledFilter = .all
+    var modifiedOnly: Bool = false
+    var searchFocusNonce: Int = 0
     var hasUnsavedDetailEdits = false
     var pendingNavigation: PendingNavigation?
     var discardDraftNonce = 0
+
+    var filterCriteria: ShortcutFilterCriteria {
+        ShortcutFilterCriteria(
+            query: searchText,
+            comboFilter: comboFilter,
+            sourceFilter: sourceFilter,
+            categoryFilter: categoryFilter,
+            enabledFilter: enabledFilter,
+            modifiedOnly: modifiedOnly
+        )
+    }
+
+    var hasActiveFilters: Bool {
+        !filterCriteria.isEmpty
+    }
+
+    func clearAllFilters() {
+        searchText = ""
+        comboFilter = nil
+        sourceFilter = .all
+        categoryFilter = nil
+        enabledFilter = .all
+        modifiedOnly = false
+    }
+
+    private func sanitizeFilters(for targetSidebar: SidebarItem?) {
+        switch targetSidebar {
+        case .all, .conflicts, nil:
+            break
+        case .systemAll, .systemCategory, .appMenusAll, .appMenuDomain, .custom:
+            sourceFilter = .all
+        }
+        switch targetSidebar {
+        case .systemCategory, .appMenuDomain:
+            categoryFilter = nil
+        case .all, .conflicts, .systemAll, .appMenusAll, .custom, nil:
+            break
+        }
+    }
 
     func requestSelectEntry(_ id: String?) {
         guard id != selectedEntryID else { return }
@@ -72,6 +116,7 @@ final class UIState {
         if hasUnsavedDetailEdits {
             pendingNavigation = .selectSidebar(item)
         } else {
+            sanitizeFilters(for: item)
             sidebar = item
         }
     }
@@ -86,8 +131,9 @@ final class UIState {
 
     private func applyNavigation(sidebar targetSidebar: SidebarItem?, entryID: String?, clearFilters: Bool) {
         if clearFilters {
-            searchText = ""
-            comboFilter = nil
+            clearAllFilters()
+        } else if let targetSidebar {
+            sanitizeFilters(for: targetSidebar)
         }
         if let targetSidebar {
             sidebar = targetSidebar
@@ -104,6 +150,7 @@ final class UIState {
         case .selectEntry(let id):
             selectedEntryID = id
         case .selectSidebar(let item):
+            sanitizeFilters(for: item)
             sidebar = item
         case .navigate(let targetSidebar, let entryID, let clearFilters):
             applyNavigation(sidebar: targetSidebar, entryID: entryID, clearFilters: clearFilters)
@@ -232,6 +279,15 @@ private struct ShortcutCommands: Commands {
                 ui.presentedSheet = .exportProfile
             }
             .keyboardShortcut("e", modifiers: [.command, .shift])
+        }
+        CommandGroup(after: .textEditing) {
+            Divider()
+            Button("Find Shortcuts…") {
+                ensureMainWindow()
+                ui.searchFocusNonce &+= 1
+            }
+            .keyboardShortcut("f", modifiers: [.command])
+            .disabled(ui.presentedSheet != nil)
         }
         CommandGroup(after: .toolbar) {
             Button("Reload Shortcuts") { Task { await store.reloadAll() } }

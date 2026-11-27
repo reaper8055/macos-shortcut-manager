@@ -60,10 +60,22 @@ struct ShortcutEntry: Identifiable, Hashable, Sendable {
 
     /// True if this entry matches the given search query and optional key-combination filter.
     func matches(query: String, comboFilter: KeyCombo? = nil, layout: KeyboardLayout) -> Bool {
+        matches(query: query, comboFilter: comboFilter, additionalSearchCategory: nil, layout: layout)
+    }
+
+    /// True if this entry matches the given search query, optional key-combination filter, and optional extra category label.
+    func matches(
+        query: String,
+        comboFilter: KeyCombo? = nil,
+        additionalSearchCategory: String? = nil,
+        layout: KeyboardLayout
+    ) -> Bool {
         if let comboFilter, combo != comboFilter { return false }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return true }
-        if title.localizedCaseInsensitiveContains(q) || category.localizedCaseInsensitiveContains(q) {
+        if title.localizedCaseInsensitiveContains(q)
+            || category.localizedCaseInsensitiveContains(q)
+            || (additionalSearchCategory?.localizedCaseInsensitiveContains(q) == true) {
             return true
         }
         guard let combo else { return false }
@@ -171,5 +183,99 @@ extension CustomHotkey {
             combo: combo,
             isEnabled: isEnabled
         )
+    }
+}
+
+/// Filter facet restricting entries by shortcut source.
+enum ShortcutSourceFilter: String, CaseIterable, Identifiable, Sendable {
+    case all
+    case system
+    case appMenu
+    case custom
+
+    var id: String { rawValue }
+
+    var displayLabel: String {
+        switch self {
+        case .all: "All Sources"
+        case .system: "System"
+        case .appMenu: "App Menus"
+        case .custom: "Custom Hotkeys"
+        }
+    }
+
+    var chipLabel: String {
+        switch self {
+        case .all: "Source"
+        case .system: "System"
+        case .appMenu: "App Menus"
+        case .custom: "Custom"
+        }
+    }
+
+    func matches(_ source: ShortcutSource) -> Bool {
+        switch (self, source) {
+        case (.all, _): true
+        case (.system, .system): true
+        case (.appMenu, .appMenu): true
+        case (.custom, .custom): true
+        default: false
+        }
+    }
+}
+
+/// Filter facet restricting entries by enabled state.
+enum ShortcutEnabledFilter: String, CaseIterable, Identifiable, Sendable {
+    case all
+    case enabled
+    case disabled
+
+    var id: String { rawValue }
+
+    var displayLabel: String {
+        switch self {
+        case .all: "All States"
+        case .enabled: "Enabled Only"
+        case .disabled: "Disabled Only"
+        }
+    }
+
+    var chipLabel: String {
+        switch self {
+        case .all: "State"
+        case .enabled: "Enabled"
+        case .disabled: "Disabled"
+        }
+    }
+
+    func matches(isEnabled: Bool) -> Bool {
+        switch self {
+        case .all: true
+        case .enabled: isEnabled
+        case .disabled: !isEnabled
+        }
+    }
+}
+
+/// Combined chained filter criteria applied with strict AND semantics.
+struct ShortcutFilterCriteria: Equatable, Hashable, Sendable {
+    var query: String = ""
+    var comboFilter: KeyCombo? = nil
+    var sourceFilter: ShortcutSourceFilter = .all
+    var categoryFilter: String? = nil
+    var enabledFilter: ShortcutEnabledFilter = .all
+    var modifiedOnly: Bool = false
+
+    var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var isEmpty: Bool {
+        trimmedQuery.isEmpty
+            && comboFilter == nil
+            && sourceFilter == .all
+            && (categoryFilter?.isEmpty ?? true)
+            && enabledFilter == .all
+            && !modifiedOnly
     }
 }

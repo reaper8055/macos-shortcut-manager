@@ -528,4 +528,77 @@ final class ShortcutManagerUITests: XCTestCase {
         detailCollapseButton.click()
         XCTAssertTrue(detailExpandButton.waitForExistence(timeout: 3))
     }
+
+    @MainActor
+    func testChainedFilterBarAndInlineSearch() throws {
+        let (_, window) = launchMainWindow()
+
+        // 1. Inline search field is visible (>= 180pt) and responds to ⌘F + Clear button
+        let searchField = window.searchFields.firstMatch
+        XCTAssertTrue(searchField.waitForExistence(timeout: 3))
+        XCTAssertGreaterThanOrEqual(searchField.frame.width, 180)
+
+        window.typeKey("f", modifierFlags: .command)
+        searchField.typeText("Lock Screen")
+        XCTAssertTrue(window.staticTexts["1 shortcut"].waitForExistence(timeout: 3))
+        XCTAssertTrue(window.staticTexts["Lock Screen"].exists)
+
+        let clearButton = window.buttons["Clear"]
+        clearButton.waitAndTap()
+        XCTAssertTrue(window.staticTexts["Lock Screen"].waitForExistence(timeout: 3))
+        XCTAssertTrue(clearButton.waitForNonExistence(timeout: 3))
+
+        // 2. Modified 1-click toggle pill filters down to customized / app-menu shortcuts and toggles off cleanly
+        let modifiedPill = window.buttons["Modified"]
+        modifiedPill.waitAndTap()
+        XCTAssertTrue(window.staticTexts["1 shortcut"].waitForExistence(timeout: 3))
+        XCTAssertTrue(window.staticTexts["Lock Screen"].exists)
+        XCTAssertTrue(clearButton.waitForExistence(timeout: 3))
+
+        modifiedPill.click()
+        XCTAssertTrue(clearButton.waitForNonExistence(timeout: 3))
+
+        // 3. Chain Source -> Category -> State facet menus and reset via Clear / Clear Filters
+        let sourcePill = window.menuButtons["filter.source"].exists
+            ? window.menuButtons["filter.source"]
+            : window.menuButtons["Source"]
+        sourcePill.waitAndTap()
+        window.menuItems["System"].waitAndTap()
+
+        let categoryPill = window.menuButtons["filter.category"].exists
+            ? window.menuButtons["filter.category"]
+            : window.menuButtons["Category"]
+        categoryPill.waitAndTap()
+        let missionControlItem = window.menuItems.matching(
+            NSPredicate(format: "title BEGINSWITH 'Mission Control'")
+        ).firstMatch
+        missionControlItem.waitAndTap()
+
+        let statePill = window.menuButtons["filter.state"].exists
+            ? window.menuButtons["filter.state"]
+            : window.menuButtons["State"]
+        statePill.waitAndTap()
+        window.menuItems["Disabled Only"].waitAndTap()
+
+        XCTAssertTrue(window.staticTexts["Switch to Desktop 1"].waitForExistence(timeout: 3))
+        XCTAssertFalse(window.staticTexts["Lock Screen"].exists)
+
+        // Chain with inline search to narrow to 1 shortcut, then reset via Row 1 Clear
+        searchField.clearAndType("Desktop 1")
+        XCTAssertTrue(window.staticTexts["1 shortcut"].waitForExistence(timeout: 3))
+        clearButton.waitAndTap()
+        XCTAssertTrue(window.staticTexts["Lock Screen"].waitForExistence(timeout: 3))
+        XCTAssertTrue(clearButton.waitForNonExistence(timeout: 3))
+
+        // 4. Combine State (Disabled Only) + Source (App Menus) -> 0 shortcuts -> Clear Filters
+        statePill.waitAndTap()
+        window.menuItems["Disabled Only"].waitAndTap()
+        sourcePill.waitAndTap()
+        window.menuItems["App Menus"].waitAndTap()
+        XCTAssertTrue(window.staticTexts["0 shortcuts"].waitForExistence(timeout: 3))
+        XCTAssertTrue(window.staticTexts["No Matching Shortcuts"].waitForExistence(timeout: 3))
+
+        window.buttons["Clear Filters"].waitAndTap()
+        XCTAssertTrue(window.staticTexts["Lock Screen"].waitForExistence(timeout: 3))
+    }
 }

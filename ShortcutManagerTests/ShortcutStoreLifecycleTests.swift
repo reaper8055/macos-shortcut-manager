@@ -641,4 +641,202 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
         XCTAssertTrue(store.backups.isEmpty, "refreshBackups() in defer must drop externally vanished backup")
         XCTAssertFalse(store.isBackupOperationInProgress)
     }
+
+    func testChainedFilterCriteriaActionKindSearchAndAvailableCategories() async throws {
+        let store = makeStore()
+        await store.reloadAll()
+
+        let sharedCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_G), modifiers: [.control, .option])
+        let shellCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_S), modifiers: [.control, .option])
+        let launchEnabled = CustomHotkey(
+            name: "Launch Finder",
+            combo: sharedCombo,
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder"),
+            isEnabled: true
+        )
+        let shellEnabled = CustomHotkey(
+            name: "Git Status Script",
+            combo: shellCombo,
+            action: HotkeyAction(kind: .shellScript, value: "git status"),
+            isEnabled: true
+        )
+        let shellDisabled = CustomHotkey(
+            name: "Nightly Cleanup",
+            combo: shellCombo,
+            action: HotkeyAction(kind: .shellScript, value: "echo clean"),
+            isEnabled: false
+        )
+        let appleEnabled = CustomHotkey(
+            name: "Dark Mode Toggle",
+            combo: sharedCombo,
+            action: HotkeyAction(kind: .appleScript, value: "beep"),
+            isEnabled: true
+        )
+        try store.addCustomHotkey(launchEnabled)
+        try store.addCustomHotkey(shellEnabled)
+        try store.addCustomHotkey(shellDisabled)
+        try store.addCustomHotkey(appleEnabled)
+
+        // Customize system #64 (Spotlight) so we have both customized and default system entries.
+        try store.setSystemShortcut(
+            id: 64,
+            combo: KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.option]),
+            enabled: true
+        )
+
+        // 1. displayCategory(for:)
+        let shellEntry = try XCTUnwrap(store.entry(id: ShortcutEntry.id(forCustom: shellEnabled.id)))
+        let sys64Entry = try XCTUnwrap(store.entry(id: ShortcutEntry.id(forSystem: 64)))
+        let lockEntry = try XCTUnwrap(store.entry(id: ShortcutEntry.id(forAppMenu: PreferenceDomains.global, title: "Lock Screen")))
+        XCTAssertEqual(store.displayCategory(for: shellEntry), HotkeyAction.Kind.shellScript.label)
+        XCTAssertEqual(store.displayCategory(for: sys64Entry), "Spotlight")
+        XCTAssertEqual(store.displayCategory(for: lockEntry), "All Applications")
+
+        // 2. Action-kind text search ("shell", "applescript", "launch app") + comboFilter respect
+        XCTAssertEqual(
+            Set(store.filteredEntries(scope: .all, criteria: ShortcutFilterCriteria(query: "shell")).map(\.id)),
+            [ShortcutEntry.id(forCustom: shellEnabled.id), ShortcutEntry.id(forCustom: shellDisabled.id)]
+        )
+        XCTAssertEqual(
+            store.filteredEntries(scope: .all, criteria: ShortcutFilterCriteria(query: "applescript")).map(\.id),
+            [ShortcutEntry.id(forCustom: appleEnabled.id)]
+        )
+        XCTAssertEqual(
+            store.filteredEntries(
+                scope: .all,
+                criteria: ShortcutFilterCriteria(query: "shell", comboFilter: sharedCombo)
+            ),
+            []
+        )
+
+        // 3. availableFilterCategories(for:sourceFilter:) sorted cleanly by name
+        let customCats = store.availableFilterCategories(for: .custom)
+        XCTAssertEqual(customCats.map(\.name), ["Launch App", "Run AppleScript", "Run Shell Script"])
+        XCTAssertEqual(customCats.map(\.count), [1, 1, 2])
+
+        let appMenuCats = store.availableFilterCategories(for: .all, sourceFilter: .appMenu)
+        XCTAssertEqual(appMenuCats.map(\.name), ["All Applications"])
+        XCTAssertEqual(appMenuCats.map(\.count), [1])
+
+        // 4. Strict AND chaining across all 6 facets
+        let allSixMatch = ShortcutFilterCriteria(
+            query: "script",
+            comboFilter: shellCombo,
+            sourceFilter: .custom,
+            categoryFilter: HotkeyAction.Kind.shellScript.label,
+            enabledFilter: .enabled,
+            modifiedOnly: true
+        )
+        XCTAssertEqual(
+            store.filteredEntries(scope: .all, criteria: allSixMatch).map(\.id),
+            [ShortcutEntry.id(forCustom: shellEnabled.id)]
+        )
+
+        var disabledOnly = allSixMatch
+        disabledOnly.query = "cleanup"
+        disabledOnly.enabledFilter = .disabled
+        XCTAssertEqual(
+            store.filteredEntries(scope: .all, criteria: disabledOnly).map(\.id),
+            [ShortcutEntry.id(forCustom: shellDisabled.id)]
+        )
+
+        var wrongSource = allSixMatch
+        wrongSource.sourceFilter = .system
+        XCTAssertTrue(store.filteredEntries(scope: .all, criteria: wrongSource).isEmpty)
+
+        // 5. modifiedOnly distinguishes customized system entries (#64 & #79 in seededBaseline) from non-customized defaults
+        let modifiedSystem = store.filteredEntries(
+            scope: .systemAll,
+            criteria: ShortcutFilterCriteria(modifiedOnly: true)
+        )
+        XCTAssertEqual(modifiedSystem.map(\.id), [ShortcutEntry.id(forSystem: 64), ShortcutEntry.id(forSystem: 79)])
+        try store.resetSystemShortcut(id: 79)
+        let afterResetModified = store.filteredEntries(
+            scope: .systemAll,
+            criteria: ShortcutFilterCriteria(modifiedOnly: true)
+        )
+        XCTAssertEqual(afterResetModified.map(\.id), [ShortcutEntry.id(forSystem: 64)])
+
+        // 6. filteredConflictGroups(criteria:) + availableFilterCategories(for: .conflicts)
+        // Both launchEnabled and appleEnabled share `sharedCombo` -> 1 conflict group
+        XCTAssertEqual(store.conflictGroups.count, 1)
+        XCTAssertEqual(
+            store.filteredConflictGroups(criteria: ShortcutFilterCriteria(query: "applescript")).count,
+            1
+        )
+        XCTAssertEqual(
+            store.filteredConflictGroups(criteria: ShortcutFilterCriteria(sourceFilter: .system)).count,
+            0
+        )
+        XCTAssertEqual(
+            store.filteredConflictGroups(criteria: ShortcutFilterCriteria(categoryFilter: "Launch App")).count,
+            1
+        )
+        XCTAssertEqual(
+            store.availableFilterCategories(for: .conflicts).map(\.name),
+            ["Launch App", "Run AppleScript"]
+        )
+    }
+
+    func testUIStateFilterSanitizationAndClearAllFilters() {
+        let ui = UIState()
+        let combo = KeyCombo(keyCode: UInt16(kVK_ANSI_K), modifiers: [.command])
+
+        ui.searchText = "spotlight"
+        ui.comboFilter = combo
+        ui.sourceFilter = .system
+        ui.categoryFilter = "Spotlight"
+        ui.enabledFilter = .enabled
+        ui.modifiedOnly = true
+        XCTAssertTrue(ui.hasActiveFilters)
+
+        // Switching to .conflicts keeps all facets including sourceFilter
+        ui.requestSelectSidebar(.conflicts)
+        XCTAssertEqual(ui.sidebar, .conflicts)
+        XCTAssertEqual(ui.sourceFilter, .system)
+        XCTAssertEqual(ui.categoryFilter, "Spotlight")
+
+        // Switching away from .all/.conflicts to .systemAll resets sourceFilter but preserves category, search, combo, enabled, modifiedOnly
+        ui.requestSelectSidebar(.systemAll)
+        XCTAssertEqual(ui.sourceFilter, .all)
+        XCTAssertEqual(ui.categoryFilter, "Spotlight")
+        XCTAssertEqual(ui.searchText, "spotlight")
+        XCTAssertEqual(ui.comboFilter, combo)
+        XCTAssertEqual(ui.enabledFilter, .enabled)
+        XCTAssertTrue(ui.modifiedOnly)
+
+        // Switching to .systemCategory resets categoryFilter while preserving search, combo, enabled, modifiedOnly
+        ui.requestSelectSidebar(.systemCategory("Mission Control"))
+        XCTAssertNil(ui.categoryFilter)
+        XCTAssertEqual(ui.searchText, "spotlight")
+        XCTAssertEqual(ui.comboFilter, combo)
+        XCTAssertEqual(ui.enabledFilter, .enabled)
+        XCTAssertTrue(ui.modifiedOnly)
+
+        // Switching to .appMenuDomain via dirty-draft discard sanitizes sourceFilter & categoryFilter
+        ui.sourceFilter = .custom
+        ui.categoryFilter = "All Applications"
+        ui.hasUnsavedDetailEdits = true
+        ui.requestSelectSidebar(.appMenuDomain(PreferenceDomains.global))
+        XCTAssertEqual(ui.sidebar, .systemCategory("Mission Control"))
+        ui.confirmDiscardPendingNavigation()
+        XCTAssertEqual(ui.sidebar, .appMenuDomain(PreferenceDomains.global))
+        XCTAssertEqual(ui.sourceFilter, .all)
+        XCTAssertNil(ui.categoryFilter)
+        XCTAssertEqual(ui.searchText, "spotlight")
+        XCTAssertEqual(ui.comboFilter, combo)
+        XCTAssertEqual(ui.enabledFilter, .enabled)
+        XCTAssertTrue(ui.modifiedOnly)
+
+        // clearAllFilters resets all 6 facets
+        ui.clearAllFilters()
+        XCTAssertFalse(ui.hasActiveFilters)
+        XCTAssertTrue(ui.filterCriteria.isEmpty)
+        XCTAssertEqual(ui.searchText, "")
+        XCTAssertNil(ui.comboFilter)
+        XCTAssertEqual(ui.sourceFilter, .all)
+        XCTAssertNil(ui.categoryFilter)
+        XCTAssertEqual(ui.enabledFilter, .all)
+        XCTAssertFalse(ui.modifiedOnly)
+    }
 }

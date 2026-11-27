@@ -1395,4 +1395,108 @@ final class UILayoutGeometryTests: XCTestCase {
             "MonospacedScriptEditor must expand vertically when user resizes the sheet taller"
         )
     }
+
+    // MARK: - UX3 Phase 2 Chained Filter Bar & Inline Search Geometry Tests
+
+    func testMainViewChainedFilterBarAtMinSizeHasNoClippingAndUnambiguousRecorder() async throws {
+        let tempDir = try TemporaryDirectory(prefix: "UILayoutPhase2FilterBar")
+        defer { tempDir.cleanup() }
+        let store = ShortcutStore.makeTestStore(
+            in: tempDir.url,
+            backend: InMemoryPreferencesBackend.seededBaseline(),
+            candidateDomains: { ["com.apple.Safari"] }
+        )
+        await store.reloadAll()
+
+        let longCategoryCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_R), modifiers: [.control, .option])
+        try store.addCustomHotkey(CustomHotkey(
+            name: "Morning Shortcut",
+            combo: longCategoryCombo,
+            action: HotkeyAction(kind: .runShortcut, value: "Morning Routine")
+        ))
+        try store.addCustomHotkey(CustomHotkey(
+            name: "Shell Action",
+            combo: nil,
+            action: HotkeyAction(kind: .shellScript, value: "echo hi")
+        ))
+
+        let ui = UIState()
+        ui.sourceFilter = .appMenu // "Source: App Menus" (widest source chip)
+        ui.categoryFilter = HotkeyAction.Kind.runShortcut.label // "Run Shortcut (Shortcuts app)" (long category name)
+        ui.enabledFilter = .disabled
+        ui.modifiedOnly = true
+        ui.searchText = "Shortcut"
+
+        let filterSession = RecorderSession()
+        let (window, _) = hostInWindow(
+            MainView(filterRecorderSession: filterSession)
+                .environment(store)
+                .environment(ui),
+            size: NSSize(width: 1080, height: 560)
+        )
+        defer { window.orderOut(nil) }
+
+        let contentRoot = try XCTUnwrap(window.contentView)
+
+        // 1. InlineSearchField (NSSearchField) is visible and >= 180pt wide at 1080x560
+        let searchField = try XCTUnwrap(
+            allSubviews(in: contentRoot)
+                .compactMap { $0 as? NSSearchField }
+                .first(where: { isEffectivelyVisible($0) }),
+            "Expected visible NSSearchField in MainView filter bar"
+        )
+        let searchFrame = searchField.convert(searchField.bounds, to: contentRoot)
+        XCTAssertGreaterThanOrEqual(searchFrame.width, 180, "InlineSearchField width must be >= 180pt, got \(searchFrame.width)")
+
+        // 2. Determine content pane frame inside NavigationSplitView (just below/around searchField)
+        let splitView = try XCTUnwrap(allSubviews(in: contentRoot).compactMap { $0 as? NSSplitView }.first)
+        XCTAssertGreaterThanOrEqual(splitView.arrangedSubviews.count, 3)
+        let contentPaneView = splitView.arrangedSubviews[1]
+        let contentPaneFrame = contentPaneView.convert(contentPaneView.bounds, to: contentRoot)
+        XCTAssertGreaterThanOrEqual(contentPaneFrame.width, 515)
+
+        // 3. Filter by key recorder button stays unambiguous (>= 150pt) and stationary on recording start
+        let recorderFrameBefore = try recorderButtonFrame(in: contentRoot)
+        XCTAssertGreaterThanOrEqual(recorderFrameBefore.width, 150)
+        XCTAssertGreaterThanOrEqual(recorderFrameBefore.height, 22)
+        XCTAssertLessThanOrEqual(recorderFrameBefore.maxX, contentPaneFrame.maxX)
+
+        filterSession.start(store: store, interpreter: KeyEventInterpreter(requireModifier: false)) { _ in }
+        pumpRunLoop()
+        let recorderFrameDuring = try recorderButtonFrame(in: contentRoot)
+        XCTAssertEqual(recorderFrameDuring.minX, recorderFrameBefore.minX, accuracy: 0.5)
+        XCTAssertEqual(recorderFrameDuring.minY, recorderFrameBefore.minY, accuracy: 0.5)
+        filterSession.stop(store: store)
+        pumpRunLoop()
+
+        // 4. All filter bar controls (search, recorder, Clear, and Row 2 facet pills) stay inside content pane bounds
+        //    and every filter pill stays strictly < 150pt wide so recorderButtonFrame remains unambiguous.
+        let menuButtonFrames = allSubviews(in: contentRoot)
+            .compactMap { $0 as? NSPopUpButton }
+            .filter { $0.pullsDown && isEffectivelyVisible($0) }
+            .map { $0.convert($0.bounds, to: contentRoot) }
+        let filterControlButtons = (buttonBoundsFrames(in: contentRoot) + menuButtonFrames).filter { frame in
+            frame.minX >= contentPaneFrame.minX - 1
+                && frame.maxX <= contentPaneFrame.maxX + 1
+                && frame.minY >= searchFrame.minY - 6
+                && frame.maxY <= searchFrame.maxY + 46
+        }
+        XCTAssertGreaterThanOrEqual(filterControlButtons.count, 6, "Expected recorder, Clear, and 4 facet pills inside filter bar")
+        for frame in filterControlButtons {
+            XCTAssertGreaterThanOrEqual(frame.minX, contentPaneFrame.minX)
+            XCTAssertLessThanOrEqual(frame.maxX, contentPaneFrame.maxX, "Filter control overflowed content pane: \(frame) > \(contentPaneFrame.maxX)")
+        }
+
+        // Row 2 pills sit below Row 1 (searchField.maxY) and each must be < 150pt wide.
+        let row2Pills = filterControlButtons.filter { $0.minY >= searchFrame.maxY - 2 }
+        XCTAssertEqual(row2Pills.count, 4, "Expected Source, Category, State, and Modified pills on Row 2")
+        for pillFrame in row2Pills {
+            XCTAssertLessThan(pillFrame.width, 150, "Filter pill width (\(pillFrame.width)) must remain < 150pt")
+        }
+        XCTAssertEqual(menuButtonFrames.count, 3, "Expected Source, Category, and State pull-down menu pills")
+        XCTAssertLessThan(menuButtonFrames.min(by: { $0.minX < $1.minX })?.width ?? 999, 140, "Source pill width must remain < 140pt")
+        for menuFrame in menuButtonFrames {
+            XCTAssertLessThanOrEqual(menuFrame.width, 145, "Menu pill width (\(menuFrame.width)) must remain <= 145pt")
+        }
+    }
 }

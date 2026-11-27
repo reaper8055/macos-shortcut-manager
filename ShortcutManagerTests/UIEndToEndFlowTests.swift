@@ -1465,4 +1465,103 @@ final class UIEndToEndFlowTests: XCTestCase {
         assertAllPickersValid(in: expandedSheetWindow.contentView, since: start)
         expandedSheetWindow.orderOut(nil)
     }
+
+    func testFlow19_ChainedFilterBarInlineSearchFocusAndDirtyDraftAcrossFacets() async throws {
+        let start = Date()
+        let store = makeStore()
+        await store.reloadAll()
+
+        let shellCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_G), modifiers: [.control, .option])
+        let enabledShell = CustomHotkey(
+            name: "Deploy Script",
+            combo: shellCombo,
+            action: HotkeyAction(kind: .shellScript, value: "echo deploy"),
+            isEnabled: true
+        )
+        let disabledLaunch = CustomHotkey(
+            name: "Disabled Finder",
+            combo: shellCombo,
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder"),
+            isEnabled: false
+        )
+        try store.addCustomHotkey(enabledShell)
+        try store.addCustomHotkey(disabledLaunch)
+        try store.setSystemShortcut(
+            id: 79,
+            combo: KeyCombo(keyCode: UInt16(kVK_LeftArrow), modifiers: [.control, .option]),
+            enabled: true
+        )
+
+        let ui = UIState()
+        let (window, _) = hostInWindow(
+            MainView()
+                .environment(store)
+                .environment(ui)
+        )
+        defer { window.orderOut(nil) }
+
+        let baselineCount = store.allEntries.count
+        XCTAssertEqual(entriesTableView(in: window.contentView)?.numberOfRows, baselineCount)
+
+        // 1. InlineSearchField focusNonce brings first responder to NSSearchField and syncs text
+        let searchField = try XCTUnwrap(
+            allSubviews(in: window.contentView).compactMap { $0 as? NSSearchField }.first
+        )
+        ui.searchFocusNonce &+= 1
+        pumpRunLoop()
+        XCTAssertTrue(
+            window.firstResponder === searchField || (window.firstResponder as? NSTextView)?.delegate as AnyObject? === searchField,
+            "Incrementing searchFocusNonce must focus InlineSearchField"
+        )
+
+        // 2. Chained facets update MainView table rows cleanly
+        ui.sourceFilter = .custom
+        pumpRunLoop()
+        XCTAssertEqual(entriesTableView(in: window.contentView)?.numberOfRows, 2)
+
+        ui.categoryFilter = HotkeyAction.Kind.shellScript.label
+        pumpRunLoop()
+        XCTAssertEqual(entriesTableView(in: window.contentView)?.numberOfRows, 1)
+
+        ui.enabledFilter = .disabled
+        pumpRunLoop()
+        XCTAssertNil(entriesTableView(in: window.contentView), "0 matching shortcuts should render ContentUnavailableView")
+
+        // Clear restores all entries and clears NSSearchField.stringValue
+        ui.searchText = "Deploy"
+        pumpRunLoop()
+        XCTAssertEqual(searchField.stringValue, "Deploy")
+        ui.clearAllFilters()
+        pumpRunLoop()
+        XCTAssertEqual(searchField.stringValue, "")
+        XCTAssertEqual(entriesTableView(in: window.contentView)?.numberOfRows, baselineCount)
+
+        // 3. Dirty draft survives hiding via new facet filters when selected entry still exists
+        let shellID = ShortcutEntry.id(forCustom: enabledShell.id)
+        ui.selectedEntryID = shellID
+        pumpRunLoop()
+        ui.hasUnsavedDetailEdits = true
+        ui.modifiedOnly = true
+        ui.sourceFilter = .appMenu
+        pumpRunLoop()
+        XCTAssertEqual(ui.selectedEntryID, shellID)
+        XCTAssertTrue(ui.hasUnsavedDetailEdits)
+
+        // 4. Sidebar switch to .systemCategory resets sourceFilter & categoryFilter while keeping enabledFilter/modifiedOnly
+        ui.hasUnsavedDetailEdits = false
+        ui.clearAllFilters()
+        ui.sourceFilter = .custom
+        ui.categoryFilter = HotkeyAction.Kind.shellScript.label
+        ui.enabledFilter = .enabled
+        ui.modifiedOnly = true
+        ui.requestSelectSidebar(.systemCategory("Mission Control"))
+        pumpRunLoop()
+        XCTAssertEqual(ui.sourceFilter, .all)
+        XCTAssertNil(ui.categoryFilter)
+        XCTAssertEqual(ui.enabledFilter, .enabled)
+        XCTAssertTrue(ui.modifiedOnly)
+        XCTAssertEqual(entriesTableView(in: window.contentView)?.numberOfRows, 1)
+
+        assertAllPickersValid(in: window.contentView, since: start)
+    }
 }

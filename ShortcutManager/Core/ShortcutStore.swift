@@ -150,6 +150,98 @@ final class ShortcutStore {
         case custom
     }
 
+    /// Display category shown in tables and category filter menus (action kind label for custom hotkeys).
+    func displayCategory(for entry: ShortcutEntry) -> String {
+        if case .custom(let id) = entry.source, let hotkey = customHotkey(id: id) {
+            return hotkey.action.kind.label
+        }
+        return entry.category
+    }
+
+    private func baseEntries(for scope: EntryScope) -> [ShortcutEntry] {
+        switch scope {
+        case .all:
+            allEntries
+        case .conflicts:
+            allEntries.filter { conflictingIDs.contains($0.id) }
+        case .systemAll:
+            systemEntries
+        case .systemCategory(let category):
+            systemEntries.filter { $0.category == category }
+        case .appMenusAll:
+            appMenuEntries
+        case .appMenuDomain(let domain):
+            appMenuEntries.filter {
+                if case .appMenu(let d, _) = $0.source { return d == domain }
+                return false
+            }
+        case .custom:
+            customEntries
+        }
+    }
+
+    func baseEntriesCount(for scope: EntryScope) -> Int {
+        baseEntries(for: scope).count
+    }
+
+    /// Available category / action-kind filter values and counts for `scope` narrowed by `sourceFilter`.
+    func availableFilterCategories(
+        for scope: EntryScope,
+        sourceFilter: ShortcutSourceFilter = .all
+    ) -> [(name: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for entry in baseEntries(for: scope) where sourceFilter.matches(entry.source) {
+            counts[displayCategory(for: entry), default: 0] += 1
+        }
+        return counts
+            .map { (name: $0.key, count: $0.value) }
+            .sorted {
+                let cmp = $0.name.localizedCaseInsensitiveCompare($1.name)
+                if cmp == .orderedSame {
+                    return $0.name < $1.name
+                }
+                return cmp == .orderedAscending
+            }
+    }
+
+    private func entryMatchesCriteria(
+        _ entry: ShortcutEntry,
+        criteria: ShortcutFilterCriteria,
+        layout: KeyboardLayout
+    ) -> Bool {
+        guard criteria.sourceFilter.matches(entry.source) else { return false }
+        if let categoryFilter = criteria.categoryFilter, !categoryFilter.isEmpty {
+            guard displayCategory(for: entry) == categoryFilter else { return false }
+        }
+        guard criteria.enabledFilter.matches(isEnabled: entry.isEnabled) else { return false }
+        if criteria.modifiedOnly && !entry.isCustomized { return false }
+
+        let trimmedQuery = criteria.trimmedQuery
+        let additionalCategory: String? = if case .custom = entry.source {
+            displayCategory(for: entry)
+        } else {
+            nil
+        }
+        return entry.matches(
+            query: trimmedQuery,
+            comboFilter: criteria.comboFilter,
+            additionalSearchCategory: additionalCategory,
+            layout: layout
+        )
+    }
+
+    func filteredEntries(
+        scope: EntryScope = .all,
+        criteria: ShortcutFilterCriteria,
+        layout: KeyboardLayout = .shared
+    ) -> [ShortcutEntry] {
+        let base = baseEntries(for: scope)
+        if criteria.isEmpty {
+            return base
+        }
+        return base.filter { entryMatchesCriteria($0, criteria: criteria, layout: layout) }
+    }
+
     func filteredEntries(
         scope: EntryScope = .all,
         query: String = "",
@@ -157,36 +249,24 @@ final class ShortcutStore {
         enabledOnly: Bool = false,
         layout: KeyboardLayout = .shared
     ) -> [ShortcutEntry] {
-        let base: [ShortcutEntry]
-        switch scope {
-        case .all:
-            base = allEntries
-        case .conflicts:
-            base = allEntries.filter { conflictingIDs.contains($0.id) }
-        case .systemAll:
-            base = systemEntries
-        case .systemCategory(let category):
-            base = systemEntries.filter { $0.category == category }
-        case .appMenusAll:
-            base = appMenuEntries
-        case .appMenuDomain(let domain):
-            base = appMenuEntries.filter {
-                if case .appMenu(let d, _) = $0.source { return d == domain }
-                return false
-            }
-        case .custom:
-            base = customEntries
-        }
+        filteredEntries(
+            scope: scope,
+            criteria: ShortcutFilterCriteria(
+                query: query,
+                comboFilter: comboFilter,
+                enabledFilter: enabledOnly ? .enabled : .all
+            ),
+            layout: layout
+        )
+    }
 
-        let trimmedQuery = query.trimmingCharacters(in: .whitespaces)
-        let hasQuery = !trimmedQuery.isEmpty
-        if !hasQuery && comboFilter == nil && !enabledOnly {
-            return base
-        }
-
-        return base.filter { entry in
-            if enabledOnly && !entry.isEnabled { return false }
-            return entry.matches(query: trimmedQuery, comboFilter: comboFilter, layout: layout)
+    func filteredConflictGroups(
+        criteria: ShortcutFilterCriteria,
+        layout: KeyboardLayout = .shared
+    ) -> [ConflictGroup] {
+        guard !criteria.isEmpty else { return conflictGroups }
+        return conflictGroups.filter { group in
+            group.entries.contains { entryMatchesCriteria($0, criteria: criteria, layout: layout) }
         }
     }
 
@@ -195,11 +275,10 @@ final class ShortcutStore {
         comboFilter: KeyCombo? = nil,
         layout: KeyboardLayout = .shared
     ) -> [ConflictGroup] {
-        let trimmedQuery = query.trimmingCharacters(in: .whitespaces)
-        guard !trimmedQuery.isEmpty || comboFilter != nil else { return conflictGroups }
-        return conflictGroups.filter { group in
-            group.entries.contains { $0.matches(query: trimmedQuery, comboFilter: comboFilter, layout: layout) }
-        }
+        filteredConflictGroups(
+            criteria: ShortcutFilterCriteria(query: query, comboFilter: comboFilter),
+            layout: layout
+        )
     }
 
     func conflicts(for combo: KeyCombo, scope: String?, excluding id: String?) -> [ShortcutEntry] {

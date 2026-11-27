@@ -209,4 +209,86 @@ final class ShortcutEntryTests: XCTestCase {
         XCTAssertTrue(f1Entry.matches(query: "🌐\u{FE0F}F1", layout: .usANSI))
         XCTAssertFalse(unassigned.matches(query: "⌘⎋", layout: .usANSI))
     }
+
+    func testFilterCriteriaIsEmptyAndFacetLabels() {
+        var criteria = ShortcutFilterCriteria()
+        XCTAssertTrue(criteria.isEmpty)
+
+        criteria.query = "   \n\t  "
+        XCTAssertTrue(criteria.isEmpty)
+
+        criteria.query = "spotlight"
+        XCTAssertFalse(criteria.isEmpty)
+        criteria.query = ""
+
+        criteria.comboFilter = KeyCombo(keyCode: UInt16(kVK_Space), modifiers: [.command])
+        XCTAssertFalse(criteria.isEmpty)
+        criteria.comboFilter = nil
+
+        criteria.sourceFilter = .system
+        XCTAssertFalse(criteria.isEmpty)
+        criteria.sourceFilter = .all
+
+        criteria.categoryFilter = "Mission Control"
+        XCTAssertFalse(criteria.isEmpty)
+        criteria.categoryFilter = nil
+
+        criteria.enabledFilter = .disabled
+        XCTAssertFalse(criteria.isEmpty)
+        criteria.enabledFilter = .all
+
+        criteria.modifiedOnly = true
+        XCTAssertFalse(criteria.isEmpty)
+        criteria.modifiedOnly = false
+        XCTAssertTrue(criteria.isEmpty)
+
+        XCTAssertEqual(ShortcutSourceFilter.all.displayLabel, "All Sources")
+        XCTAssertEqual(ShortcutSourceFilter.system.displayLabel, "System")
+        XCTAssertEqual(ShortcutSourceFilter.appMenu.displayLabel, "App Menus")
+        XCTAssertEqual(ShortcutSourceFilter.custom.displayLabel, "Custom Hotkeys")
+
+        XCTAssertEqual(ShortcutSourceFilter.all.chipLabel, "Source")
+        XCTAssertEqual(ShortcutSourceFilter.system.chipLabel, "System")
+        XCTAssertEqual(ShortcutSourceFilter.appMenu.chipLabel, "App Menus")
+        XCTAssertEqual(ShortcutSourceFilter.custom.chipLabel, "Custom")
+
+        XCTAssertEqual(ShortcutEnabledFilter.all.displayLabel, "All States")
+        XCTAssertEqual(ShortcutEnabledFilter.enabled.displayLabel, "Enabled Only")
+        XCTAssertEqual(ShortcutEnabledFilter.disabled.displayLabel, "Disabled Only")
+
+        XCTAssertEqual(ShortcutEnabledFilter.all.chipLabel, "State")
+        XCTAssertEqual(ShortcutEnabledFilter.enabled.chipLabel, "Enabled")
+        XCTAssertEqual(ShortcutEnabledFilter.disabled.chipLabel, "Disabled")
+    }
+
+    func testAdditionalSearchCategoryRespectsComboFilter() {
+        let combo = KeyCombo(keyCode: UInt16(kVK_ANSI_G), modifiers: [.control, .option])
+        let otherCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_H), modifiers: [.control, .option])
+        let entry = ShortcutEntry(
+            source: .custom(UUID()),
+            title: "Build Runner",
+            category: "Custom Hotkeys",
+            combo: combo,
+            isEnabled: true
+        )
+
+        XCTAssertTrue(entry.matches(
+            query: "shell",
+            comboFilter: nil,
+            additionalSearchCategory: "Run Shell Script",
+            layout: .usANSI
+        ))
+        XCTAssertTrue(entry.matches(
+            query: "shell",
+            comboFilter: combo,
+            additionalSearchCategory: "Run Shell Script",
+            layout: .usANSI
+        ))
+        XCTAssertFalse(entry.matches(
+            query: "shell",
+            comboFilter: otherCombo,
+            additionalSearchCategory: "Run Shell Script",
+            layout: .usANSI
+        ))
+    }
 }
