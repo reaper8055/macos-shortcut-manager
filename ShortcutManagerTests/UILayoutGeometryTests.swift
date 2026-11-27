@@ -937,4 +937,462 @@ final class UILayoutGeometryTests: XCTestCase {
             XCTAssertLessThanOrEqual(frame.maxX, 660)
         }
     }
+
+    // MARK: - UX3 Phase 1 Form Inputs, Calm Blank Sheet & Resizable Script Sheet Tests
+
+    private func accessibilityTextValues(in window: NSWindow) -> [(text: String, frame: NSRect)] {
+        let markerTitle = window.title.isEmpty ? "TestAXWindow-\(UUID().uuidString)" : window.title
+        if window.title.isEmpty {
+            window.title = markerTitle
+        }
+
+        let appAX = AXUIElementCreateApplication(getpid())
+        var windowsRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appAX, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+              let axWindows = windowsRef as? [AXUIElement] else {
+            return []
+        }
+
+        let targetAXWindow = axWindows.first { axWin in
+            var titleRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(axWin, kAXTitleAttribute as CFString, &titleRef) == .success else { return false }
+            return (titleRef as? String) == markerTitle
+        }
+        guard let targetAXWindow else { return [] }
+
+        let screenMaxY = NSScreen.screens.map(\.frame.maxY).max() ?? NSScreen.main?.frame.maxY ?? 0
+        var results: [(String, NSRect)] = []
+
+        func axFrame(of el: AXUIElement) -> NSRect {
+            var posRef: CFTypeRef?
+            var sizeRef: CFTypeRef?
+            var pos = CGPoint.zero
+            var size = CGSize.zero
+            if AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &posRef) == .success,
+               let posVal = posRef,
+               CFGetTypeID(posVal) == AXValueGetTypeID() {
+                AXValueGetValue(posVal as! AXValue, .cgPoint, &pos)
+            }
+            if AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &sizeRef) == .success,
+               let sizeVal = sizeRef,
+               CFGetTypeID(sizeVal) == AXValueGetTypeID() {
+                AXValueGetValue(sizeVal as! AXValue, .cgSize, &size)
+            }
+            // Convert Quartz top-left screen coordinates to AppKit bottom-left screen coordinates.
+            let cocoaY = screenMaxY - pos.y - size.height
+            return NSRect(x: pos.x, y: cocoaY, width: size.width, height: size.height)
+        }
+
+        func walk(_ el: AXUIElement) {
+            let frame = axFrame(of: el)
+            for attr in [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute] {
+                var valRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(el, attr as CFString, &valRef) == .success,
+                   let text = valRef as? String,
+                   !text.isEmpty {
+                    results.append((text, frame))
+                }
+            }
+            var childrenRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+               let children = childrenRef as? [AXUIElement] {
+                for child in children {
+                    walk(child)
+                }
+            }
+        }
+
+        walk(targetAXWindow)
+        return results
+    }
+
+    private func horizontalDividerFrames(in root: NSView?) -> [NSRect] {
+        guard let root else { return [] }
+        return allSubviews(in: root)
+            .filter { view in
+                guard isEffectivelyVisible(view) else { return false }
+                if let box = view as? NSBox, box.boxType == .separator {
+                    return box.frame.width >= 100 && box.frame.height <= 4
+                }
+                return view.frame.width >= 120 && view.frame.height > 0 && view.frame.height <= 2.5
+            }
+            .map { $0.convert($0.bounds, to: root) }
+    }
+
+    func testURLOrPathAndMenuTitleInputsAreFullWidth() async throws {
+        let tempDir = try TemporaryDirectory(prefix: "UILayoutFullWidthInputs")
+        defer { tempDir.cleanup() }
+        let store = ShortcutStore.makeTestStore(in: tempDir.url, backend: InMemoryPreferencesBackend.seededBaseline())
+        await store.reloadAll()
+
+        // 1. CustomHotkeyFormFields (.openURL) Name & URL or Path text fields >= 200pt
+        let urlHotkey = CustomHotkey(
+            name: "Docs",
+            combo: nil,
+            action: HotkeyAction(kind: .openURL, value: "https://example.com/some/very/long/path")
+        )
+        let (urlWindow, _) = hostInWindow(
+            CustomHotkeyFormFields(
+                hotkey: .constant(urlHotkey),
+                excludingEntryID: nil,
+                shortcutsList: []
+            )
+            .environment(store),
+            size: NSSize(width: 520, height: 420),
+            sizingOptions: []
+        )
+        defer { urlWindow.orderOut(nil) }
+
+        let editableCustomFields = allSubviews(in: urlWindow.contentView)
+            .compactMap { $0 as? NSTextField }
+            .filter { $0.isEditable && isEffectivelyVisible($0) }
+        XCTAssertGreaterThanOrEqual(editableCustomFields.count, 2, "Expected Name and URL or Path NSTextFields")
+        let urlField = try XCTUnwrap(
+            editableCustomFields.first(where: { $0.stringValue == urlHotkey.action.value }),
+            "Expected URL or Path NSTextField"
+        )
+        let urlFrame = urlField.convert(urlField.bounds, to: urlWindow.contentView)
+        XCTAssertGreaterThanOrEqual(urlFrame.width, 200, "URL or Path text field must be full-width (>= 200pt), got \(urlFrame.width)")
+
+        // 2. AppMenuShortcutFormFields Menu Title text field >= 200pt even at 480pt sheet min width
+        let (menuWindow, _) = hostInWindow(
+            AppMenuShortcutFormFields(
+                domain: .constant(PreferenceDomains.global),
+                menuTitle: .constant("Export as PDF…"),
+                useFullPath: .constant(false),
+                combo: .constant(nil),
+                excludingEntryID: nil,
+                onPickFromRunningApp: {}
+            )
+            .environment(store),
+            size: NSSize(width: 480, height: 360),
+            sizingOptions: []
+        )
+        defer { menuWindow.orderOut(nil) }
+
+        let menuFields = allSubviews(in: menuWindow.contentView)
+            .compactMap { $0 as? NSTextField }
+            .filter { $0.isEditable && isEffectivelyVisible($0) }
+        let menuTitleField = try XCTUnwrap(
+            menuFields.first(where: { $0.stringValue == "Export as PDF…" }),
+            "Expected Menu Title NSTextField"
+        )
+        let menuTitleFrame = menuTitleField.convert(menuTitleField.bounds, to: menuWindow.contentView)
+        XCTAssertGreaterThanOrEqual(menuTitleFrame.width, 200, "Menu Title text field must be full-width (>= 200pt), got \(menuTitleFrame.width)")
+    }
+
+    @MainActor
+    @Observable
+    fileprivate final class DraftHotkeyTestModel {
+        var hotkey = CustomHotkey(
+            name: "Test",
+            combo: nil,
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")
+        )
+    }
+
+    private struct DraftHotkeyTestView: View {
+        @Bindable var model: DraftHotkeyTestModel
+        let store: ShortcutStore
+        let session: RecorderSession
+        var isCreationMode: Bool
+
+        var body: some View {
+            CustomHotkeyFormFields(
+                hotkey: $model.hotkey,
+                excludingEntryID: nil,
+                shortcutsList: [],
+                isCreationMode: isCreationMode,
+                recorderSession: session
+            )
+            .environment(store)
+        }
+    }
+
+    func testCalmBlankCreationSheetNoWarningDividerAndRecorderStabilityOnClear() async throws {
+        let tempDir = try TemporaryDirectory(prefix: "UILayoutCalmAndClear")
+        defer { tempDir.cleanup() }
+        let store = ShortcutStore.makeTestStore(in: tempDir.url, backend: InMemoryPreferencesBackend.seededBaseline())
+        await store.reloadAll()
+
+        // 1. Calm blank NewCustomHotkeySheet initial state shows no empty-combo orange warning
+        let (blankWindow, _) = hostInWindow(
+            NewCustomHotkeySheet()
+                .environment(store)
+                .environment(UIState()),
+            size: NSSize(width: 560, height: 420),
+            styleMask: [.titled, .closable],
+            sizingOptions: []
+        )
+        defer { blankWindow.orderOut(nil) }
+
+        let blankTexts = accessibilityTextValues(in: blankWindow).map(\.text)
+        XCTAssertTrue(
+            blankTexts.contains(where: { $0.contains("Key Combination") }),
+            "Expected AX tree to inspect blank NewCustomHotkeySheet labels; saw \(blankTexts)"
+        )
+        XCTAssertFalse(
+            blankTexts.contains(where: { $0.contains("Key Combination is empty") || $0.contains("won't trigger globally") }),
+            "Blank NewCustomHotkeySheet must not show empty-combo warning on initial open; saw \(blankTexts)"
+        )
+
+        // 2. Key Combination row has NO divider between recorder and warning, and recorderButtonFrame stays pinned when combo is set -> cleared
+        let model = DraftHotkeyTestModel()
+        let session = RecorderSession()
+
+        let (formWindow, _) = hostInWindow(
+            DraftHotkeyTestView(model: model, store: store, session: session, isCreationMode: true),
+            size: NSSize(width: 520, height: 420),
+            sizingOptions: []
+        )
+        defer { formWindow.orderOut(nil) }
+
+        let initialRecorderFrame = try recorderButtonFrame(in: formWindow.contentView)
+
+        // Set combo -> clear button appears at leading edge, recorder button stays pinned (minX/minY within 0.5pt)
+        let testCombo = KeyCombo(keyCode: UInt16(kVK_ANSI_K), modifiers: [.control, .option])
+        model.hotkey.combo = testCombo
+        pumpRunLoop()
+        let withComboRecorderFrame = try recorderButtonFrame(in: formWindow.contentView)
+        XCTAssertEqual(withComboRecorderFrame.minX, initialRecorderFrame.minX, accuracy: 0.5)
+        XCTAssertEqual(withComboRecorderFrame.minY, initialRecorderFrame.minY, accuracy: 0.5)
+        XCTAssertEqual(withComboRecorderFrame.width, initialRecorderFrame.width, accuracy: 0.5)
+
+        // Clear combo back to nil -> clear button disappears AND empty-combo warning appears below in the same row
+        model.hotkey.combo = nil
+        pumpRunLoop()
+        let clearedRecorderFrame = try recorderButtonFrame(in: formWindow.contentView)
+        XCTAssertEqual(clearedRecorderFrame.minX, initialRecorderFrame.minX, accuracy: 0.5)
+        XCTAssertEqual(clearedRecorderFrame.minY, initialRecorderFrame.minY, accuracy: 0.5)
+        XCTAssertEqual(clearedRecorderFrame.width, initialRecorderFrame.width, accuracy: 0.5)
+
+        // Verify empty-combo warning appeared after clearing and has NO divider separating it from Key Combination control
+        let clearedTexts = accessibilityTextValues(in: formWindow)
+        let emptyComboMatch = try XCTUnwrap(
+            clearedTexts.first(where: { $0.text.contains("Key Combination is empty") }),
+            "Expected empty-combo warning after clearing shortcut in creation form; saw \(clearedTexts.map(\.text))"
+        )
+        let contentView = try XCTUnwrap(formWindow.contentView)
+        let emptyWarningInContent = contentView.convert(formWindow.convertFromScreen(emptyComboMatch.frame), from: nil)
+        let emptyDividersBetween = horizontalDividerFrames(in: contentView).filter { div in
+            div.midY > clearedRecorderFrame.maxY && div.midY < emptyWarningInContent.minY
+        }
+        XCTAssertTrue(
+            emptyDividersBetween.isEmpty,
+            "Expected zero divider lines between Key Combination control and empty-combo warning, found \(emptyDividersBetween)"
+        )
+
+        // Trigger validation warning inside Key Combination row and verify NO divider sits between recorder and warning
+        let strictInterpreter = KeyEventInterpreter(requireModifier: true, allowFunctionModifier: false)
+        session.start(store: store, interpreter: strictInterpreter) { _ in }
+        _ = session.handleKeyInput(
+            KeyEventInput(keyCode: UInt16(kVK_ANSI_A), modifiers: []),
+            store: store,
+            interpreter: strictInterpreter,
+            beep: {},
+            onCommit: { _ in }
+        )
+        pumpRunLoop()
+        defer { session.stop(store: store) }
+
+        let validationTexts = accessibilityTextValues(in: formWindow)
+        let validationMatch = try XCTUnwrap(
+            validationTexts.first(where: { $0.text.contains("Include at least") }),
+            "Expected validation warning in Key Combination row"
+        )
+        let windowWarningFrame = formWindow.convertFromScreen(validationMatch.frame)
+        let warningInContent = contentView.convert(windowWarningFrame, from: nil)
+        let dividersBetween = horizontalDividerFrames(in: contentView).filter { div in
+            div.midY > clearedRecorderFrame.maxY && div.midY < warningInContent.minY
+        }
+        XCTAssertTrue(
+            dividersBetween.isEmpty,
+            "Expected zero divider lines between Key Combination control and its attached warning, found \(dividersBetween)"
+        )
+    }
+
+    @MainActor
+    @Observable
+    fileprivate final class ConfiguratorTestModeModel {
+        var mode = "compact"
+        var minSize: NSSize {
+            switch mode {
+            case "script": NSSize(width: 600, height: 580)
+            case "expanded": NSSize(width: 640, height: 560)
+            default: NSSize(width: 520, height: 380)
+            }
+        }
+        var idealSize: NSSize {
+            switch mode {
+            case "script": NSSize(width: 660, height: 620)
+            case "expanded": NSSize(width: 740, height: 660)
+            default: NSSize(width: 560, height: 420)
+            }
+        }
+    }
+
+    private struct ConfiguratorTestView: View {
+        let model: ConfiguratorTestModeModel
+        var body: some View {
+            Color.clear
+                .frame(minWidth: model.minSize.width, idealWidth: model.idealSize.width, maxWidth: .infinity,
+                       minHeight: model.minSize.height, idealHeight: model.idealSize.height, maxHeight: .infinity)
+                .background(SheetWindowConfigurator(minSize: model.minSize, idealSize: model.idealSize, layoutKey: model.mode))
+        }
+    }
+
+    func testNewCustomHotkeySheetResizabilityAutoExpandAndExpandedEditor() async throws {
+        let tempDir = try TemporaryDirectory(prefix: "UILayoutResizableScriptSheet")
+        defer { tempDir.cleanup() }
+        let store = ShortcutStore.makeTestStore(in: tempDir.url, backend: InMemoryPreferencesBackend.seededBaseline())
+        await store.reloadAll()
+
+        // 1. Compact NewCustomHotkeySheet and NewAppMenuShortcutSheet gain .resizable on their NSWindow
+        let (compactWindow, _) = hostInWindow(
+            NewCustomHotkeySheet()
+                .environment(store)
+                .environment(UIState()),
+            size: NSSize(width: 560, height: 420),
+            styleMask: [.titled, .closable],
+            sizingOptions: []
+        )
+        defer { compactWindow.orderOut(nil) }
+        XCTAssertTrue(compactWindow.styleMask.contains(.resizable), "NewCustomHotkeySheet window must become .resizable")
+
+        let (menuSheetWindow, _) = hostInWindow(
+            NewAppMenuShortcutSheet(initialDomain: nil)
+                .environment(store)
+                .environment(UIState()),
+            size: NSSize(width: 540, height: 420),
+            styleMask: [.titled, .closable],
+            sizingOptions: []
+        )
+        defer { menuSheetWindow.orderOut(nil) }
+        XCTAssertTrue(menuSheetWindow.styleMask.contains(.resizable), "NewAppMenuShortcutSheet window must become .resizable")
+
+        // 2. NewCustomHotkeySheet with .shellScript and .appleScript auto-expands height >= 560 with MonospacedScriptEditor visible & unclipped
+        for kind in [HotkeyAction.Kind.shellScript, HotkeyAction.Kind.appleScript] {
+            let scriptDraft = CustomHotkey(
+                name: "Auto Expand \(kind.rawValue)",
+                combo: nil,
+                action: HotkeyAction(kind: kind, value: "echo line1\necho line2")
+            )
+            let (scriptWindow, _) = hostInWindow(
+                NewCustomHotkeySheet(initialDraft: scriptDraft)
+                    .environment(store)
+                    .environment(UIState()),
+                size: NSSize(width: 560, height: 420),
+                styleMask: [.titled, .closable],
+                sizingOptions: []
+            )
+            defer { scriptWindow.orderOut(nil) }
+            pumpRunLoop(seconds: 0.35)
+
+            let scriptContentSize = scriptWindow.contentRect(forFrameRect: scriptWindow.frame).size
+            XCTAssertGreaterThanOrEqual(scriptContentSize.height, 560, "\(kind.rawValue) mode should auto-expand sheet height >= 560pt, got \(scriptContentSize.height)")
+            XCTAssertGreaterThanOrEqual(scriptContentSize.width, 600, "\(kind.rawValue) mode should auto-expand sheet width >= 600pt, got \(scriptContentSize.width)")
+
+            let scriptTextView = try XCTUnwrap(
+                allSubviews(in: scriptWindow.contentView)
+                    .compactMap { $0 as? NSTextView }
+                    .first(where: { $0.isEditable && isEffectivelyVisible($0) }),
+                "Expected visible MonospacedScriptEditor NSTextView for \(kind.rawValue)"
+            )
+            let scriptScroll = try XCTUnwrap(scriptTextView.enclosingScrollView)
+            let scriptFrame = scriptScroll.convert(scriptScroll.bounds, to: scriptWindow.contentView)
+            XCTAssertGreaterThanOrEqual(scriptFrame.height, 150, "MonospacedScriptEditor must not clip below 150pt for \(kind.rawValue)")
+            XCTAssertLessThanOrEqual(scriptFrame.maxY, scriptContentSize.height)
+        }
+
+        // 3. SheetWindowConfigurator transitions cleanly across compact -> script -> expanded -> compact
+        let modeModel = ConfiguratorTestModeModel()
+        let (transitionWindow, _) = hostInWindow(
+            ConfiguratorTestView(model: modeModel),
+            size: NSSize(width: 560, height: 420),
+            styleMask: [.titled, .closable],
+            sizingOptions: []
+        )
+        defer { transitionWindow.orderOut(nil) }
+        XCTAssertTrue(transitionWindow.styleMask.contains(.resizable))
+
+        modeModel.mode = "script"
+        pumpRunLoop(seconds: 0.4)
+        let afterScript = transitionWindow.contentRect(forFrameRect: transitionWindow.frame).size
+        XCTAssertGreaterThanOrEqual(afterScript.height, 580)
+        XCTAssertGreaterThanOrEqual(afterScript.width, 660)
+
+        modeModel.mode = "expanded"
+        pumpRunLoop(seconds: 0.4)
+        let afterExpanded = transitionWindow.contentRect(forFrameRect: transitionWindow.frame).size
+        XCTAssertGreaterThanOrEqual(afterExpanded.height, 640)
+        XCTAssertGreaterThanOrEqual(afterExpanded.width, 740)
+
+        modeModel.mode = "compact"
+        pumpRunLoop(seconds: 0.4)
+        let afterContract = transitionWindow.contentRect(forFrameRect: transitionWindow.frame).size
+        XCTAssertLessThan(afterContract.height, 460)
+        XCTAssertLessThan(afterContract.width, 600)
+
+        // If user manually drags larger, returning from script/expanded to compact preserves user size
+        transitionWindow.setContentSize(NSSize(width: 820, height: 720))
+        NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: transitionWindow)
+        modeModel.mode = "script"
+        pumpRunLoop(seconds: 0.4)
+        modeModel.mode = "compact"
+        pumpRunLoop(seconds: 0.4)
+        let afterUserDragReturn = transitionWindow.contentRect(forFrameRect: transitionWindow.frame).size
+        XCTAssertGreaterThanOrEqual(afterUserDragReturn.width, 815)
+        XCTAssertGreaterThanOrEqual(afterUserDragReturn.height, 715)
+
+        // Offscreen (non-visible) window is never mutated by SheetWindowConfigurator
+        let offscreenModel = ConfiguratorTestModeModel()
+        let offscreenController = NSHostingController(rootView: ConfiguratorTestView(model: offscreenModel))
+        offscreenController.sizingOptions = []
+        let offscreenWindow = NSWindow(
+            contentRect: NSRect(x: 100, y: 100, width: 400, height: 300),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        offscreenWindow.contentViewController = offscreenController
+        offscreenWindow.layoutIfNeeded()
+        pumpRunLoop(seconds: 0.2)
+        XCTAssertFalse(offscreenWindow.isVisible)
+        XCTAssertFalse(offscreenWindow.styleMask.contains(.resizable))
+
+        // 4. Expanded Editor mode stretches MonospacedScriptEditor vertically and grows with sheet height
+        let expandedDraft = CustomHotkey(
+            name: "Expanded Script",
+            combo: nil,
+            action: HotkeyAction(kind: .appleScript, value: "beep")
+        )
+        let (expandedWindow, _) = hostInWindow(
+            NewCustomHotkeySheet(initialDraft: expandedDraft, initialEditorExpanded: true)
+                .environment(store)
+                .environment(UIState()),
+            size: NSSize(width: 740, height: 660),
+            styleMask: [.titled, .closable],
+            sizingOptions: []
+        )
+        defer { expandedWindow.orderOut(nil) }
+
+        let expandedTextView = try XCTUnwrap(
+            allSubviews(in: expandedWindow.contentView)
+                .compactMap { $0 as? NSTextView }
+                .first(where: { $0.isEditable && isEffectivelyVisible($0) }),
+            "Expected MonospacedScriptEditor in expanded mode"
+        )
+        let expandedScroll = try XCTUnwrap(expandedTextView.enclosingScrollView)
+        let expandedFrameBefore = expandedScroll.convert(expandedScroll.bounds, to: expandedWindow.contentView)
+        XCTAssertGreaterThanOrEqual(expandedFrameBefore.height, 260)
+
+        expandedWindow.setContentSize(NSSize(width: 820, height: 800))
+        pumpRunLoop()
+        let expandedFrameAfter = expandedScroll.convert(expandedScroll.bounds, to: expandedWindow.contentView)
+        XCTAssertGreaterThan(
+            expandedFrameAfter.height,
+            expandedFrameBefore.height + 100,
+            "MonospacedScriptEditor must expand vertically when user resizes the sheet taller"
+        )
+    }
 }

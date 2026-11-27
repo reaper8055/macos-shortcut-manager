@@ -387,7 +387,14 @@ struct NewAppMenuShortcutSheet: View {
             )
             .padding(20)
         }
-        .frame(minWidth: 480, idealWidth: 540, minHeight: 340, idealHeight: 420, maxHeight: 540)
+        .frame(minWidth: 480, idealWidth: 540, maxWidth: .infinity, minHeight: 360, idealHeight: 420, maxHeight: .infinity)
+        .background(
+            SheetWindowConfigurator(
+                minSize: NSSize(width: 480, height: 360),
+                idealSize: NSSize(width: 540, height: 420),
+                layoutKey: "appMenu"
+            )
+        )
         .interactiveDismissDisabled(isSaving)
         .sheet(isPresented: $showMenuPicker) {
             RunningAppMenuPickerSheet(bundleID: selectedDomain) { pickedTitle in

@@ -4,7 +4,8 @@ import SwiftUI
 /// Styled monospaced multiline editor used for shell scripts and AppleScript actions.
 struct MonospacedScriptEditor: View {
     @Binding var text: String
-    var minHeight: CGFloat = 90
+    var minHeight: CGFloat = 150
+    var expandsVertically: Bool = false
     var accessibilityLabel: String = "Script editor"
     var onFocusChange: (@MainActor (Bool) -> Void)? = nil
 
@@ -19,7 +20,7 @@ struct MonospacedScriptEditor: View {
         TextEditor(text: $text)
             .font(.system(.body, design: .monospaced))
             .scrollContentBackground(.hidden)
-            .frame(minHeight: minHeight)
+            .frame(minHeight: minHeight, maxHeight: expandsVertically ? .infinity : nil)
             .padding(4)
             .background(.background.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary))

@@ -1392,4 +1392,77 @@ final class UIEndToEndFlowTests: XCTestCase {
         XCTAssertEqual(menuSize.width, 360, accuracy: 1)
         XCTAssertLessThanOrEqual(menuSize.height, 560)
     }
+
+    func testFlow18_ScriptSheetActionDraftPreservationAndCustomDetailExpandedEditor() async throws {
+        let start = Date()
+        let store = makeStore()
+        await store.reloadAll()
+
+        // 1. CustomHotkeyFormFields.switchActionKind preserves per-kind drafts across kind switches & expanded mode
+        var draftAction = HotkeyAction(kind: .shellScript, value: "echo phase1")
+        var cache: [HotkeyAction.Kind: String] = [:]
+
+        CustomHotkeyFormFields<EmptyView>.switchActionKind(
+            to: .appleScript,
+            action: &draftAction,
+            draftValuesByKind: &cache,
+            installedApps: store.installedApps,
+            shortcutsList: ["Morning Routine"]
+        )
+        XCTAssertEqual(draftAction.kind, .appleScript)
+        XCTAssertEqual(draftAction.value, "")
+        draftAction.value = "display notification \"ok\""
+
+        CustomHotkeyFormFields<EmptyView>.switchActionKind(
+            to: .openURL,
+            action: &draftAction,
+            draftValuesByKind: &cache,
+            installedApps: store.installedApps,
+            shortcutsList: ["Morning Routine"]
+        )
+        XCTAssertEqual(draftAction.kind, .openURL)
+        XCTAssertEqual(draftAction.value, "")
+        draftAction.value = "https://example.com"
+
+        CustomHotkeyFormFields<EmptyView>.switchActionKind(
+            to: .shellScript,
+            action: &draftAction,
+            draftValuesByKind: &cache,
+            installedApps: store.installedApps,
+            shortcutsList: ["Morning Routine"]
+        )
+        XCTAssertEqual(draftAction.value, "echo phase1")
+
+        // 2. Host NewCustomHotkeySheet in .openURL and .shellScript (normal & expanded) without Picker warnings
+        let ui = UIState()
+        let urlDraft = CustomHotkey(
+            name: "Docs URL",
+            combo: nil,
+            action: HotkeyAction(kind: .openURL, value: "https://example.com")
+        )
+        let (urlSheetWindow, _) = hostInWindow(
+            NewCustomHotkeySheet(initialDraft: urlDraft)
+                .environment(store)
+                .environment(ui),
+            size: NSSize(width: 560, height: 420)
+        )
+        XCTAssertTrue(textFieldValues(in: urlSheetWindow.contentView).contains("https://example.com"))
+        assertAllPickersValid(in: urlSheetWindow.contentView, since: start)
+        urlSheetWindow.orderOut(nil)
+
+        let scriptDraft = CustomHotkey(
+            name: "Script Draft",
+            combo: nil,
+            action: HotkeyAction(kind: .shellScript, value: "echo expanded")
+        )
+        let (expandedSheetWindow, _) = hostInWindow(
+            NewCustomHotkeySheet(initialDraft: scriptDraft, initialEditorExpanded: true)
+                .environment(store)
+                .environment(ui),
+            size: NSSize(width: 740, height: 660)
+        )
+        XCTAssertTrue(textViewValues(in: expandedSheetWindow.contentView).contains("echo expanded"))
+        assertAllPickersValid(in: expandedSheetWindow.contentView, since: start)
+        expandedSheetWindow.orderOut(nil)
+    }
 }

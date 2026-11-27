@@ -16,6 +16,8 @@ struct CustomHotkeyDetailView: View {
     @State private var confirmDelete = false
     @State private var confirmTestUnreviewed = false
     @State private var presentedError: PresentableError?
+    @State private var isEditorExpanded = false
+    @State private var draftValuesByKind: [HotkeyAction.Kind: String] = [:]
 
     init(hotkey: CustomHotkey) {
         self.hotkey = hotkey
@@ -99,34 +101,17 @@ struct CustomHotkeyDetailView: View {
 
                     Divider()
 
-                    CustomHotkeyFormFields(
-                        hotkey: $draft,
-                        excludingEntryID: ShortcutEntry.id(forCustom: hotkeyID),
-                        shortcutsList: shortcutsList
-                    ) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ViewThatFits(in: .horizontal) {
-                                HStack(spacing: 12) {
-                                    saveChangesButton
-                                    testActionButton
-                                }
-                                VStack(alignment: .leading, spacing: 8) {
-                                    saveChangesButton
-                                    testActionButton
-                                }
-                            }
-
-                            if let feedback = store.lastActionFeedback,
-                               feedback.hotkeyID == nil || feedback.hotkeyID == hotkeyID {
-                                Label(
-                                    feedback.message,
-                                    systemImage: feedback.isError ? "xmark.circle.fill" : "checkmark.circle.fill"
-                                )
-                                .font(.caption)
-                                .foregroundStyle(feedback.isError ? .red : .secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
+                    if isEditorExpanded && draft.action.kind.isScript {
+                        expandedScriptEditorPane
+                    } else {
+                        CustomHotkeyFormFields(
+                            hotkey: $draft,
+                            excludingEntryID: ShortcutEntry.id(forCustom: hotkeyID),
+                            shortcutsList: shortcutsList,
+                            draftValuesByKind: $draftValuesByKind,
+                            onExpandEditor: draft.action.kind.isScript ? { isEditorExpanded = true } : nil
+                        ) {
+                            detailFooterActions
                         }
                     }
                 }
@@ -169,7 +154,16 @@ struct CustomHotkeyDetailView: View {
             }
             confirmDelete = false
             confirmTestUnreviewed = false
+            isEditorExpanded = false
             sync(from: current ?? hotkey)
+        }
+        .onChange(of: draft.action.kind) { _, newKind in
+            if !newKind.isScript {
+                isEditorExpanded = false
+            }
+        }
+        .onChange(of: draft.action.value) { _, newValue in
+            draftValuesByKind[draft.action.kind] = newValue
         }
         .onChange(of: isDirty) { _, dirty in
             ui.hasUnsavedDetailEdits = dirty
@@ -183,6 +177,7 @@ struct CustomHotkeyDetailView: View {
             if !isDirty {
                 draft = newValue
                 lastSynced = newValue
+                draftValuesByKind[newValue.action.kind] = newValue.action.value
                 hasExternalUpdate = false
                 ui.hasUnsavedDetailEdits = false
             } else if newValue == lastSynced {
@@ -202,6 +197,73 @@ struct CustomHotkeyDetailView: View {
         }
         .task {
             shortcutsList = await ActionRunner.listShortcuts()
+        }
+    }
+
+    private var expandedScriptEditorPane: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Label(
+                    draft.action.kind == .shellScript ? "Shell Script (/bin/zsh)" : "AppleScript",
+                    systemImage: draft.action.kind.systemImage
+                )
+                .font(.callout.weight(.medium))
+
+                Spacer(minLength: 8)
+
+                Button {
+                    isEditorExpanded = false
+                } label: {
+                    Label("Collapse Editor", systemImage: "arrow.down.right.and.arrow.up.left")
+                }
+                .controlSize(.small)
+                .fixedSize()
+            }
+
+            MonospacedScriptEditor(
+                text: $draft.action.value,
+                minHeight: 200,
+                expandsVertically: true,
+                accessibilityLabel: draft.action.kind == .shellScript ? "Shell script" : "AppleScript"
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if let actionError = CustomHotkeyFormValidation.actionValidationError(for: draft.action) {
+                FormInlineCallout(severity: .error, message: actionError)
+            }
+
+            Divider()
+
+            detailFooterActions
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var detailFooterActions: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    saveChangesButton
+                    testActionButton
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    saveChangesButton
+                    testActionButton
+                }
+            }
+
+            if let feedback = store.lastActionFeedback,
+               feedback.hotkeyID == nil || feedback.hotkeyID == hotkeyID {
+                Label(
+                    feedback.message,
+                    systemImage: feedback.isError ? "xmark.circle.fill" : "checkmark.circle.fill"
+                )
+                .font(.caption)
+                .foregroundStyle(feedback.isError ? .red : .secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 
@@ -269,6 +331,7 @@ struct CustomHotkeyDetailView: View {
         let target = source ?? current ?? hotkey
         draft = target
         lastSynced = target
+        draftValuesByKind = [target.action.kind: target.action.value]
         hasExternalUpdate = false
         ui.hasUnsavedDetailEdits = false
     }

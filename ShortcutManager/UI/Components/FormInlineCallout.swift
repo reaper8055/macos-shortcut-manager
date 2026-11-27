@@ -1,0 +1,70 @@
+import SwiftUI
+
+/// Single icon + message line inside an inline form callout.
+struct FormCalloutLine: View {
+    let systemImage: String
+    let color: Color
+    let message: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: systemImage)
+                .font(.caption)
+                .foregroundStyle(color)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(color)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Compact, attached inline callout rendered inside a grouped Form row below its control.
+struct FormInlineCallout: View {
+    enum Severity {
+        case info
+        case warning
+        case error
+
+        var foregroundColor: Color {
+            switch self {
+            case .info: .secondary
+            case .warning: .orange
+            case .error: .red
+            }
+        }
+
+        var backgroundColor: Color {
+            switch self {
+            case .info: Color.secondary.opacity(0.08)
+            case .warning: Color.orange.opacity(0.10)
+            case .error: Color.red.opacity(0.10)
+            }
+        }
+
+        var defaultSystemImage: String {
+            switch self {
+            case .info: "info.circle"
+            case .warning: "exclamationmark.triangle.fill"
+            case .error: "exclamationmark.triangle.fill"
+            }
+        }
+    }
+
+    let severity: Severity
+    let message: String
+    var systemImage: String? = nil
+
+    var body: some View {
+        FormCalloutLine(
+            systemImage: systemImage ?? severity.defaultSystemImage,
+            color: severity.foregroundColor,
+            message: message
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(severity.backgroundColor, in: RoundedRectangle(cornerRadius: 6))
+    }
+}

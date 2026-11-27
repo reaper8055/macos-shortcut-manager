@@ -114,54 +114,65 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
             }
 
             Section {
-                LabeledContent("Menu Title") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Menu Title")
+
                     HStack(spacing: 8) {
-                        TextField(useFullPath ? "File>Export>PDF…" : menuTitlePrompt, text: $menuTitle)
-                            .textFieldStyle(.roundedBorder)
-                            .focused($isMenuTitleFocused)
-                            .accessibilityLabel("Menu Title")
+                        TextField(
+                            "",
+                            text: $menuTitle,
+                            prompt: Text(useFullPath ? "File>Export>PDF…" : menuTitlePrompt)
+                        )
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .focused($isMenuTitleFocused)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityLabel("Menu Title")
+
                         if domain != PreferenceDomains.global,
                            AppRelauncher.isRunning(domain) {
                             Button(pickerButtonTitle, action: onPickFromRunningApp)
                                 .fixedSize()
                         }
                     }
-                }
 
-                Toggle("Use nested path separated by '>' (e.g. File>Export…)", isOn: $useFullPath)
-                    .toggleStyle(.checkbox)
-                    .font(.caption)
-
-                if let titleError {
-                    Label(titleError, systemImage: "exclamationmark.triangle.fill")
+                    Toggle("Use nested path separated by '>' (e.g. File>Export…)", isOn: $useFullPath)
+                        .toggleStyle(.checkbox)
                         .font(.caption)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let titleError {
+                        FormInlineCallout(severity: .error, message: titleError)
+                    }
                 }
 
-                LabeledContent(shortcutFieldLabel) {
-                    ShortcutRecorderView(
-                        combo: $combo,
-                        conflictScope: domain == PreferenceDomains.global ? nil : domain,
-                        excludingEntryID: excludingEntryID,
-                        requireModifier: false,
-                        allowFunctionModifier: false,
-                        showInlineFeedback: false,
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .center, spacing: 12) {
+                        Text(shortcutFieldLabel)
+                        Spacer(minLength: 12)
+                        ShortcutRecorderView(
+                            combo: $combo,
+                            conflictScope: domain == PreferenceDomains.global ? nil : domain,
+                            excludingEntryID: excludingEntryID,
+                            requireModifier: false,
+                            allowFunctionModifier: false,
+                            showInlineFeedback: false,
+                            clearButtonPlacement: .leading,
+                            session: activeRecorderSession,
+                            isValidCombo: { candidate in
+                                candidate.isEncodableForAppMenu(layout: KeyboardLayout.shared)
+                                    ? nil
+                                    : "This key can't be used for an app menu shortcut."
+                            }
+                        )
+                    }
+
+                    ShortcutRecorderFeedbackView(
+                        combo: combo,
                         session: activeRecorderSession,
-                        isValidCombo: { candidate in
-                            candidate.isEncodableForAppMenu(layout: KeyboardLayout.shared)
-                                ? nil
-                                : "This key can't be used for an app menu shortcut."
-                        }
+                        conflictScope: domain == PreferenceDomains.global ? nil : domain,
+                        excludingEntryID: excludingEntryID
                     )
                 }
-
-                ShortcutRecorderFeedbackView(
-                    combo: combo,
-                    session: activeRecorderSession,
-                    conflictScope: domain == PreferenceDomains.global ? nil : domain,
-                    excludingEntryID: excludingEntryID
-                )
             }
 
             if Footer.self != EmptyView.self {

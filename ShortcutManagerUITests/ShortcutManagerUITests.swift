@@ -459,4 +459,73 @@ final class ShortcutManagerUITests: XCTestCase {
         XCTAssertTrue(window.staticTexts["Draft Survival Hotkey"].waitForExistence(timeout: 3))
         XCTAssertTrue(saveButton.isEnabled)
     }
+
+    @MainActor
+    func testPhase1FormsURLWidthAndScriptSheetExpandEditor() throws {
+        let (_, window) = launchMainWindow()
+
+        window.buttons["New Custom Hotkey"].waitAndTap()
+        let newSheet = window.sheets.firstMatch
+        XCTAssertTrue(newSheet.waitForExistence(timeout: 3))
+
+        // 1. Calm blank form: no empty-combo orange warning on initial open, compact height <= 540
+        XCTAssertLessThanOrEqual(newSheet.frame.height, 540)
+        XCTAssertFalse(newSheet.staticTexts["Key Combination is empty — this enabled hotkey won't trigger globally."].exists)
+
+        let nameField = newSheet.textFields["Name"].exists
+            ? newSheet.textFields["Name"]
+            : newSheet.textFields.firstMatch
+        nameField.clearAndType("Phase 1 Flow")
+
+        // 2. Open URL / File: full-width URL or Path text field (>= 200pt)
+        let actionPicker = newSheet.popUpButtons["Action Type"].exists
+            ? newSheet.popUpButtons["Action Type"]
+            : newSheet.popUpButtons.element(boundBy: 0)
+        actionPicker.waitAndTap()
+        actionPicker.menuItems["Open URL / File"].waitAndTap()
+
+        let urlField = newSheet.textFields["URL or Path"]
+        XCTAssertTrue(urlField.waitForExistence(timeout: 3))
+        XCTAssertGreaterThanOrEqual(urlField.frame.width, 200, "URL or Path text field must be full-width")
+        urlField.clearAndType("https://example.com")
+
+        // 3. Switch to Run Shell Script -> sheet auto-expands (>= 560pt height) & Expand/Collapse Editor works
+        actionPicker.waitAndTap()
+        actionPicker.menuItems["Run Shell Script"].waitAndTap()
+
+        let expandButton = newSheet.buttons["Expand Editor"]
+        XCTAssertTrue(expandButton.waitForExistence(timeout: 3))
+        XCTAssertGreaterThanOrEqual(newSheet.frame.height, 560)
+
+        let scriptEditor = newSheet.textViews["Shell script"]
+        XCTAssertTrue(scriptEditor.waitForExistence(timeout: 3))
+        let inlineScriptHeight = scriptEditor.frame.height
+        scriptEditor.waitAndTap()
+        scriptEditor.typeText("echo hello")
+
+        expandButton.click()
+        let collapseButton = newSheet.buttons["Collapse Editor"]
+        XCTAssertTrue(collapseButton.waitForExistence(timeout: 3))
+        XCTAssertTrue(scriptEditor.waitForExistence(timeout: 3))
+        XCTAssertGreaterThan(scriptEditor.frame.height, inlineScriptHeight)
+
+        collapseButton.click()
+        XCTAssertTrue(expandButton.waitForExistence(timeout: 3))
+
+        newSheet.buttons["Create Hotkey"].waitAndTap()
+        XCTAssertTrue(newSheet.waitForNonExistence(timeout: 3))
+
+        // 4. Detail pane Expand / Collapse Editor preserves Save Changes and Test Action
+        let detailExpandButton = window.buttons["Expand Editor"]
+        XCTAssertTrue(detailExpandButton.waitForExistence(timeout: 3))
+        detailExpandButton.click()
+
+        let detailCollapseButton = window.buttons["Collapse Editor"]
+        XCTAssertTrue(detailCollapseButton.waitForExistence(timeout: 3))
+        XCTAssertTrue(window.buttons["Save Changes"].exists)
+        XCTAssertTrue(window.buttons["Test Action"].exists)
+
+        detailCollapseButton.click()
+        XCTAssertTrue(detailExpandButton.waitForExistence(timeout: 3))
+    }
 }

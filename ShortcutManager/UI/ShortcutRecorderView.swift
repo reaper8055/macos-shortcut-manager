@@ -4,6 +4,11 @@ import SwiftUI
 /// Interactive control for capturing a `KeyCombo` directly from the keyboard,
 /// with optional inline feedback or decoupled footer feedback via `ShortcutRecorderFeedbackView`.
 struct ShortcutRecorderView: View {
+    enum ClearButtonPlacement: Sendable {
+        case leading
+        case trailing
+    }
+
     @Environment(ShortcutStore.self) private var store
     @Binding var combo: KeyCombo?
     var conflictScope: String? = nil
@@ -13,6 +18,7 @@ struct ShortcutRecorderView: View {
     var showConflicts: Bool = true
     var showReservedHint: Bool = true
     var showInlineFeedback: Bool = true
+    var clearButtonPlacement: ClearButtonPlacement = .trailing
     var session: RecorderSession? = nil
     var accessibilityLabel: String = "Shortcut recorder"
     var onChange: ((KeyCombo?) -> Void)? = nil
@@ -85,76 +91,86 @@ struct ShortcutRecorderView: View {
 
     private var controlRow: some View {
         HStack(spacing: 8) {
-            Button {
-                let willStart = !activeSession.isRecording
-                activeSession.toggle(store: store, interpreter: interpreter) { updated in
-                    combo = updated
-                    onChange?(updated)
-                }
-                if willStart && activeSession.isRecording {
-                    isRecorderButtonFocused = true
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: activeSession.isRecording ? "record.circle.fill" : "keyboard")
-                        .foregroundStyle(activeSession.isRecording ? .red : .secondary)
-                        .frame(width: 18, alignment: .center)
-                        .accessibilityHidden(true)
-                    Text(labelText)
-                        .lineLimit(1)
-                        .font(.system(.body, design: combo != nil && !activeSession.isRecording ? .monospaced : .default))
-                        .foregroundStyle(activeSession.isRecording ? .primary : (combo == nil ? .secondary : .primary))
-                }
-                .frame(minWidth: 150, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(activeSession.isRecording ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.12))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(
-                            activeSession.isRecording || isRecorderButtonFocused
-                                ? Color.accentColor
-                                : Color.secondary.opacity(0.3),
-                            lineWidth: activeSession.isRecording || isRecorderButtonFocused ? 2 : 1
-                        )
-                )
+            if clearButtonPlacement == .leading, combo != nil {
+                clearButton
             }
-            .buttonStyle(.plain)
-            .fixedSize()
-            .focused($isRecorderButtonFocused)
-            .background(RecorderAnchorView(anchorBox: activeSession.anchorBox))
-            .help("Click to record a shortcut. Press Escape or Return to cancel, or Delete to clear. OS-reserved shortcuts (e.g., ⌘Space, ⌘Tab, ⌥⌘⎋) are intercepted by macOS before reaching local monitors.")
-            .accessibilityLabel(accessibilityLabel)
-            .accessibilityValue(activeSession.isRecording ? "Recording" : (combo?.displayString ?? "None"))
-            .accessibilityHint("Activate to record a key combination. Press Escape or Return to cancel, or Delete to clear. OS-reserved shortcuts such as Command-Space, Command-Tab, or Option-Command-Escape are intercepted by macOS.")
-
-            if combo != nil {
-                Button {
-                    activeSession.stop(store: store)
-                    activeSession.clearValidation()
-                    combo = nil
-                    onChange?(nil)
-                    RecorderSession.postAnnouncement("Shortcut cleared", window: activeSession.anchorBox.view?.window)
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                        .padding(4)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .help("Clear shortcut")
-                .accessibilityLabel("Clear shortcut")
+            recorderButton
+            if clearButtonPlacement == .trailing, combo != nil {
+                clearButton
             }
         }
+    }
+
+    private var recorderButton: some View {
+        Button {
+            let willStart = !activeSession.isRecording
+            activeSession.toggle(store: store, interpreter: interpreter) { updated in
+                combo = updated
+                onChange?(updated)
+            }
+            if willStart && activeSession.isRecording {
+                isRecorderButtonFocused = true
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: activeSession.isRecording ? "record.circle.fill" : "keyboard")
+                    .foregroundStyle(activeSession.isRecording ? .red : .secondary)
+                    .frame(width: 18, alignment: .center)
+                    .accessibilityHidden(true)
+                Text(labelText)
+                    .lineLimit(1)
+                    .font(.system(.body, design: combo != nil && !activeSession.isRecording ? .monospaced : .default))
+                    .foregroundStyle(activeSession.isRecording ? .primary : (combo == nil ? .secondary : .primary))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .frame(minWidth: 168, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(activeSession.isRecording ? Color.accentColor.opacity(0.15) : Color.secondary.opacity(0.12))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(
+                        activeSession.isRecording || isRecorderButtonFocused
+                            ? Color.accentColor
+                            : Color.secondary.opacity(0.3),
+                        lineWidth: activeSession.isRecording || isRecorderButtonFocused ? 2 : 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .focused($isRecorderButtonFocused)
+        .background(RecorderAnchorView(anchorBox: activeSession.anchorBox))
+        .help("Click to record a shortcut. Press Escape or Return to cancel, or Delete to clear. OS-reserved shortcuts (e.g., ⌘Space, ⌘Tab, ⌥⌘⎋) are intercepted by macOS before reaching local monitors.")
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(activeSession.isRecording ? "Recording" : (combo?.displayString ?? "None"))
+        .accessibilityHint("Activate to record a key combination. Press Escape or Return to cancel, or Delete to clear. OS-reserved shortcuts such as Command-Space, Command-Tab, or Option-Command-Escape are intercepted by macOS.")
+    }
+
+    private var clearButton: some View {
+        Button {
+            activeSession.stop(store: store)
+            activeSession.clearValidation()
+            combo = nil
+            onChange?(nil)
+            RecorderSession.postAnnouncement("Shortcut cleared", window: activeSession.anchorBox.view?.window)
+        } label: {
+            Image(systemName: "xmark.circle.fill")
+                .foregroundStyle(.secondary)
+                .padding(4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("Clear shortcut")
+        .accessibilityLabel("Clear shortcut")
     }
 }
 
 /// Full-width feedback view for `ShortcutRecorderView` (recording hint, validation errors, and conflicts)
-/// designed to sit in its own `Form` row/footer without shifting the recorder control.
+/// designed to sit cleanly below its recorder control inside the same `Form` row `VStack`.
 struct ShortcutRecorderFeedbackView: View {
     @Environment(ShortcutStore.self) private var store
     let combo: KeyCombo?
@@ -170,9 +186,12 @@ struct ShortcutRecorderFeedbackView: View {
     }
 
     var body: some View {
-        if (session.isRecording && showReservedHint) || session.validationMessage != nil || !conflicts.isEmpty {
+        let hasHint = session.isRecording && showReservedHint
+        let hasValidation = session.validationMessage != nil
+        let hasWarning = hasValidation || !conflicts.isEmpty
+        if hasHint || hasWarning {
             VStack(alignment: .leading, spacing: 4) {
-                if session.isRecording && showReservedHint {
+                if hasHint {
                     Text("OS-reserved shortcuts (e.g., ⌘Space, ⌘Tab, ⌥⌘⎋) are intercepted by macOS.")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -180,23 +199,30 @@ struct ShortcutRecorderFeedbackView: View {
                 }
 
                 if let validationMessage = session.validationMessage {
-                    Label(validationMessage, systemImage: "info.circle")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                    FormCalloutLine(
+                        systemImage: "info.circle",
+                        color: .orange,
+                        message: validationMessage
+                    )
                 }
 
                 if !conflicts.isEmpty {
                     ForEach(conflicts) { entry in
-                        Label("Conflicts with \(entry.source.kindName): “\(entry.title)” (\(entry.category))",
-                              systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
+                        FormCalloutLine(
+                            systemImage: "exclamationmark.triangle.fill",
+                            color: .orange,
+                            message: "Conflicts with \(entry.source.kindName): “\(entry.title)” (\(entry.category))"
+                        )
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                hasWarning ? Color.orange.opacity(0.10) : Color.secondary.opacity(0.08),
+                in: RoundedRectangle(cornerRadius: 6)
+            )
         }
     }
 }

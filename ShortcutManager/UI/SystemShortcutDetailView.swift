@@ -78,32 +78,37 @@ struct SystemShortcutDetailView: View {
                             }
                         ))
 
-                        LabeledContent("Key Combination") {
-                            ShortcutRecorderView(
-                                combo: $combo,
-                                conflictScope: nil,
-                                excludingEntryID: entry.id,
-                                requireModifier: false,
-                                showConflicts: isEnabled,
-                                showInlineFeedback: false,
-                                session: activeRecorderSession
-                            ) { newCombo in
-                                do {
-                                    try store.setSystemShortcut(id: id, combo: newCombo, enabled: isEnabled)
-                                } catch {
-                                    syncFromEntry()
-                                    presentedError = PresentableError(error)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .center, spacing: 12) {
+                                Text("Key Combination")
+                                Spacer(minLength: 12)
+                                ShortcutRecorderView(
+                                    combo: $combo,
+                                    conflictScope: nil,
+                                    excludingEntryID: entry.id,
+                                    requireModifier: false,
+                                    showConflicts: isEnabled,
+                                    showInlineFeedback: false,
+                                    clearButtonPlacement: .leading,
+                                    session: activeRecorderSession
+                                ) { newCombo in
+                                    do {
+                                        try store.setSystemShortcut(id: id, combo: newCombo, enabled: isEnabled)
+                                    } catch {
+                                        syncFromEntry()
+                                        presentedError = PresentableError(error)
+                                    }
                                 }
                             }
-                        }
 
-                        ShortcutRecorderFeedbackView(
-                            combo: combo,
-                            session: activeRecorderSession,
-                            conflictScope: nil,
-                            excludingEntryID: entry.id,
-                            showConflicts: isEnabled
-                        )
+                            ShortcutRecorderFeedbackView(
+                                combo: combo,
+                                session: activeRecorderSession,
+                                conflictScope: nil,
+                                excludingEntryID: entry.id,
+                                showConflicts: isEnabled
+                            )
+                        }
 
                         if let defaultCombo = entry.defaultCombo {
                             LabeledContent("macOS Default") {
