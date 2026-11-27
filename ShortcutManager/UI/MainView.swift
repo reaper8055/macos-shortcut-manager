@@ -15,6 +15,7 @@ struct MainView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var filterCache = FilteredEntriesCache()
     @State private var presentedError: PresentableError?
+    @State private var pendingEnableReviewHotkey: CustomHotkey?
     @State private var ownedFilterRecorderSession = RecorderSession()
     var filterRecorderSession: RecorderSession? = nil
 
@@ -88,6 +89,28 @@ struct MainView: View {
                         store.customHotkeysPaused = false
                     }
                     Divider()
+                }
+                if let summary = store.lastImportSummary {
+                    let pendingReviewIDs = store.pendingImportedReviewIDs
+                    if !pendingReviewIDs.isEmpty, let firstID = pendingReviewIDs.first {
+                        let count = pendingReviewIDs.count
+                        let appliedWord = summary.appliedCount == 1 ? "shortcut" : "shortcuts"
+                        let actionWord = count == 1 ? "action" : "actions"
+                        StatusBanner(
+                            severity: .warning,
+                            message: "Imported \(summary.appliedCount) \(appliedWord) — \(count) guarded \(actionWord) imported disabled for review.",
+                            systemImage: "exclamationmark.shield.fill",
+                            cornerRadius: 0,
+                            actionTitle: "Review Disabled (\(count))"
+                        ) {
+                            ui.requestNavigate(
+                                sidebar: .custom,
+                                selecting: ShortcutEntry.id(forCustom: firstID),
+                                clearFilters: true
+                            )
+                        }
+                        Divider()
+                    }
                 }
                 if !store.lastImportWarnings.isEmpty {
                     StatusBanner(
@@ -207,6 +230,40 @@ struct MainView: View {
             Text("You have unsaved edits in the current shortcut. Do you want to discard them?")
         }
         .errorAlert($presentedError)
+        .confirmationDialog(
+            "Enable Imported Action?",
+            isPresented: Binding(
+                get: { pendingEnableReviewHotkey != nil },
+                set: { if !$0 { pendingEnableReviewHotkey = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingEnableReviewHotkey
+        ) { hotkey in
+            Button("Enable Hotkey") {
+                pendingEnableReviewHotkey = nil
+                do {
+                    var updated = hotkey
+                    updated.isEnabled = true
+                    try store.updateCustomHotkey(updated)
+                    store.markImportedHotkeyReviewed(hotkey.id)
+                } catch {
+                    presentedError = PresentableError(error)
+                }
+            }
+            Button("Inspect First") {
+                pendingEnableReviewHotkey = nil
+                ui.requestNavigate(
+                    sidebar: .custom,
+                    selecting: ShortcutEntry.id(forCustom: hotkey.id),
+                    clearFilters: true
+                )
+            }
+            Button("Cancel", role: .cancel) {
+                pendingEnableReviewHotkey = nil
+            }
+        } message: { hotkey in
+            Text("“\(hotkey.name)” was imported disabled by Script Guard (\(hotkey.action.kind.label)).\n\n\(hotkey.action.summary)\n\nEnable this hotkey now?")
+        }
         .frame(minWidth: 1080, minHeight: 560)
     }
 
@@ -265,6 +322,7 @@ struct MainView: View {
             TableColumn("Shortcut") { entry in
                 let regError = hotkeyRegistrationError(for: entry)
                 let hasConflict = store.conflictingIDs.contains(entry.id)
+                let isDimmed = isDisabledCustomRow(entry)
                 HStack(spacing: 6) {
                     if let regError {
                         let tooltip = hasConflict
@@ -293,16 +351,20 @@ struct MainView: View {
                             .accessibilityLabel("No shortcut assigned")
                     }
                 }
+                .opacity(isDimmed ? 0.65 : 1)
                 .accessibilityElement(children: .combine)
             }
             .width(min: 120, ideal: 150, max: 185)
 
             TableColumn("Name") { entry in
+                let isDimmed = isDisabledCustomRow(entry)
+                let isUnreviewed = isUnreviewedImported(entry)
                 HStack(spacing: 6) {
                     Text(entry.title)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .layoutPriority(1)
+                        .opacity(isDimmed ? 0.65 : 1)
                     if entry.isCustomized, case .system = entry.source {
                         Text("Modified")
                             .font(.caption2)
@@ -311,6 +373,24 @@ struct MainView: View {
                             .background(Color.accentColor.opacity(0.15), in: Capsule())
                             .fixedSize()
                             .accessibilityLabel("Modified from default")
+                    } else if isUnreviewed {
+                        Text("Review")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.orange)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.orange.opacity(0.15), in: Capsule())
+                            .fixedSize()
+                            .accessibilityLabel("Imported disabled for review")
+                    } else if isDimmed {
+                        Text("Disabled")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.15), in: Capsule())
+                            .fixedSize()
+                            .accessibilityLabel("Disabled")
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -322,11 +402,18 @@ struct MainView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .opacity(isDisabledCustomRow(entry) ? 0.65 : 1)
             }
             .width(min: 62, ideal: 72, max: 90)
 
-            TableColumn("Category", value: \.category)
-                .width(min: 95, ideal: 120, max: 170)
+            TableColumn("Category") { entry in
+                Text(categoryDisplay(for: entry))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .opacity(isDisabledCustomRow(entry) ? 0.65 : 1)
+            }
+            .width(min: 95, ideal: 120, max: 170)
 
             TableColumn("On") { entry in
                 let isAppMenu = isAppMenuEntry(entry)
@@ -435,6 +522,25 @@ struct MainView: View {
         return false
     }
 
+    private func isDisabledCustomRow(_ entry: ShortcutEntry) -> Bool {
+        if case .custom = entry.source { return !entry.isEnabled }
+        return false
+    }
+
+    private func isUnreviewedImported(_ entry: ShortcutEntry) -> Bool {
+        if case .custom(let uuid) = entry.source {
+            return store.unreviewedImportedHotkeyIDs.contains(uuid)
+        }
+        return false
+    }
+
+    private func categoryDisplay(for entry: ShortcutEntry) -> String {
+        if case .custom(let uuid) = entry.source, let hotkey = store.customHotkey(id: uuid) {
+            return hotkey.action.kind.label
+        }
+        return entry.category
+    }
+
     private func isToggleDisabled(for entry: ShortcutEntry) -> Bool {
         isAppMenuEntry(entry) || entry.isReadOnly
     }
@@ -445,6 +551,12 @@ struct MainView: View {
             case .system(let id):
                 try store.setSystemEnabled(id: id, enabled: value)
             case .custom(let uuid):
+                if value,
+                   store.unreviewedImportedHotkeyIDs.contains(uuid),
+                   let hotkey = store.customHotkey(id: uuid) {
+                    pendingEnableReviewHotkey = hotkey
+                    return
+                }
                 if var hotkey = store.customHotkey(id: uuid) {
                     hotkey.isEnabled = value
                     try store.updateCustomHotkey(hotkey)

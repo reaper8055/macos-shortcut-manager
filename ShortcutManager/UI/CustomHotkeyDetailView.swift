@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct CustomHotkeyDetailView: View {
@@ -13,6 +14,7 @@ struct CustomHotkeyDetailView: View {
     @State private var testTask: Task<Void, Never>?
     @State private var activeTestToken: UUID?
     @State private var confirmDelete = false
+    @State private var confirmTestUnreviewed = false
     @State private var presentedError: PresentableError?
 
     init(hotkey: CustomHotkey) {
@@ -24,6 +26,20 @@ struct CustomHotkeyDetailView: View {
     private var hotkeyID: UUID { hotkey.id }
     private var current: CustomHotkey? { store.customHotkey(id: hotkeyID) }
     private var isDirty: Bool { draft != lastSynced }
+    private var isUnreviewedImport: Bool { store.unreviewedImportedHotkeyIDs.contains(hotkeyID) }
+
+    private func detailActionSummary(for action: HotkeyAction) -> String {
+        let base = action.displaySummary(appName: InstalledApps.displayName(for:))
+        if action.kind == .launchApp {
+            let bundleID = action.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            let isInstalled = store.installedApps.contains(where: { $0.bundleID == bundleID })
+                || NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil
+            if !bundleID.isEmpty && !isInstalled {
+                return "\(base) (Not Installed)"
+            }
+        }
+        return base
+    }
 
     var body: some View {
         Group {
@@ -38,7 +54,7 @@ struct CustomHotkeyDetailView: View {
                                 Text(current.name.isEmpty ? "Untitled Hotkey" : current.name)
                                     .font(.title2.bold())
                                     .fixedSize(horizontal: false, vertical: true)
-                                Text(current.action.summary)
+                                Text(detailActionSummary(for: current.action))
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -50,6 +66,18 @@ struct CustomHotkeyDetailView: View {
                                 Label("Delete", systemImage: "trash")
                             }
                             .fixedSize()
+                        }
+
+                        if isUnreviewedImport {
+                            StatusBanner(
+                                severity: .warning,
+                                message: "Imported disabled by Script Guard for review.",
+                                recovery: "Inspect the action below before enabling or testing it.",
+                                systemImage: "exclamationmark.shield.fill",
+                                actionTitle: "Mark Reviewed"
+                            ) {
+                                store.markImportedHotkeyReviewed(hotkeyID)
+                            }
                         }
 
                         if hasExternalUpdate {
@@ -111,6 +139,19 @@ struct CustomHotkeyDetailView: View {
                     cancelTestTask()
                     presentedError = Self.performDelete(id: hotkeyID, store: store, ui: ui)
                 }
+                .confirmationDialog(
+                    "Run Imported Action?",
+                    isPresented: $confirmTestUnreviewed,
+                    titleVisibility: .visible
+                ) {
+                    Button("Run & Mark Reviewed") {
+                        store.markImportedHotkeyReviewed(hotkeyID)
+                        startTestAction()
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("“\(current.name.isEmpty ? "Untitled Hotkey" : current.name)” was imported disabled by Script Guard.\n\n\(draft.action.summary)")
+                }
             }
         }
         .onAppear { sync() }
@@ -127,6 +168,7 @@ struct CustomHotkeyDetailView: View {
                 store.lastActionFeedback = nil
             }
             confirmDelete = false
+            confirmTestUnreviewed = false
             sync(from: current ?? hotkey)
         }
         .onChange(of: isDirty) { _, dirty in
@@ -167,6 +209,7 @@ struct CustomHotkeyDetailView: View {
         Button("Save Changes") {
             do {
                 try store.updateCustomHotkey(draft)
+                store.markImportedHotkeyReviewed(hotkeyID)
                 lastSynced = draft
                 hasExternalUpdate = false
                 ui.hasUnsavedDetailEdits = false
@@ -181,24 +224,32 @@ struct CustomHotkeyDetailView: View {
 
     private var testActionButton: some View {
         Button {
-            cancelTestTask()
-            isTesting = true
-            let action = draft.action
-            let targetID = hotkeyID
-            let taskID = UUID()
-            activeTestToken = taskID
-            testTask = Task {
-                await store.run(action, hotkeyID: targetID)
-                guard !Task.isCancelled, activeTestToken == taskID else { return }
-                isTesting = false
-                testTask = nil
-                activeTestToken = nil
+            if isUnreviewedImport {
+                confirmTestUnreviewed = true
+            } else {
+                startTestAction()
             }
         } label: {
             Label(isTesting ? "Running…" : "Test Action", systemImage: "play.fill")
         }
         .fixedSize()
         .disabled(isTesting || !CustomHotkeyFormValidation.canTest(draft.action))
+    }
+
+    private func startTestAction() {
+        cancelTestTask()
+        isTesting = true
+        let action = draft.action
+        let targetID = hotkeyID
+        let taskID = UUID()
+        activeTestToken = taskID
+        testTask = Task {
+            await store.run(action, hotkeyID: targetID)
+            guard !Task.isCancelled, activeTestToken == taskID else { return }
+            isTesting = false
+            testTask = nil
+            activeTestToken = nil
+        }
     }
 
     static func performDelete(id: UUID, store: ShortcutStore, ui: UIState) -> PresentableError? {

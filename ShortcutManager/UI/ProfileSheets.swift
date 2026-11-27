@@ -102,16 +102,24 @@ struct ImportProfileSheet: View {
     @State private var loadError: String?
     @State private var applyError: String?
     @State private var isApplying = false
-    @State private var disableExecutableScripts = true
+    @State private var scriptPolicy: ScriptImportPolicy = .default
     @State private var selectedChangeID: ProfileChange.ID?
     @State private var isInspectorExpanded = false
 
-    private var hasMultiLineScripts: Bool {
-        profile?.containsMultiLineScripts == true
+    private var hasBlockedItems: Bool {
+        changes.contains(where: \.isBlocked)
     }
 
-    private var hasNonWebURLs: Bool {
-        profile?.containsNonWebURLs == true
+    private var hasExecutableScripts: Bool {
+        changes.contains { $0.risk == .executable }
+    }
+
+    private var hasLocalFiles: Bool {
+        changes.contains { $0.risk == .localFile }
+    }
+
+    private var hasMultiLineScripts: Bool {
+        changes.contains(where: \.isMultiLine)
     }
 
     private var hasCollisions: Bool {
@@ -120,6 +128,29 @@ struct ImportProfileSheet: View {
 
     private var hasSkippedItems: Bool {
         changes.contains { $0.kind == .skipped }
+    }
+
+    private var hasOtherSkippedItems: Bool {
+        changes.contains { change in
+            guard change.kind == .skipped, !change.isBlocked else { return false }
+            if scriptPolicy == .skipGuarded, change.risk?.isGuardedByPolicy == true {
+                return false
+            }
+            return true
+        }
+    }
+
+    private var hasEnabledGuardedActions: Bool {
+        changes.contains { change in
+            guard change.risk?.isGuardedByPolicy == true else { return false }
+            if change.disabledByPolicy { return true }
+            switch change.kind {
+            case .add, .change, .skipped:
+                return !change.to.hasSuffix(" (off)")
+            case .unchanged:
+                return false
+            }
+        }
     }
 
     static func hasApplicableChanges(in changes: [ProfileChange]) -> Bool {
@@ -131,20 +162,62 @@ struct ImportProfileSheet: View {
     }
 
     private var showWarningsBanner: Bool {
-        profile?.containsExecutableScripts == true || hasMultiLineScripts || hasCollisions || hasSkippedItems
+        hasBlockedItems
+            || hasExecutableScripts
+            || hasLocalFiles
+            || hasMultiLineScripts
+            || hasCollisions
+            || hasSkippedItems
     }
 
-    private var inspectableChanges: [ProfileChange] {
+    private static func isInspectable(_ change: ProfileChange) -> Bool {
+        change.fullDetails != nil || change.warning != nil || change.advisoryNote != nil
+    }
+
+    private static func isFlagged(_ change: ProfileChange) -> Bool {
+        if let risk = change.risk, risk != .safe { return true }
+        return change.hasUUIDCollision || change.isMultiLine || change.warning != nil || change.advisoryNote != nil
+    }
+
+    private static func riskSort(_ lhs: ProfileChange, _ rhs: ProfileChange) -> Bool {
+        let lPriority = lhs.risk?.sortPriority ?? 4
+        let rPriority = rhs.risk?.sortPriority ?? 4
+        if lPriority != rPriority { return lPriority < rPriority }
+        if lhs.hasUUIDCollision != rhs.hasUUIDCollision { return lhs.hasUUIDCollision }
+        if lhs.isMultiLine != rhs.isMultiLine { return lhs.isMultiLine }
+        let lFlag = lhs.warning != nil || lhs.advisoryNote != nil
+        let rFlag = rhs.warning != nil || rhs.advisoryNote != nil
+        if lFlag != rFlag { return lFlag }
+        return false
+    }
+
+    private var inspectorState: (items: [ProfileChange], contextHeader: String) {
         if let selectedChangeID,
            let selected = changes.first(where: { $0.id == selectedChangeID }),
-           (selected.fullDetails != nil || selected.warning != nil) {
-            return [selected]
+           Self.isInspectable(selected) {
+            return ([selected], "Selected: \(selected.section) — \(selected.title)")
         }
-        return changes.filter { $0.fullDetails != nil || $0.warning != nil }
+        let allInspectable = changes.filter(Self.isInspectable)
+        let flagged = allInspectable.filter(Self.isFlagged).sorted(by: Self.riskSort)
+        if !flagged.isEmpty {
+            return (flagged, "Flagged Actions (\(flagged.count)) — Select any row above to inspect")
+        }
+        let sortedAll = allInspectable.sorted(by: Self.riskSort)
+        return (sortedAll, "Actions (\(sortedAll.count)) — Select any row above to inspect")
+    }
+
+    private var primaryActionTitle: String? {
+        guard profile != nil, !changes.isEmpty else { return nil }
+        if isApplying { return "Applying…" }
+        if scriptPolicy == .allowGuarded && hasEnabledGuardedActions {
+            return "Import & Enable Scripts"
+        }
+        return "Apply Import"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let inspector = inspectorState
+        VStack(alignment: .leading, spacing: 10) {
             Text("Import Profile Preview")
                 .font(.title3.bold())
 
@@ -177,12 +250,15 @@ struct ImportProfileSheet: View {
             } else {
                 if showWarningsBanner {
                     ImportWarningsBanner(
-                        containsExecutableScripts: profile?.containsExecutableScripts == true,
+                        hasBlockedItems: hasBlockedItems,
+                        hasExecutableScripts: hasExecutableScripts,
+                        hasLocalFiles: hasLocalFiles,
                         hasMultiLineScripts: hasMultiLineScripts,
-                        hasNonWebURLs: hasNonWebURLs,
                         hasCollisions: hasCollisions,
-                        hasSkippedItems: hasSkippedItems,
-                        disableExecutableScripts: $disableExecutableScripts
+                        hasOtherSkippedItems: hasOtherSkippedItems,
+                        hasEnabledGuardedActions: hasEnabledGuardedActions,
+                        isInspectorExpanded: isInspectorExpanded,
+                        scriptPolicy: $scriptPolicy
                     )
                 }
 
@@ -193,9 +269,10 @@ struct ImportProfileSheet: View {
 
                 ImportChangesTable(changes: changes, selectedChangeID: $selectedChangeID)
 
-                if !inspectableChanges.isEmpty {
+                if !inspector.items.isEmpty {
                     ImportActionInspector(
-                        inspectableChanges: inspectableChanges,
+                        inspectableChanges: inspector.items,
+                        contextHeader: inspector.contextHeader,
                         isExpanded: $isInspectorExpanded
                     )
                 }
@@ -206,18 +283,22 @@ struct ImportProfileSheet: View {
             }
 
             SheetFooterButtons(
-                primaryTitle: (profile != nil && !changes.isEmpty) ? (isApplying ? "Applying…" : "Apply Import") : nil,
+                primaryTitle: primaryActionTitle,
                 isPrimaryDisabled: !hasApplicableChanges,
                 isBusy: isApplying,
                 onCancel: { dismiss() },
                 onPrimary: applyImport
             )
         }
-        .padding(20)
+        .padding(16)
         .frame(minWidth: 620, idealWidth: 660, minHeight: 440, idealHeight: 480)
         .interactiveDismissDisabled(isApplying)
         .task(id: fileURL) {
             await loadProfile()
+        }
+        .onChange(of: scriptPolicy) { _, newPolicy in
+            guard let profile else { return }
+            changes = store.previewImport(profile, policy: newPolicy)
         }
     }
 
@@ -232,11 +313,9 @@ struct ImportProfileSheet: View {
             }.value
             guard !Task.isCancelled else { return }
             profile = decoded
-            let preview = store.previewImport(decoded)
+            let preview = store.previewImport(decoded, policy: scriptPolicy)
             changes = preview
-            isInspectorExpanded = decoded.containsMultiLineScripts
-                || decoded.containsNonWebURLs
-                || preview.contains { $0.warning != nil }
+            isInspectorExpanded = preview.contains(where: Self.isFlagged)
         } catch {
             guard !Task.isCancelled else { return }
             loadError = error.localizedDescription
@@ -249,7 +328,7 @@ struct ImportProfileSheet: View {
         isApplying = true
         Task {
             do {
-                try await store.applyImport(profile, disableExecutableScripts: disableExecutableScripts)
+                try await store.applyImport(profile, policy: scriptPolicy, sourceName: fileURL.lastPathComponent)
                 isApplying = false
                 dismiss()
             } catch {

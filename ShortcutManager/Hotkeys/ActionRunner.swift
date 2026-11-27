@@ -13,17 +13,18 @@ enum ActionRunner {
 
     @MainActor
     static func run(_ action: HotkeyAction) async -> Result {
+        do {
+            try action.validate()
+        } catch {
+            return Result(success: false, output: error.localizedDescription)
+        }
+
         switch action.kind {
         case .launchApp:
-            let bundleID = action.value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !bundleID.isEmpty,
-                  bundleID.unicodeScalars.allSatisfy({
-                      !CharacterSet.controlCharacters.contains($0)
-                          && !CharacterSet.newlines.contains($0)
-                          && !MenuShortcutValidator.isBidiControlScalar($0)
-                  }) else {
+            guard !containsDisallowedSingleLineScalar(action.value) else {
                 return Result(success: false, output: "Invalid application bundle identifier")
             }
+            let bundleID = action.value.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
                 return Result(success: false, output: "App not found: \(bundleID)")
             }
@@ -44,30 +45,25 @@ enum ActionRunner {
             }
 
         case .shellScript:
-            guard !action.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  !action.value.unicodeScalars.contains(where: { $0.value == 0 || MenuShortcutValidator.isBidiControlScalar($0) }) else {
-                return Result(success: false, output: "Invalid shell script")
-            }
             return await runProcess("/bin/zsh", ["-c", action.value])
 
         case .appleScript:
-            guard !action.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  !action.value.unicodeScalars.contains(where: { $0.value == 0 || MenuShortcutValidator.isBidiControlScalar($0) }) else {
-                return Result(success: false, output: "Invalid AppleScript")
-            }
             return await runProcess("/usr/bin/osascript", ["-e", action.value])
 
         case .runShortcut:
-            let name = action.value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty,
-                  name.unicodeScalars.allSatisfy({
-                      !CharacterSet.controlCharacters.contains($0)
-                          && !CharacterSet.newlines.contains($0)
-                          && !MenuShortcutValidator.isBidiControlScalar($0)
-                  }) else {
+            guard !containsDisallowedSingleLineScalar(action.value) else {
                 return Result(success: false, output: "Invalid shortcut name")
             }
+            let name = action.value.trimmingCharacters(in: .whitespacesAndNewlines)
             return await runProcess("/usr/bin/shortcuts", ["run", "--", name], environmentMode: .minimal)
+        }
+    }
+
+    private static func containsDisallowedSingleLineScalar(_ rawValue: String) -> Bool {
+        !rawValue.unicodeScalars.allSatisfy {
+            !CharacterSet.controlCharacters.contains($0)
+                && !CharacterSet.newlines.contains($0)
+                && !MenuShortcutValidator.isBidiControlScalar($0)
         }
     }
 
@@ -76,12 +72,15 @@ enum ActionRunner {
         "workflow", "pkg", "dmg", "osa", "tool", "py", "rb", "pl", "js", "mjs", "jar",
         "terminal", "inetloc", "webloc", "fileloc", "ftploc", "afploc", "mailloc",
         "action", "mpkg", "xip", "sparseimage", "sparsebundle", "iso", "img",
-        "cjs", "fish", "jxa", "prefpane", "saver", "mobileconfig"
+        "cjs", "fish", "jxa", "prefpane", "saver", "mobileconfig",
+        "shortcut", "url", "csh", "tcsh", "ksh", "swift", "php", "lua",
+        "cdr", "dmgpart", "mobileprovision"
     ]
 
     private static let blockedBundlePathExtensions: Set<String> = [
         "app", "scptd", "workflow",
-        "action", "prefpane", "saver", "bundle", "plugin", "xpc", "appex", "sparsebundle"
+        "action", "prefpane", "saver", "bundle", "plugin", "xpc", "appex", "sparsebundle",
+        "framework", "kext", "dext", "qlgenerator", "mdimporter"
     ]
 
     private static let blockedUTTypes: [UTType] = [
@@ -94,13 +93,11 @@ enum ActionRunner {
     }
 
     static func validateOpenURL(_ rawValue: String) -> URLValidationResult {
+        guard !containsDisallowedSingleLineScalar(rawValue) else {
+            return .failure("Invalid URL")
+        }
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              trimmed.unicodeScalars.allSatisfy({
-                  !CharacterSet.controlCharacters.contains($0)
-                      && !CharacterSet.newlines.contains($0)
-                      && !MenuShortcutValidator.isBidiControlScalar($0)
-              }) else {
+        guard !trimmed.isEmpty else {
             return .failure("Invalid URL")
         }
 

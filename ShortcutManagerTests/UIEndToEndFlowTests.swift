@@ -1269,4 +1269,127 @@ final class UIEndToEndFlowTests: XCTestCase {
         XCTAssertNotNil(customDeleteErr)
         XCTAssertTrue(deleteUI.hasUnsavedDetailEdits, "Failed CustomHotkey delete must NOT clear hasUnsavedDetailEdits")
     }
+
+    func testFlow17_ScriptGuardLivePolicyReviewBannersAndMenuBarDisabledFooter() async throws {
+        let start = Date()
+        let store = makeStore()
+        await store.reloadAll()
+
+        let blockedItem = CustomHotkey(
+            name: "Blocked Target",
+            combo: nil,
+            action: HotkeyAction(kind: .openURL, value: "terminal:")
+        )
+        let guardedScript = CustomHotkey(
+            name: "Imported Shell",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_D), modifiers: [.control, .option, .command]),
+            action: HotkeyAction(kind: .shellScript, value: "echo line1\necho line2"),
+            isEnabled: true
+        )
+        let missingApp = CustomHotkey(
+            name: "Missing App",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_M), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .launchApp, value: "com.example.DefinitelyMissingApp"),
+            isEnabled: true
+        )
+
+        let profile = ShortcutProfile(custom: [blockedItem, guardedScript, missingApp])
+        let profileURL = tempDir.appendingPathComponent("guard-flow.json")
+        try ProfileCodec.encode(profile).write(to: profileURL)
+
+        // 1. ImportProfileSheet hosts cleanly with only .environment(store)
+        let (importWindow, _) = hostInWindow(
+            ImportProfileSheet(fileURL: profileURL)
+                .environment(store),
+            size: NSSize(width: 660, height: 480)
+        )
+        try await Task.sleep(for: .milliseconds(200))
+        pumpRunLoop()
+        XCTAssertNotNil(allSubviews(in: importWindow.contentView).compactMap { $0 as? NSTableView }.first)
+        assertAllPickersValid(in: importWindow.contentView, since: start)
+        importWindow.orderOut(nil)
+
+        // Live policy parity: preview changes reflect .disableGuarded -> .skipGuarded -> .allowGuarded
+        XCTAssertTrue(ImportProfileSheet.hasApplicableChanges(in: store.previewImport(profile, policy: .disableGuarded)))
+        let skipPreview = store.previewImport(profile, policy: .skipGuarded)
+        XCTAssertEqual(skipPreview.first(where: { $0.title == "Imported Shell" })?.kind, .skipped)
+        XCTAssertEqual(skipPreview.first(where: { $0.title == "Missing App" })?.advisoryNote, "Not installed on this Mac")
+
+        // 2. Host MainView cleanly first to capture baseline table height, then apply guarded import
+        let ui = UIState()
+        ui.sidebar = .custom
+        let (mainWindow, _) = hostInWindow(
+            MainView()
+                .environment(store)
+                .environment(ui)
+        )
+        defer { mainWindow.orderOut(nil) }
+        try store.addCustomHotkey(CustomHotkey(
+            name: "Seeded Custom",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_K), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")
+        ))
+        pumpRunLoop()
+        mainWindow.layoutIfNeeded()
+        let baselineHeight = tableScrollHeight(in: mainWindow.contentView)
+
+        try await store.applyImport(profile, sourceName: "guard-flow.json")
+        XCTAssertNil(store.customHotkey(id: blockedItem.id))
+        XCTAssertEqual(store.customHotkey(id: guardedScript.id)?.isEnabled, false)
+        XCTAssertEqual(store.customHotkey(id: missingApp.id)?.isEnabled, true)
+        XCTAssertEqual(store.unreviewedImportedHotkeyIDs, [guardedScript.id])
+        XCTAssertEqual(store.pendingImportedReviewIDs, [guardedScript.id])
+
+        // 3. MainView renders both review banner and skipped-warnings banner, and clears each independently
+        ui.selectedEntryID = ShortcutEntry.id(forCustom: guardedScript.id)
+        pumpRunLoop()
+        mainWindow.layoutIfNeeded()
+        mainWindow.displayIfNeeded()
+        let topBothBanners = entriesTableView(in: mainWindow.contentView)?.enclosingScrollView?.superview?.frame.minY ?? 0
+        XCTAssertGreaterThan(topBothBanners, 100, "Both summary and skipped-warnings banners must offset table top")
+
+        store.lastImportWarnings = []
+        pumpRunLoop()
+        mainWindow.layoutIfNeeded()
+        mainWindow.displayIfNeeded()
+        let topSummaryOnly = entriesTableView(in: mainWindow.contentView)?.enclosingScrollView?.superview?.frame.minY ?? 0
+        XCTAssertLessThan(topSummaryOnly, topBothBanners)
+        XCTAssertGreaterThan(topSummaryOnly, 60, "Summary review banner must offset table top after warnings are dismissed")
+
+        // ProfilesSettingsTab mounts cleanly and shows Last Import review banner button
+        let (profilesWindow, _) = hostInWindow(
+            ProfilesSettingsTab(presentedSheet: .constant(nil))
+                .environment(store)
+                .environment(ui),
+            size: NSSize(width: 660, height: 480)
+        )
+        defer { profilesWindow.orderOut(nil) }
+        assertAllPickersValid(in: profilesWindow.contentView, since: start)
+        let reviewBannerFocusRings = allSubviews(in: profilesWindow.contentView)
+            .filter { String(describing: type(of: $0)) == "_FocusRingView" }
+            .map { $0.convert($0.bounds, to: profilesWindow.contentView) }
+            .filter { $0.minY > 180 && $0.width < 200 }
+        XCTAssertFalse(reviewBannerFocusRings.isEmpty, "ProfilesSettingsTab must render Review Disabled button when pending review items exist")
+
+        // Marking reviewed clears unreviewedImportedHotkeyIDs and restores MainView table geometry to baseline
+        store.markImportedHotkeyReviewed(guardedScript.id)
+        pumpRunLoop()
+        mainWindow.layoutIfNeeded()
+        mainWindow.displayIfNeeded()
+        let topAfterReviewed = entriesTableView(in: mainWindow.contentView)?.enclosingScrollView?.superview?.frame.minY ?? 0
+        XCTAssertTrue(store.unreviewedImportedHotkeyIDs.isEmpty)
+        XCTAssertTrue(store.pendingImportedReviewIDs.isEmpty)
+        XCTAssertLessThan(topAfterReviewed, topSummaryOnly)
+        XCTAssertEqual(tableScrollHeight(in: mainWindow.contentView), baselineHeight, accuracy: 1)
+
+        // 4. MenuBarView lists active custom hotkeys first + shows disabled review link within 360x560 budget
+        let menuHost = NSHostingView(
+            rootView: MenuBarView()
+                .environment(store)
+                .environment(ui)
+        )
+        let menuSize = menuHost.fittingSize
+        XCTAssertEqual(menuSize.width, 360, accuracy: 1)
+        XCTAssertLessThanOrEqual(menuSize.height, 560)
+    }
 }

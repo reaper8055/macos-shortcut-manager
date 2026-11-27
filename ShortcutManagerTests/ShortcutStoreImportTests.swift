@@ -97,7 +97,7 @@ final class ShortcutStoreImportTests: XCTestCase {
         XCTAssertTrue(profile.containsExecutableScripts)
 
         let syncBefore = backend.synchronizeCount
-        try await store.applyImport(profile, disableExecutableScripts: true)
+        try await store.applyImport(profile, policy: .disableGuarded)
         let syncAfter = backend.synchronizeCount
 
         // Batch symbolic updates synchronize only once for com.apple.symbolichotkeys (+1 for com.apple.Safari, +1 for universalaccess)
@@ -172,7 +172,7 @@ final class ShortcutStoreImportTests: XCTestCase {
         XCTAssertTrue(customPreview?.warning?.contains("UUID collision") == true)
         XCTAssertTrue(customPreview?.fullDetails?.contains("echo line2") == true)
 
-        try await store.applyImport(profile, disableExecutableScripts: true)
+        try await store.applyImport(profile)
         XCTAssertFalse(store.lastImportWarnings.isEmpty)
         XCTAssertEqual(store.customHotkeys.count, 2)
         XCTAssertEqual(store.customHotkey(id: existingID)?.name, "Existing Hotkey")
@@ -180,6 +180,10 @@ final class ShortcutStoreImportTests: XCTestCase {
         XCTAssertNotNil(importedCopy)
         XCTAssertNotEqual(importedCopy?.id, existingID)
         XCTAssertEqual(importedCopy?.isEnabled, false)
+        if let newID = importedCopy?.id {
+            XCTAssertTrue(store.unreviewedImportedHotkeyIDs.contains(newID))
+            XCTAssertEqual(store.lastImportSummary?.disabledByGuardIDs, [newID])
+        }
     }
 
     func testProfileImportSkipsInvalidKeyEquivalentAndEmptyTitleWhileImportingValidEntries() async throws {
@@ -223,8 +227,15 @@ final class ShortcutStoreImportTests: XCTestCase {
         try await store.applyImport(profile)
         XCTAssertEqual(store.backups.count, 1, "First write via applyImport must create only one initial backup")
 
-        // Second import when a backup already exists creates a dedicated pre-import snapshot
+        // Importing the exact same profile again has no changes -> creates 0 extra backups
         try await store.applyImport(profile)
+        XCTAssertEqual(store.backups.count, 1, "No-op repeat import must not create an extra snapshot")
+
+        // Second import with an actual change when a backup already exists creates a dedicated pre-import snapshot
+        let updatedProfile = ShortcutProfile(
+            appMenus: [.init(domain: "com.apple.Safari", menuTitle: "Show Bookmarks", keyEquivalent: "@b")]
+        )
+        try await store.applyImport(updatedProfile)
         XCTAssertEqual(store.backups.count, 2)
         XCTAssertTrue(store.backups.contains { $0.reason == "Before profile import" })
     }
@@ -393,5 +404,283 @@ final class ShortcutStoreImportTests: XCTestCase {
             return false
         }
         XCTAssertEqual(store.customHotkey(id: valid.id)?.action.value, "com.apple.Finder")
+    }
+
+    func testPolicyMatrixPreviewPlanParityAndZeroBackupOnSkipGuarded() async throws {
+        let safeDoc = tempDir.appendingPathComponent("notes.txt")
+        try Data("hello\n".utf8).write(to: safeDoc)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: safeDoc.path)
+
+        let blockedItem = CustomHotkey(
+            name: "Blocked Tool",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_1), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .openURL, value: "/Applications/Safari.app"),
+            isEnabled: true
+        )
+        let shellItem = CustomHotkey(
+            name: "Shell",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_2), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .shellScript, value: "echo ok"),
+            isEnabled: true
+        )
+        let appleItem = CustomHotkey(
+            name: "AppleScript",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_3), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .appleScript, value: "beep"),
+            isEnabled: true
+        )
+        let shortcutItem = CustomHotkey(
+            name: "Shortcut",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_4), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .runShortcut, value: "Daily"),
+            isEnabled: true
+        )
+        let localItem = CustomHotkey(
+            name: "Notes",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_5), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .openURL, value: safeDoc.path),
+            isEnabled: true
+        )
+        let webItem = CustomHotkey(
+            name: "Web",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_6), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .openURL, value: "https://example.com"),
+            isEnabled: true
+        )
+        let terminalAppItem = CustomHotkey(
+            name: "Terminal",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_7), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal"),
+            isEnabled: true
+        )
+
+        let guardedOnlyProfile = ShortcutProfile(custom: [blockedItem, shellItem, appleItem, shortcutItem, localItem])
+
+        // 1. Script-only .skipGuarded creates 0 backups and 0 disk writes
+        let skipStore = makeStore()
+        await skipStore.reloadAll()
+        let skipPreview = skipStore.previewImport(guardedOnlyProfile, policy: .skipGuarded)
+        XCTAssertTrue(skipPreview.allSatisfy { $0.kind == .skipped })
+        XCTAssertFalse(ImportProfileSheet.hasApplicableChanges(in: skipPreview))
+
+        try await skipStore.applyImport(guardedOnlyProfile, policy: .skipGuarded, sourceName: "guarded.json")
+        XCTAssertTrue(skipStore.backups.isEmpty, "Skip-only import must create 0 backups")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: storage.fileURL.path), "Skip-only import must perform 0 disk writes")
+        XCTAssertEqual(skipStore.lastImportWarnings.count, 5)
+        XCTAssertNil(skipStore.lastImportSummary)
+
+        // 2. Default policy (.disableGuarded) imports guarded disabled, skips blocked, keeps Terminal & Web enabled
+        let mixedProfile = ShortcutProfile(custom: [blockedItem, shellItem, appleItem, shortcutItem, localItem, webItem, terminalAppItem])
+        let disableStore = ShortcutStore.makeTestStore(
+            in: tempDir.appendingPathComponent("DisableStore", isDirectory: true),
+            backend: InMemoryPreferencesBackend.seededBaseline()
+        )
+        await disableStore.reloadAll()
+
+        let disablePreview = disableStore.previewImport(mixedProfile)
+        XCTAssertEqual(disablePreview.first(where: { $0.title == "Blocked Tool" })?.kind, .skipped)
+        XCTAssertEqual(disablePreview.first(where: { $0.title == "Blocked Tool" })?.risk, .blocked(reason: "Blocked executable, script, or application target"))
+        XCTAssertEqual(disablePreview.first(where: { $0.title == "Shell" })?.actionDisplayLabel, "Add (Disabled)")
+        XCTAssertEqual(disablePreview.first(where: { $0.title == "Notes" })?.actionDisplayLabel, "Add (Disabled)")
+        XCTAssertEqual(disablePreview.first(where: { $0.title == "Web" })?.actionDisplayLabel, "Add")
+        XCTAssertEqual(disablePreview.first(where: { $0.title == "Terminal" })?.risk, .safe)
+
+        try await disableStore.applyImport(mixedProfile, sourceName: "mixed.json")
+        XCTAssertNil(disableStore.customHotkey(id: blockedItem.id))
+        XCTAssertEqual(disableStore.customHotkey(id: shellItem.id)?.isEnabled, false)
+        XCTAssertEqual(disableStore.customHotkey(id: appleItem.id)?.isEnabled, false)
+        XCTAssertEqual(disableStore.customHotkey(id: shortcutItem.id)?.isEnabled, false)
+        XCTAssertEqual(disableStore.customHotkey(id: localItem.id)?.isEnabled, false)
+        XCTAssertEqual(disableStore.customHotkey(id: webItem.id)?.isEnabled, true)
+        XCTAssertEqual(disableStore.customHotkey(id: terminalAppItem.id)?.isEnabled, true)
+        XCTAssertEqual(disableStore.lastImportSummary?.appliedCount, 6)
+        XCTAssertEqual(
+            Set(disableStore.lastImportSummary?.disabledByGuardIDs ?? []),
+            [shellItem.id, appleItem.id, shortcutItem.id, localItem.id]
+        )
+        XCTAssertEqual(
+            disableStore.unreviewedImportedHotkeyIDs,
+            [shellItem.id, appleItem.id, shortcutItem.id, localItem.id]
+        )
+
+        // Marking reviewed + deleting prunes unreviewedImportedHotkeyIDs
+        disableStore.markImportedHotkeyReviewed(shellItem.id)
+        XCTAssertFalse(disableStore.unreviewedImportedHotkeyIDs.contains(shellItem.id))
+        try disableStore.deleteCustomHotkey(id: appleItem.id)
+        XCTAssertFalse(disableStore.unreviewedImportedHotkeyIDs.contains(appleItem.id))
+
+        // 3. .allowGuarded imports guarded items enabled while still blocking .blocked
+        let allowStore = ShortcutStore.makeTestStore(
+            in: tempDir.appendingPathComponent("AllowStore", isDirectory: true),
+            backend: InMemoryPreferencesBackend.seededBaseline()
+        )
+        await allowStore.reloadAll()
+        try await allowStore.applyImport(mixedProfile, policy: .allowGuarded, sourceName: "mixed.json")
+        XCTAssertNil(allowStore.customHotkey(id: blockedItem.id))
+        XCTAssertEqual(allowStore.customHotkey(id: shellItem.id)?.isEnabled, true)
+        XCTAssertEqual(allowStore.customHotkey(id: appleItem.id)?.isEnabled, true)
+        XCTAssertEqual(allowStore.customHotkey(id: shortcutItem.id)?.isEnabled, true)
+        XCTAssertEqual(allowStore.customHotkey(id: localItem.id)?.isEnabled, true)
+        XCTAssertTrue(allowStore.unreviewedImportedHotkeyIDs.isEmpty)
+    }
+
+    func testMatchingExistingScriptsIntraProfileDuplicatesAndCollisionPolicies() async throws {
+        let store = makeStore()
+        await store.reloadAll()
+
+        let identicalScript = CustomHotkey(
+            name: "Existing Enabled Script",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_E), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .shellScript, value: "echo keep-me-enabled"),
+            isEnabled: true
+        )
+        let disabledExistingScript = CustomHotkey(
+            name: "Existing Disabled Script",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_D), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .shellScript, value: "echo disabled"),
+            isEnabled: false
+        )
+        try store.addCustomHotkey(identicalScript)
+        try store.addCustomHotkey(disabledExistingScript)
+
+        // JSON has:
+        // - identicalScript (identical -> must stay .unchanged and remain enabled!)
+        // - disabledExistingScript with isEnabled: true -> under .disableGuarded becomes .unchanged with "Kept disabled by Script Guard"
+        // - intra-profile duplicate UUID pair (dupA followed by dupB sharing dupUUID)
+        var jsonDisabledMatchesAfterGuard = disabledExistingScript
+        jsonDisabledMatchesAfterGuard.isEnabled = true
+
+        let dupUUID = UUID()
+        let dupA = CustomHotkey(
+            id: dupUUID,
+            name: "First Dup",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_1), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Safari"),
+            isEnabled: true
+        )
+        let dupB = CustomHotkey(
+            id: dupUUID,
+            name: "Second Dup Script",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_2), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .shellScript, value: "echo collision"),
+            isEnabled: true
+        )
+
+        let profile = ShortcutProfile(custom: [identicalScript, jsonDisabledMatchesAfterGuard, dupA, dupB])
+
+        // Preview under .disableGuarded
+        let disablePreview = store.previewImport(profile, policy: .disableGuarded)
+        XCTAssertEqual(disablePreview.count, 4)
+        XCTAssertEqual(disablePreview[0].kind, .unchanged)
+        XCTAssertEqual(disablePreview[1].kind, .unchanged)
+        XCTAssertEqual(disablePreview[1].advisoryNote, "Kept disabled by Script Guard")
+        XCTAssertEqual(disablePreview[2].kind, .add)
+        XCTAssertFalse(disablePreview[2].hasUUIDCollision)
+        XCTAssertEqual(disablePreview[3].kind, .add)
+        XCTAssertTrue(disablePreview[3].hasUUIDCollision)
+        XCTAssertEqual(disablePreview[3].actionDisplayLabel, "Add (Disabled)")
+
+        // Under .skipGuarded, colliding guarded item dupB must have kind == .skipped and hasUUIDCollision == false
+        let skipPreview = store.previewImport(profile, policy: .skipGuarded)
+        XCTAssertEqual(skipPreview[3].kind, .skipped)
+        XCTAssertFalse(skipPreview[3].hasUUIDCollision)
+
+        try await store.applyImport(profile, policy: .disableGuarded)
+        XCTAssertEqual(store.customHotkey(id: identicalScript.id)?.isEnabled, true, "Identical existing enabled script must not be disabled")
+        XCTAssertEqual(store.customHotkey(id: disabledExistingScript.id)?.isEnabled, false)
+        XCTAssertEqual(store.customHotkeys.count, 4)
+        let importedDupB = try XCTUnwrap(store.customHotkeys.first { $0.name == "Second Dup Script" })
+        XCTAssertNotEqual(importedDupB.id, dupUUID)
+        XCTAssertFalse(importedDupB.isEnabled)
+        XCTAssertEqual(store.unreviewedImportedHotkeyIDs, [importedDupB.id])
+        XCTAssertEqual(store.lastImportSummary?.disabledByGuardIDs, [importedDupB.id])
+    }
+
+    func testBackupAndRestorePreservesEnabledScriptsShortcutsAndLocalFiles() async throws {
+        let safeDoc = tempDir.appendingPathComponent("guide.md")
+        try Data("# Guide\n".utf8).write(to: safeDoc)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: safeDoc.path)
+
+        let store = makeStore()
+        await store.reloadAll()
+
+        let shellHK = CustomHotkey(
+            name: "Enabled Shell",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_1), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .shellScript, value: "echo alive"),
+            isEnabled: true
+        )
+        let appleHK = CustomHotkey(
+            name: "Enabled AppleScript",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_2), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .appleScript, value: "beep"),
+            isEnabled: true
+        )
+        let shortcutHK = CustomHotkey(
+            name: "Enabled Shortcut",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_3), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .runShortcut, value: "Morning Routine"),
+            isEnabled: true
+        )
+        let localHK = CustomHotkey(
+            name: "Enabled Local File",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_4), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .openURL, value: safeDoc.path),
+            isEnabled: true
+        )
+        try store.addCustomHotkey(shellHK)
+        try store.addCustomHotkey(appleHK)
+        try store.addCustomHotkey(shortcutHK)
+        try store.addCustomHotkey(localHK)
+
+        try await store.createBackup(reason: "With Enabled Guarded Hotkeys")
+        let backup = try XCTUnwrap(store.backups.first { $0.reason == "With Enabled Guarded Hotkeys" })
+
+        try store.deleteCustomHotkey(id: shellHK.id)
+        try store.deleteCustomHotkey(id: appleHK.id)
+        try store.deleteCustomHotkey(id: shortcutHK.id)
+        try store.deleteCustomHotkey(id: localHK.id)
+        XCTAssertTrue(store.customHotkeys.isEmpty)
+
+        try await store.restore(backup)
+        XCTAssertEqual(store.customHotkey(id: shellHK.id)?.isEnabled, true)
+        XCTAssertEqual(store.customHotkey(id: appleHK.id)?.isEnabled, true)
+        XCTAssertEqual(store.customHotkey(id: shortcutHK.id)?.isEnabled, true)
+        XCTAssertEqual(store.customHotkey(id: localHK.id)?.isEnabled, true)
+        XCTAssertTrue(store.unreviewedImportedHotkeyIDs.isEmpty)
+    }
+
+    func testLaunchAppFriendlyNameAndMissingAppAdvisoryNote() {
+        let installedTerminal = CustomHotkey(
+            name: "Open Terminal",
+            combo: nil,
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal"),
+            isEnabled: true
+        )
+        let missingApp = CustomHotkey(
+            name: "Open Missing",
+            combo: nil,
+            action: HotkeyAction(kind: .launchApp, value: "com.example.MissingApp"),
+            isEnabled: true
+        )
+
+        let changes = ProfileImportPlanner.preview(
+            ShortcutProfile(custom: [installedTerminal, missingApp]),
+            systemEntries: [],
+            existingAppMenuShortcuts: { _ in [:] },
+            customHotkeys: [],
+            policy: .disableGuarded,
+            layout: .usANSI,
+            isAppInstalled: { $0 == "com.apple.Terminal" }
+        )
+
+        XCTAssertEqual(changes.count, 2)
+        XCTAssertEqual(changes[0].risk, .safe)
+        XCTAssertFalse(changes[0].disabledByPolicy)
+        XCTAssertNil(changes[0].advisoryNote)
+
+        XCTAssertEqual(changes[1].risk, .safe)
+        XCTAssertFalse(changes[1].disabledByPolicy)
+        XCTAssertEqual(changes[1].advisoryNote, "Not installed on this Mac")
     }
 }

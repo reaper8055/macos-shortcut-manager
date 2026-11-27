@@ -19,6 +19,23 @@ struct ProfileChange: Identifiable, Hashable, Sendable {
     let fullDetails: String?
     let warning: String?
     let hasUUIDCollision: Bool
+    let risk: ActionImportRisk?
+    let disabledByPolicy: Bool
+    let isMultiLine: Bool
+    let advisoryNote: String?
+
+    var actionDisplayLabel: String {
+        guard disabledByPolicy else { return kind.rawValue }
+        switch kind {
+        case .add: return "Add (Disabled)"
+        case .change: return "Change (Disabled)"
+        case .unchanged, .skipped: return kind.rawValue
+        }
+    }
+
+    var isBlocked: Bool {
+        risk?.isBlocked == true
+    }
 
     init(
         id: UUID = UUID(),
@@ -30,7 +47,11 @@ struct ProfileChange: Identifiable, Hashable, Sendable {
         details: String? = nil,
         fullDetails: String? = nil,
         warning: String? = nil,
-        hasUUIDCollision: Bool = false
+        hasUUIDCollision: Bool = false,
+        risk: ActionImportRisk? = nil,
+        disabledByPolicy: Bool = false,
+        isMultiLine: Bool = false,
+        advisoryNote: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -42,5 +63,9 @@ struct ProfileChange: Identifiable, Hashable, Sendable {
         self.fullDetails = fullDetails
         self.warning = warning
         self.hasUUIDCollision = hasUUIDCollision
+        self.risk = risk
+        self.disabledByPolicy = disabledByPolicy
+        self.isMultiLine = isMultiLine
+        self.advisoryNote = advisoryNote
     }
 }

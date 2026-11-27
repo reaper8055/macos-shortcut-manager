@@ -385,12 +385,15 @@ final class UILayoutGeometryTests: XCTestCase {
 
         let importBannerHost = NSHostingView(
             rootView: ImportWarningsBanner(
-                containsExecutableScripts: true,
+                hasBlockedItems: true,
+                hasExecutableScripts: true,
+                hasLocalFiles: true,
                 hasMultiLineScripts: true,
-                hasNonWebURLs: true,
                 hasCollisions: true,
-                hasSkippedItems: true,
-                disableExecutableScripts: .constant(true)
+                hasOtherSkippedItems: true,
+                hasEnabledGuardedActions: true,
+                isInspectorExpanded: false,
+                scriptPolicy: .constant(.disableGuarded)
             )
             .frame(width: 340)
         )
@@ -860,6 +863,13 @@ final class UILayoutGeometryTests: XCTestCase {
         store.backgroundError = PresentableError(title: "Sync Error", message: "Background sync failed")
         store.needsLogout = true
         store.customHotkeysPaused = true
+        store.recordImportedGuardedHotkeys([hk2.id])
+        store.lastImportSummary = ImportSummary(
+            sourceName: "test.json",
+            appliedCount: 1,
+            disabledByGuardIDs: [hk2.id],
+            skippedMessages: ["Warning 1"]
+        )
         store.lastImportWarnings = ["Warning 1", "Warning 2"]
         let ui = UIState()
         let filterSession = RecorderSession()
@@ -880,5 +890,51 @@ final class UILayoutGeometryTests: XCTestCase {
         XCTAssertEqual(filterRecordingFrame.width, filterInitialFrame.width, accuracy: 0.5)
         filterSession.stop(store: store)
         pumpRunLoop()
+    }
+
+    func testGuardedImportProfileSheetAtMinBoundsFitsFooter() async throws {
+        let tempDir = try TemporaryDirectory(prefix: "UILayoutGuardedImport")
+        defer { tempDir.cleanup() }
+        let store = ShortcutStore.makeTestStore(in: tempDir.url, backend: InMemoryPreferencesBackend.seededBaseline())
+        await store.reloadAll()
+
+        let safeDoc = tempDir.appendingPathComponent("notes.txt")
+        try Data("hello\n".utf8).write(to: safeDoc)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: safeDoc.path)
+
+        let existing = CustomHotkey(
+            name: "Existing",
+            combo: nil,
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")
+        )
+        try store.addCustomHotkey(existing)
+
+        let guardedProfile = ShortcutProfile(custom: [
+            CustomHotkey(name: "Blocked", combo: nil, action: HotkeyAction(kind: .openURL, value: "/tmp/evil.sh")),
+            CustomHotkey(id: existing.id, name: "Multi Script", combo: KeyCombo(keyCode: UInt16(kVK_ANSI_D), modifiers: [.control, .option, .command]), action: HotkeyAction(kind: .shellScript, value: "echo 1\necho 2")),
+            CustomHotkey(name: "Local Notes", combo: nil, action: HotkeyAction(kind: .openURL, value: safeDoc.path))
+        ])
+        let profileURL = tempDir.appendingPathComponent("guarded-profile.json")
+        try ProfileCodec.encode(guardedProfile).write(to: profileURL)
+
+        let (importWindow, _) = hostInWindow(
+            ImportProfileSheet(fileURL: profileURL)
+                .environment(store),
+            size: NSSize(width: 660, height: 480)
+        )
+        defer { importWindow.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(200))
+        pumpRunLoop()
+
+        XCTAssertLessThanOrEqual(importWindow.minSize.width, 660)
+        XCTAssertLessThanOrEqual(importWindow.minSize.height, 480)
+        let footerFocusRings = focusRingFrames(in: importWindow.contentView)
+            .filter { $0.minY >= 400 }
+            .sorted { $0.minX < $1.minX }
+        XCTAssertEqual(footerFocusRings.count, 2, "Guarded ImportProfileSheet must render both Cancel and Apply Import inside 660x480")
+        for frame in footerFocusRings {
+            XCTAssertLessThanOrEqual(frame.maxY, 480)
+            XCTAssertLessThanOrEqual(frame.maxX, 660)
+        }
     }
 }

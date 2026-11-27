@@ -162,48 +162,128 @@ final class ActionRunnerTests: XCTestCase {
         }
     }
 
+    func testNewBlockedExtensionsBundlePathsSchemesAndTrailingNewlines() {
+        for ext in ["shortcut", "url", "csh", "tcsh", "ksh", "swift", "php", "lua", "cdr", "dmgpart", "mobileprovision"] {
+            let target = tempDir.appendingPathComponent("payload.\(ext)").path
+            if case .failure = ActionRunner.validateOpenURL(target) {
+                // expected
+            } else {
+                XCTFail("Expected extension .\(ext) to be blocked")
+            }
+        }
+
+        for bundleExt in ["framework", "kext", "dext", "qlgenerator", "mdimporter"] {
+            let insideBundle = tempDir.appendingPathComponent("Sample.\(bundleExt)/Versions/A/Resources/readme.txt").path
+            if case .failure = ActionRunner.validateOpenURL(insideBundle) {
+                // expected
+            } else {
+                XCTFail("Expected bundle path extension .\(bundleExt) to be blocked")
+            }
+        }
+
+        for badURL in ["terminal:", "terminal://localhost", "https://example.com\n", "https://example.com\r\n", "https://example.com\u{2028}"] {
+            if case .failure = ActionRunner.validateOpenURL(badURL) {
+                // expected
+            } else {
+                XCTFail("Expected \(badURL.debugDescription) to fail validateOpenURL")
+            }
+        }
+    }
+
+    func testHotkeyActionCRLFUnicodeNewlinesAndBundleValidation() throws {
+        let crlfAction = HotkeyAction(kind: .shellScript, value: "echo one\r\necho two")
+        XCTAssertTrue(crlfAction.isMultiLine)
+        XCTAssertEqual(crlfAction.summary, "Shell: echo one")
+        XCTAssertNoThrow(try crlfAction.validate())
+
+        for unicodeNewline in ["\u{2028}", "\u{2029}", "\u{0085}", "\u{000B}", "\u{000C}"] {
+            let action = HotkeyAction(kind: .shellScript, value: "echo one\(unicodeNewline)echo two")
+            XCTAssertTrue(action.isMultiLine)
+            XCTAssertEqual(action.summary, "Shell: echo one")
+            XCTAssertThrowsError(try action.validate(), "Expected disallowed newline scalar \(unicodeNewline.debugDescription) to fail")
+
+            let appleAction = HotkeyAction(kind: .appleScript, value: "beep\(unicodeNewline)beep")
+            XCTAssertThrowsError(try appleAction.validate())
+        }
+
+        XCTAssertNoThrow(try HotkeyAction(kind: .launchApp, value: "com.apple.Terminal").validate())
+        XCTAssertEqual(
+            HotkeyAction(kind: .launchApp, value: "com.apple.Terminal").displaySummary(appName: { $0 == "com.apple.Terminal" ? "Terminal" : $0 }),
+            "Launch Terminal (com.apple.Terminal)"
+        )
+
+        for badSingleLine in [
+            HotkeyAction(kind: .openURL, value: "https://example.com\n"),
+            HotkeyAction(kind: .runShortcut, value: "Daily\n"),
+            HotkeyAction(kind: .launchApp, value: "com.apple.Terminal\n"),
+            HotkeyAction(kind: .launchApp, value: "com.apple/Terminal"),
+            HotkeyAction(kind: .launchApp, value: "com.apple\\Terminal"),
+            HotkeyAction(kind: .launchApp, value: "com.apple..Terminal"),
+            HotkeyAction(kind: .launchApp, value: "com.apple Terminal")
+        ] {
+            XCTAssertThrowsError(try badSingleLine.validate(), "Expected \(badSingleLine) to fail validate()")
+        }
+    }
+
     func testRunSurfacesValidationMessagesForInvalidInputsAndMissingApp() async {
         let badURLRun = await ActionRunner.run(HotkeyAction(kind: .openURL, value: "https://"))
         XCTAssertFalse(badURLRun.success)
         XCTAssertEqual(badURLRun.output, "Invalid HTTP(S) URL")
 
+        let trailingNewlineURL = await ActionRunner.run(HotkeyAction(kind: .openURL, value: "https://example.com\n"))
+        XCTAssertFalse(trailingNewlineURL.success)
+        XCTAssertEqual(trailingNewlineURL.output, HotkeyAction.ValidationError.invalidCharacters.localizedDescription)
+
+        let terminalScheme = await ActionRunner.run(HotkeyAction(kind: .openURL, value: "terminal:"))
+        XCTAssertFalse(terminalScheme.success)
+        XCTAssertTrue(terminalScheme.output.contains("Blocked URL scheme"))
+
         let blankURL = await ActionRunner.run(HotkeyAction(kind: .openURL, value: "   "))
         XCTAssertFalse(blankURL.success)
+        XCTAssertEqual(blankURL.output, HotkeyAction.ValidationError.emptyValue.localizedDescription)
 
         let blankShortcut = await ActionRunner.run(HotkeyAction(kind: .runShortcut, value: "   "))
         XCTAssertFalse(blankShortcut.success)
-        XCTAssertEqual(blankShortcut.output, "Invalid shortcut name")
+        XCTAssertEqual(blankShortcut.output, HotkeyAction.ValidationError.emptyValue.localizedDescription)
 
         let missingApp = await ActionRunner.run(HotkeyAction(kind: .launchApp, value: "  com.example.DefinitelyMissingApp  "))
         XCTAssertFalse(missingApp.success)
         XCTAssertEqual(missingApp.output, "App not found: com.example.DefinitelyMissingApp")
 
+        let badBundleID = await ActionRunner.run(HotkeyAction(kind: .launchApp, value: "com.apple/Finder"))
+        XCTAssertFalse(badBundleID.success)
+        XCTAssertEqual(badBundleID.output, HotkeyAction.ValidationError.invalidBundleIdentifier.localizedDescription)
+
         let blankApp = await ActionRunner.run(HotkeyAction(kind: .launchApp, value: "   "))
         XCTAssertFalse(blankApp.success)
-        XCTAssertEqual(blankApp.output, "Invalid application bundle identifier")
+        XCTAssertEqual(blankApp.output, HotkeyAction.ValidationError.emptyValue.localizedDescription)
 
         let controlApp = await ActionRunner.run(HotkeyAction(kind: .launchApp, value: "com.apple.Finder\n--evil"))
         XCTAssertFalse(controlApp.success)
-        XCTAssertEqual(controlApp.output, "Invalid application bundle identifier")
+        XCTAssertEqual(controlApp.output, HotkeyAction.ValidationError.invalidCharacters.localizedDescription)
 
         let emptyShell = await ActionRunner.run(HotkeyAction(kind: .shellScript, value: "   \n "))
         XCTAssertFalse(emptyShell.success)
-        XCTAssertEqual(emptyShell.output, "Invalid shell script")
+        XCTAssertEqual(emptyShell.output, HotkeyAction.ValidationError.emptyValue.localizedDescription)
 
         let nulShell = await ActionRunner.run(HotkeyAction(kind: .shellScript, value: "echo hi\0echo bye"))
         XCTAssertFalse(nulShell.success)
-        XCTAssertEqual(nulShell.output, "Invalid shell script")
+        XCTAssertEqual(nulShell.output, HotkeyAction.ValidationError.invalidCharacters.localizedDescription)
 
         let bidiShell = await ActionRunner.run(HotkeyAction(kind: .shellScript, value: "echo \u{202E}hi"))
         XCTAssertFalse(bidiShell.success)
-        XCTAssertEqual(bidiShell.output, "Invalid shell script")
+        XCTAssertEqual(bidiShell.output, HotkeyAction.ValidationError.invalidCharacters.localizedDescription)
+
+        let lineSepShell = await ActionRunner.run(HotkeyAction(kind: .shellScript, value: "echo a\u{2028}echo b"))
+        XCTAssertFalse(lineSepShell.success)
+        XCTAssertEqual(lineSepShell.output, HotkeyAction.ValidationError.invalidCharacters.localizedDescription)
 
         let emptyAppleScript = await ActionRunner.run(HotkeyAction(kind: .appleScript, value: "   "))
         XCTAssertFalse(emptyAppleScript.success)
-        XCTAssertEqual(emptyAppleScript.output, "Invalid AppleScript")
+        XCTAssertEqual(emptyAppleScript.output, HotkeyAction.ValidationError.emptyValue.localizedDescription)
 
         let nulAppleScript = await ActionRunner.run(HotkeyAction(kind: .appleScript, value: "beep\0"))
         XCTAssertFalse(nulAppleScript.success)
-        XCTAssertEqual(nulAppleScript.output, "Invalid AppleScript")
+        XCTAssertEqual(nulAppleScript.output, HotkeyAction.ValidationError.invalidCharacters.localizedDescription)
     }
 }

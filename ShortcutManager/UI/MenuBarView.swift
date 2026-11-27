@@ -22,6 +22,18 @@ struct MenuBarView: View {
         return Array(store.filteredEntries(scope: .all, query: trimmedQuery, enabledOnly: true).prefix(8))
     }
 
+    private var enabledCustomHotkeys: [CustomHotkey] {
+        store.customHotkeys.filter(\.isEnabled)
+    }
+
+    private var disabledCustomHotkeys: [CustomHotkey] {
+        store.customHotkeys.filter { !$0.isEnabled }
+    }
+
+    private var orderedCustomHotkeys: [CustomHotkey] {
+        enabledCustomHotkeys + disabledCustomHotkeys
+    }
+
     private var hasScrollableMiddle: Bool {
         !trimmedQuery.isEmpty || !store.customHotkeys.isEmpty
     }
@@ -189,7 +201,7 @@ struct MenuBarView: View {
                     .font(.caption.bold())
                     .foregroundStyle(.secondary)
 
-                ForEach(store.customHotkeys.prefix(6)) { hotkey in
+                ForEach(orderedCustomHotkeys.prefix(6)) { hotkey in
                     let regError = store.hotkeyErrors[hotkey.id]
                     Button {
                         Task { await store.run(hotkey.action, hotkeyID: hotkey.id) }
@@ -233,6 +245,32 @@ struct MenuBarView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Show all \(store.customHotkeys.count) custom hotkeys in main window")
+                }
+
+                if !disabledCustomHotkeys.isEmpty {
+                    let disabledCount = disabledCustomHotkeys.count
+                    let reviewTitle = disabledCount == 1
+                        ? "1 disabled hotkey — Review…"
+                        : "\(disabledCount) disabled hotkeys — Review…"
+                    let targetID = disabledCustomHotkeys.first {
+                        store.unreviewedImportedHotkeyIDs.contains($0.id)
+                    }?.id ?? disabledCustomHotkeys.first?.id
+                    Button {
+                        ui.requestNavigate(
+                            sidebar: .custom,
+                            selecting: targetID.map { ShortcutEntry.id(forCustom: $0) },
+                            clearFilters: true
+                        )
+                        openMainWindow(selecting: nil)
+                    } label: {
+                        Label(reviewTitle, systemImage: "exclamationmark.shield")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(reviewTitle)
                 }
             }
         }

@@ -161,10 +161,12 @@ final class SecurityTests: XCTestCase {
         let shellPreview = preview.first { $0.title == "Untrusted Shell" }
         XCTAssertEqual(shellPreview?.details, "Shell: curl https://example.com | sh")
 
-        // Importing with disableExecutableScripts = true disables the shell hotkey while keeping Launch App enabled
-        try await store.applyImport(profile, disableExecutableScripts: true)
+        // Importing with default Script Guard (.disableGuarded) disables the shell hotkey while keeping Launch App enabled
+        try await store.applyImport(profile)
         XCTAssertEqual(store.customHotkey(id: shellHotkey.id)?.isEnabled, false)
         XCTAssertEqual(store.customHotkey(id: appHotkey.id)?.isEnabled, true)
+        XCTAssertEqual(store.unreviewedImportedHotkeyIDs, [shellHotkey.id])
+        XCTAssertEqual(store.lastImportSummary?.disabledByGuardIDs, [shellHotkey.id])
     }
 
     @MainActor
@@ -256,19 +258,36 @@ final class SecurityTests: XCTestCase {
     }
 
     @MainActor
-    func testNonWebOpenURLIsClassifiedAsExecutableAndDisabledOnImport() async throws {
+    func testBlockedURLsAlwaysSkippedAndLocalFilesGuardedByPolicy() async throws {
+        try FileManager.default.createDirectory(at: tempDir.url, withIntermediateDirectories: true)
+        let safeDoc = tempDir.appendingPathComponent("notes.txt")
+        try Data("hello".utf8).write(to: safeDoc)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: safeDoc.path)
+
         let store = ShortcutStore.makeTestStore(in: tempDir.url)
 
-        let localOpen = CustomHotkey(
-            name: "Local Script",
+        let blockedScriptOpen = CustomHotkey(
+            name: "Blocked Script Target",
             combo: KeyCombo(keyCode: UInt16(kVK_ANSI_L), modifiers: [.control, .option]),
             action: HotkeyAction(kind: .openURL, value: "/tmp/evil.sh"),
             isEnabled: true
         )
-        let customSchemeOpen = CustomHotkey(
-            name: "Custom Scheme",
+        let blockedSchemeOpen = CustomHotkey(
+            name: "Blocked Custom Scheme",
             combo: KeyCombo(keyCode: UInt16(kVK_ANSI_K), modifiers: [.control, .option]),
             action: HotkeyAction(kind: .openURL, value: "shortcuts://run-shortcut?name=Test"),
+            isEnabled: true
+        )
+        let blockedTerminalScheme = CustomHotkey(
+            name: "Blocked Terminal Scheme",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_M), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .openURL, value: "terminal:"),
+            isEnabled: true
+        )
+        let safeLocalDoc = CustomHotkey(
+            name: "Local Notes",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_N), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .openURL, value: safeDoc.path),
             isEnabled: true
         )
         let webOpen = CustomHotkey(
@@ -278,17 +297,34 @@ final class SecurityTests: XCTestCase {
             isEnabled: true
         )
 
-        XCTAssertTrue(localOpen.action.requiresTrustConfirmation)
-        XCTAssertTrue(customSchemeOpen.action.requiresTrustConfirmation)
-        XCTAssertFalse(webOpen.action.requiresTrustConfirmation)
+        XCTAssertTrue(blockedScriptOpen.action.importRisk().isBlocked)
+        XCTAssertTrue(blockedSchemeOpen.action.importRisk().isBlocked)
+        XCTAssertTrue(blockedTerminalScheme.action.importRisk().isBlocked)
+        XCTAssertEqual(safeLocalDoc.action.importRisk(), .localFile)
+        XCTAssertTrue(safeLocalDoc.action.importRisk().isGuardedByPolicy)
+        XCTAssertEqual(webOpen.action.importRisk(), .safe)
+        XCTAssertFalse(webOpen.action.importRisk().isGuardedByPolicy)
 
-        let profile = ShortcutProfile(custom: [localOpen, customSchemeOpen, webOpen])
-        XCTAssertTrue(profile.containsExecutableScripts)
-        try await store.applyImport(profile, disableExecutableScripts: true)
+        let profile = ShortcutProfile(custom: [blockedScriptOpen, blockedSchemeOpen, blockedTerminalScheme, safeLocalDoc, webOpen])
 
-        XCTAssertEqual(store.customHotkey(id: localOpen.id)?.isEnabled, false)
-        XCTAssertEqual(store.customHotkey(id: customSchemeOpen.id)?.isEnabled, false)
+        // Even under .allowGuarded, blocked URL targets must NEVER be imported
+        try await store.applyImport(profile, policy: .allowGuarded)
+        XCTAssertNil(store.customHotkey(id: blockedScriptOpen.id))
+        XCTAssertNil(store.customHotkey(id: blockedSchemeOpen.id))
+        XCTAssertNil(store.customHotkey(id: blockedTerminalScheme.id))
+        XCTAssertEqual(store.customHotkey(id: safeLocalDoc.id)?.isEnabled, true)
         XCTAssertEqual(store.customHotkey(id: webOpen.id)?.isEnabled, true)
+        XCTAssertEqual(store.lastImportWarnings.count, 3)
+
+        // Under default .disableGuarded on a fresh store, safe local file is imported disabled for review
+        let guardedStore = ShortcutStore.makeTestStore(in: tempDir.appendingPathComponent("Guarded", isDirectory: true))
+        try await guardedStore.applyImport(profile)
+        XCTAssertNil(guardedStore.customHotkey(id: blockedScriptOpen.id))
+        XCTAssertNil(guardedStore.customHotkey(id: blockedSchemeOpen.id))
+        XCTAssertNil(guardedStore.customHotkey(id: blockedTerminalScheme.id))
+        XCTAssertEqual(guardedStore.customHotkey(id: safeLocalDoc.id)?.isEnabled, false)
+        XCTAssertEqual(guardedStore.customHotkey(id: webOpen.id)?.isEnabled, true)
+        XCTAssertEqual(guardedStore.unreviewedImportedHotkeyIDs, [safeLocalDoc.id])
     }
 
     func testSecureFileIOReadSizeCapAndAppMenuDomainHardening() throws {

@@ -1,6 +1,23 @@
+import AppKit
 import Foundation
 
+/// Outcome of an applied `ShortcutProfile` import, used for post-import review banners.
+struct ImportSummary: Equatable, Sendable {
+    let sourceName: String
+    let appliedCount: Int
+    let disabledByGuardIDs: [UUID]
+    let skippedMessages: [String]
+}
+
 extension ShortcutStore {
+    private var isBundleInstalled: (String) -> Bool {
+        let installedIDs = Set(installedApps.map(\.bundleID))
+        return { bundleID in
+            installedIDs.contains(bundleID)
+                || NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil
+        }
+    }
+
     func makeProfile(includeSystem: Bool, includeAppMenus: Bool, includeCustom: Bool) -> ShortcutProfile {
         var profile = ShortcutProfile()
         if includeSystem {
@@ -21,24 +38,55 @@ extension ShortcutStore {
         return profile
     }
 
-    func previewImport(_ profile: ShortcutProfile) -> [ProfileChange] {
+    func previewImport(_ profile: ShortcutProfile, policy: ScriptImportPolicy = .default) -> [ProfileChange] {
         ProfileImportPlanner.preview(
             profile,
             systemEntries: systemEntries,
             existingAppMenuShortcuts: { appMenus.shortcuts(in: $0) },
             customHotkeys: customHotkeys,
-            layout: KeyboardLayout.shared
+            policy: policy,
+            layout: KeyboardLayout.shared,
+            isAppInstalled: isBundleInstalled
         )
     }
 
-    func applyImport(_ profile: ShortcutProfile, disableExecutableScripts: Bool = false) async throws {
+    func applyImport(
+        _ profile: ShortcutProfile,
+        policy: ScriptImportPolicy = .default,
+        sourceName: String? = nil
+    ) async throws {
         try await enqueueStoreOperation {
-            try await self.performApplyImport(profile, disableExecutableScripts: disableExecutableScripts)
+            try await self.performApplyImport(profile, policy: policy, sourceName: sourceName)
         }
     }
 
-    private func performApplyImport(_ profile: ShortcutProfile, disableExecutableScripts: Bool) async throws {
+    private func performApplyImport(
+        _ profile: ShortcutProfile,
+        policy: ScriptImportPolicy,
+        sourceName: String?
+    ) async throws {
+        guard !isShutDown else {
+            throw ShortcutStoreError.shutDown
+        }
         try ensureCustomStorageWritable()
+
+        let layout = KeyboardLayout.shared
+        let plan = ProfileImportPlanner.plan(
+            profile,
+            systemEntries: systemEntries,
+            existingAppMenuShortcuts: { appMenus.shortcuts(in: $0) },
+            existingCustomHotkeys: customHotkeys,
+            policy: policy,
+            layout: layout,
+            isAppInstalled: isBundleInstalled
+        )
+
+        guard plan.hasChanges else {
+            lastImportWarnings = plan.skippedMessages
+            lastImportSummary = nil
+            return
+        }
+
         let createdInitialBackup = try prepareForWriteWithStatus()
 
         if !createdInitialBackup {
@@ -49,15 +97,6 @@ extension ShortcutStore {
             }
             refreshBackups()
         }
-
-        let layout = KeyboardLayout.shared
-        let plan = ProfileImportPlanner.plan(
-            profile,
-            existingAppMenuShortcuts: { appMenus.shortcuts(in: $0) },
-            existingCustomHotkeys: customHotkeys,
-            disableExecutableScripts: disableExecutableScripts,
-            layout: layout
-        )
 
         let previous = StoreSnapshot.capture(
             symbolic: symbolic,
@@ -92,7 +131,19 @@ extension ShortcutStore {
             throw ShortcutStoreError.profileImportRolledBack(detail: error.localizedDescription)
         }
 
+        recordImportedGuardedHotkeys(plan.disabledByGuardIDs)
         lastImportWarnings = plan.skippedMessages
+        if !plan.disabledByGuardIDs.isEmpty || !plan.skippedMessages.isEmpty {
+            lastImportSummary = ImportSummary(
+                sourceName: sourceName ?? "Profile",
+                appliedCount: plan.appliedCount,
+                disabledByGuardIDs: plan.disabledByGuardIDs,
+                skippedMessages: plan.skippedMessages
+            )
+        } else {
+            lastImportSummary = nil
+        }
+
         if !plan.systemUpdates.isEmpty {
             await applySystemChangesAndWait()
         }

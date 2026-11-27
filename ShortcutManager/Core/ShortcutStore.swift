@@ -22,6 +22,8 @@ final class ShortcutStore {
     private(set) var customStorageCorrupted = false
     private(set) var revision: Int = 0
     var lastImportWarnings: [String] = []
+    var lastImportSummary: ImportSummary?
+    private(set) var unreviewedImportedHotkeyIDs: Set<UUID> = []
 
     /// Shown in a non-modal dismissible banner for unprompted/background failures (startup load, async system apply).
     var backgroundError: PresentableError?
@@ -70,7 +72,7 @@ final class ShortcutStore {
     private let activateSettings: @MainActor () async -> Bool
     private var onShutdown: (@MainActor () -> Void)?
     private let registeredTokenBox = OSAllocatedUnfairLock<[UInt32]>(initialState: [])
-    private var isShutDown = false
+    private(set) var isShutDown = false
     private var customStorageErrorDetail: String?
     private var startupTasks: [Task<Void, Never>] = []
     private var storeOperationTask: Task<Void, Never>?
@@ -275,6 +277,7 @@ final class ShortcutStore {
     func loadCustomHotkeys() {
         do {
             customHotkeys = try storage.load().map(normalizedCustomHotkey)
+            pruneUnreviewedImportedHotkeys()
             revision &+= 1
             if customStorageCorrupted {
                 backgroundError = nil
@@ -285,6 +288,41 @@ final class ShortcutStore {
             customStorageCorrupted = true
             customStorageErrorDetail = error.localizedDescription
             backgroundError = PresentableError(error, title: "Custom Hotkeys Unavailable")
+        }
+    }
+
+    var pendingImportedReviewIDs: [UUID] {
+        guard let summary = lastImportSummary else { return [] }
+        return summary.disabledByGuardIDs.filter {
+            unreviewedImportedHotkeyIDs.contains($0) && customHotkey(id: $0) != nil
+        }
+    }
+
+    @MainActor
+    func markImportedHotkeyReviewed(_ id: UUID) {
+        guard unreviewedImportedHotkeyIDs.remove(id) != nil else { return }
+        if let summary = lastImportSummary,
+           pendingImportedReviewIDs.isEmpty,
+           summary.skippedMessages.isEmpty {
+            lastImportSummary = nil
+        }
+        revision &+= 1
+    }
+
+    func recordImportedGuardedHotkeys(_ ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        unreviewedImportedHotkeyIDs.formUnion(ids)
+        revision &+= 1
+    }
+
+    private func pruneUnreviewedImportedHotkeys() {
+        let existingIDs = Set(customHotkeys.map(\.id))
+        unreviewedImportedHotkeyIDs.formIntersection(existingIDs)
+        if let summary = lastImportSummary,
+           !summary.disabledByGuardIDs.isEmpty,
+           pendingImportedReviewIDs.isEmpty,
+           summary.skippedMessages.isEmpty {
+            lastImportSummary = nil
         }
     }
 
@@ -517,6 +555,13 @@ final class ShortcutStore {
         try mutateCustomHotkeys { current in
             current.filter { $0.id != id }
         }
+        unreviewedImportedHotkeyIDs.remove(id)
+        if let summary = lastImportSummary,
+           !summary.disabledByGuardIDs.isEmpty,
+           pendingImportedReviewIDs.isEmpty,
+           summary.skippedMessages.isEmpty {
+            lastImportSummary = nil
+        }
     }
 
     func upsertCustomHotkeys(_ items: [CustomHotkey]) throws {
@@ -648,6 +693,8 @@ final class ShortcutStore {
             )
             try self.backupManager.restore(backup)
             self.backgroundError = nil
+            self.lastImportSummary = nil
+            self.lastImportWarnings = []
             self.loadCustomHotkeys()
             self.registerHotkeys()
             await self.applySystemChangesAndWait()

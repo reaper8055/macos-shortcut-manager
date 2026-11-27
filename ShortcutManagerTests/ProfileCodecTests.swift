@@ -159,5 +159,84 @@ final class ProfileCodecTests: XCTestCase {
         )
         let validData = try ProfileCodec.encode(ShortcutProfile(custom: [multiline]))
         XCTAssertEqual(try ProfileCodec.decode(validData).custom?.count, 1)
+
+        // Unicode line separators / vertical tab / form feed and invalid bundle IDs are rejected
+        for rejected in [
+            CustomHotkey(name: "LS Script", combo: nil, action: HotkeyAction(kind: .shellScript, value: "echo a\u{2028}echo b")),
+            CustomHotkey(name: "PS Script", combo: nil, action: HotkeyAction(kind: .appleScript, value: "beep\u{2029}beep")),
+            CustomHotkey(name: "NEL Script", combo: nil, action: HotkeyAction(kind: .shellScript, value: "echo\u{0085}ok")),
+            CustomHotkey(name: "Trailing LF URL", combo: nil, action: HotkeyAction(kind: .openURL, value: "https://example.com\n")),
+            CustomHotkey(name: "Trailing LF Shortcut", combo: nil, action: HotkeyAction(kind: .runShortcut, value: "Daily\n")),
+            CustomHotkey(name: "Slash App", combo: nil, action: HotkeyAction(kind: .launchApp, value: "com.apple/Terminal")),
+            CustomHotkey(name: "DotDot App", combo: nil, action: HotkeyAction(kind: .launchApp, value: "com.apple..Terminal")),
+            CustomHotkey(name: "Space App", combo: nil, action: HotkeyAction(kind: .launchApp, value: "com.apple Terminal"))
+        ] {
+            let profile = ShortcutProfile(custom: [rejected])
+            XCTAssertThrowsMatching(try ProfileCodec.decode(ProfileCodec.encode(profile)), as: ProfileCodec.CodecError.self, "invalidCustomHotkey")
+        }
+    }
+
+    func testGoldenV1JSONFixtureBackwardCompatibilityAndNoRiskFieldsPersisted() throws {
+        let goldenV1JSON = """
+        {
+          "appMenus" : [
+            {
+              "domain" : "NSGlobalDomain",
+              "keyEquivalent" : "@\\u238b",
+              "menuTitle" : "Lock Screen"
+            }
+          ],
+          "custom" : [
+            {
+              "action" : {
+                "kind" : "launchApp",
+                "value" : "com.apple.Terminal"
+              },
+              "combo" : {
+                "keyCode" : 17,
+                "modifiers" : 786432
+              },
+              "id" : "11111111-1111-1111-1111-111111111111",
+              "isEnabled" : true,
+              "name" : "Terminal"
+            },
+            {
+              "action" : {
+                "kind" : "shellScript",
+                "value" : "echo hi"
+              },
+              "combo" : null,
+              "id" : "22222222-2222-2222-2222-222222222222",
+              "isEnabled" : true,
+              "name" : "Echo"
+            }
+          ],
+          "exportedAt" : "2026-11-01T12:00:00Z",
+          "system" : [
+            {
+              "combo" : {
+                "keyCode" : 49,
+                "modifiers" : 524288
+              },
+              "enabled" : true,
+              "id" : 64,
+              "name" : "Spotlight"
+            }
+          ],
+          "version" : 1
+        }
+        """
+
+        let decoded = try ProfileCodec.decode(Data(goldenV1JSON.utf8))
+        XCTAssertEqual(decoded.version, 1)
+        XCTAssertEqual(decoded.system?.count, 1)
+        XCTAssertEqual(decoded.appMenus?.count, 1)
+        XCTAssertEqual(decoded.custom?.count, 2)
+
+        let reencoded = try ProfileCodec.encode(decoded)
+        let reencodedText = String(decoding: reencoded, as: UTF8.self)
+        for forbiddenField in ["risk", "trust", "disabledByPolicy", "unreviewed", "scriptPolicy"] {
+            XCTAssertFalse(reencodedText.contains(forbiddenField), "JSON schema v1 must not persist \(forbiddenField)")
+        }
     }
 }

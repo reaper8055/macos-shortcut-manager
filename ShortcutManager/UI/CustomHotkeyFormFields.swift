@@ -164,17 +164,32 @@ struct CustomHotkeyFormFields<Footer: View>: View {
                 Group {
                     switch hotkey.action.kind {
                     case .launchApp:
+                        let trimmedBundleID = hotkey.action.value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let isAppInstalled = store.installedApps.contains(where: { $0.bundleID == trimmedBundleID })
+                            || (!trimmedBundleID.isEmpty && NSWorkspace.shared.urlForApplication(withBundleIdentifier: trimmedBundleID) != nil)
                         Picker("Application", selection: $hotkey.action.value) {
                             if hotkey.action.value.isEmpty {
                                 Text("Select Application…").tag("")
                             } else if !store.installedApps.contains(where: { $0.bundleID == hotkey.action.value }) {
                                 let display = InstalledApps.displayName(for: hotkey.action.value)
-                                Text(display == hotkey.action.value ? hotkey.action.value : "\(display) (\(hotkey.action.value))")
+                                let tagLabel: String = {
+                                    if !isAppInstalled {
+                                        return "\(hotkey.action.value) (Not Installed)"
+                                    }
+                                    return display == hotkey.action.value ? hotkey.action.value : "\(display) (\(hotkey.action.value))"
+                                }()
+                                Text(tagLabel)
                                     .tag(hotkey.action.value)
                             }
                             ForEach(store.installedApps) { app in
                                 Text("\(app.name) (\(app.bundleID))").tag(app.bundleID)
                             }
+                        }
+                        if !trimmedBundleID.isEmpty && !isAppInstalled && actionError == nil {
+                            Label("This application is not installed on this Mac.", systemImage: "info.circle")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
 
                     case .openURL:

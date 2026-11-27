@@ -59,5 +59,6 @@ struct SettingsView: View {
 #Preview("Settings") {
     SettingsView()
         .environment(PreviewFixtures.makeStore())
+        .environment(UIState())
 }
 #endif
