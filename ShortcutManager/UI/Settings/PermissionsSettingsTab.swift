@@ -55,6 +55,6 @@ struct PermissionsSettingsTab: View {
 #if DEBUG
 #Preview("Permissions Settings") {
     PermissionsSettingsTab()
-        .frame(width: 660, height: 480)
+        .frame(width: 580, height: 480)
 }
 #endif

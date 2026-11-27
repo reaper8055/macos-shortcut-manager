@@ -62,6 +62,6 @@ struct ProfilesSettingsTab: View {
     ProfilesSettingsTab(presentedSheet: .constant(nil))
         .environment(PreviewFixtures.makeStore())
         .environment(UIState())
-        .frame(width: 660, height: 480)
+        .frame(width: 580, height: 480)
 }
 #endif

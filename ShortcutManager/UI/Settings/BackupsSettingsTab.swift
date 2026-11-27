@@ -462,6 +462,6 @@ struct BackupsSettingsTab: View {
 #Preview("Backups Settings") {
     BackupsSettingsTab(presentedError: .constant(nil))
         .environment(PreviewFixtures.makeStore())
-        .frame(width: 660, height: 480)
+        .frame(width: 580, height: 480)
 }
 #endif

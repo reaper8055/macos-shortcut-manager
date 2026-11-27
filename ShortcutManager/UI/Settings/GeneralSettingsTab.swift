@@ -150,6 +150,6 @@ struct GeneralSettingsTab: View {
 #if DEBUG
 #Preview("General Settings") {
     GeneralSettingsTab()
-        .frame(width: 660, height: 480)
+        .frame(width: 580, height: 480)
 }
 #endif

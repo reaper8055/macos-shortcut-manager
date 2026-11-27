@@ -1,23 +1,22 @@
 import AppKit
 import SwiftUI
 
-/// Borderless AppKit `NSSearchField` embedded inside `OmniboxFilterBar` with immediate search updates,
-/// `⌘F` focus support, and Backspace-when-empty token removal.
+/// Borderless AppKit `NSSearchField` embedded inside `OmniboxFilterBar` with vertically centered
+/// placeholder/editor geometry, immediate search updates, and `⌘F` focus support.
 @MainActor
 struct InlineSearchField: NSViewRepresentable {
     @Binding var text: String
     var placeholder: String = "Search name, category, or key symbol… (⌘F)"
     var focusNonce: Int
-    var minFieldWidth: CGFloat = 100
+    var minFieldWidth: CGFloat = 180
     var onFocusChange: (@MainActor (Bool) -> Void)? = nil
-    var onDeleteBackwardWhenEmpty: (@MainActor () -> Bool)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self, initialFocusNonce: focusNonce)
     }
 
     func makeNSView(context: Context) -> NSSearchField {
-        let searchField = NSSearchField()
+        let searchField = OmniboxNSSearchField()
         searchField.isBordered = false
         searchField.isBezeled = false
         searchField.drawsBackground = false
@@ -71,7 +70,7 @@ struct InlineSearchField: NSViewRepresentable {
         } else {
             max(185, fitting.width)
         }
-        return CGSize(width: width, height: max(22, fitting.height))
+        return CGSize(width: width, height: 24)
     }
 
     private func applyPlaceholder(to searchField: NSSearchField, coordinator: Coordinator) {
@@ -126,15 +125,6 @@ struct InlineSearchField: NSViewRepresentable {
             }
         }
 
-        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            if commandSelector == #selector(NSResponder.deleteBackward(_:)),
-               control.stringValue.isEmpty,
-               !textView.hasMarkedText() {
-                return parent.onDeleteBackwardWhenEmpty?() ?? false
-            }
-            return false
-        }
-
         private func syncText(from field: NSSearchField) {
             let value = field.stringValue
             guard parent.text != value else { return }
@@ -142,5 +132,79 @@ struct InlineSearchField: NSViewRepresentable {
             parent.text = value
             isUpdatingFromField = false
         }
+    }
+}
+
+private final class OmniboxNSSearchField: NSSearchField {
+    override class var cellClass: AnyClass? {
+        get { OmniboxSearchFieldCell.self }
+        set {}
+    }
+}
+
+private final class OmniboxSearchFieldCell: NSSearchFieldCell {
+    private func verticallyCentered(_ rect: NSRect) -> NSRect {
+        let activeFont = font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let lineHeight = ceil(activeFont.ascender - activeFont.descender + activeFont.leading)
+        guard rect.height > lineHeight else { return rect }
+        let y = rect.minY + floor((rect.height - lineHeight) / 2.0)
+        return NSRect(x: rect.minX, y: y, width: rect.width, height: lineHeight)
+    }
+
+    override func searchButtonRect(forBounds rect: NSRect) -> NSRect {
+        .zero
+    }
+
+    override func searchTextRect(forBounds rect: NSRect) -> NSRect {
+        verticallyCentered(super.searchTextRect(forBounds: rect))
+    }
+
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        verticallyCentered(super.drawingRect(forBounds: rect))
+    }
+
+    override func titleRect(forBounds rect: NSRect) -> NSRect {
+        verticallyCentered(super.titleRect(forBounds: rect))
+    }
+
+    override func edit(
+        withFrame rect: NSRect,
+        in controlView: NSView,
+        editor textObj: NSText,
+        delegate: Any?,
+        event: NSEvent?
+    ) {
+        super.edit(
+            withFrame: verticallyCentered(rect),
+            in: controlView,
+            editor: textObj,
+            delegate: delegate,
+            event: event
+        )
+    }
+
+    override func select(
+        withFrame rect: NSRect,
+        in controlView: NSView,
+        editor textObj: NSText,
+        delegate: Any?,
+        start selStart: Int,
+        length selLength: Int
+    ) {
+        super.select(
+            withFrame: verticallyCentered(rect),
+            in: controlView,
+            editor: textObj,
+            delegate: delegate,
+            start: selStart,
+            length: selLength
+        )
+    }
+
+    override func cancelButtonRect(forBounds rect: NSRect) -> NSRect {
+        var base = super.cancelButtonRect(forBounds: rect)
+        guard base.height > 0, rect.height > base.height else { return base }
+        base.origin.y = rect.minY + floor((rect.height - base.height) / 2.0)
+        return base
     }
 }

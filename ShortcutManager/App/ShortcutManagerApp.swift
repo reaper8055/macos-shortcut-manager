@@ -211,6 +211,7 @@ struct ShortcutManagerApp: App {
                 .environment(store)
                 .environment(ui)
         }
+        .windowResizability(.contentSize)
     }
 }
 

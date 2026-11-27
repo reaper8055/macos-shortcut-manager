@@ -150,11 +150,13 @@ final class UILayoutGeometryTests: XCTestCase {
             SettingsView()
                 .environment(store)
                 .environment(UIState()),
-            size: NSSize(width: 660, height: 480)
+            size: NSSize(width: 580, height: 480),
+            sizingOptions: [.minSize, .intrinsicContentSize, .maxSize]
         )
         defer { window.orderOut(nil) }
 
-        XCTAssertGreaterThanOrEqual(window.minSize.width, 660)
+        XCTAssertEqual(window.minSize.width, 580, accuracy: 1)
+        XCTAssertEqual(window.maxSize.width, 580, accuracy: 1)
         XCTAssertGreaterThanOrEqual(window.minSize.height, 480)
 
         let titlebarAndContentViews = allSubviews(in: window.contentView?.superview)
@@ -163,19 +165,19 @@ final class UILayoutGeometryTests: XCTestCase {
         }
         XCTAssertTrue(
             visibleClippedIndicators.isEmpty,
-            "SettingsView must not show >> toolbar overflow indicator at min width"
+            "SettingsView must not show >> toolbar overflow indicator at 580pt width"
         )
 
         if let tabControl = titlebarAndContentViews.compactMap({ $0 as? NSSegmentedControl }).first {
             XCTAssertEqual(tabControl.segmentCount, 5)
-            XCTAssertLessThanOrEqual(tabControl.frame.width, 660)
+            XCTAssertLessThanOrEqual(tabControl.frame.width, 580)
             XCTAssertGreaterThanOrEqual(tabControl.frame.width + 1, tabControl.fittingSize.width)
         }
 
         let (backupsWindow, _) = hostInWindow(
             BackupsSettingsTab(presentedError: .constant(nil))
                 .environment(store),
-            size: NSSize(width: 660, height: 480),
+            size: NSSize(width: 580, height: 480),
             sizingOptions: []
         )
         defer { backupsWindow.orderOut(nil) }
@@ -189,7 +191,7 @@ final class UILayoutGeometryTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(revealFrame.width, textWidth("Reveal in Finder") + 16)
         XCTAssertGreaterThanOrEqual(snapshotFrame.width, textWidth("Create Snapshot Now") + 16)
         XCTAssertLessThanOrEqual(revealFrame.maxX, snapshotFrame.minX)
-        XCTAssertLessThanOrEqual(snapshotFrame.maxX, 660)
+        XCTAssertLessThanOrEqual(snapshotFrame.maxX, 580)
 
         let rowFocusRings = allSubviews(in: backupsContent)
             .filter { String(describing: type(of: $0)) == "_FocusRingView" }
@@ -213,7 +215,7 @@ final class UILayoutGeometryTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(footerButtons[0].width, textWidth("Compare Snapshots…") + 16)
             XCTAssertGreaterThanOrEqual(footerButtons[1].width, textWidth("Refresh") + 16)
             XCTAssertLessThanOrEqual(footerButtons[0].maxX, footerButtons[1].minX)
-            XCTAssertLessThanOrEqual(footerButtons[1].maxX, 660)
+            XCTAssertLessThanOrEqual(footerButtons[1].maxX, 580)
         }
     }
 
@@ -860,17 +862,17 @@ final class UILayoutGeometryTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(testFrame.width, textWidth("Test Action") + 16)
         XCTAssertLessThanOrEqual(testFrame.maxX, 340)
 
-        // 2. GeneralSettingsTab renders cleanly at 660x480 without horizontal overflow
+        // 2. GeneralSettingsTab renders cleanly at 580x480 without horizontal overflow
         let (generalWindow, _) = hostInWindow(
             GeneralSettingsTab(),
-            size: NSSize(width: 660, height: 480),
+            size: NSSize(width: 580, height: 480),
             sizingOptions: []
         )
         defer { generalWindow.orderOut(nil) }
         let generalButtons = buttonBoundsFrames(in: generalWindow.contentView)
         XCTAssertFalse(generalButtons.isEmpty)
         for frame in generalButtons {
-            XCTAssertLessThanOrEqual(frame.maxX, 660)
+            XCTAssertLessThanOrEqual(frame.maxX, 580)
         }
 
         // 3. MainView stacked banners keep Filter by key pinned when recording starts
@@ -1474,6 +1476,29 @@ final class UILayoutGeometryTests: XCTestCase {
 
         let keyBefore = try omniboxKeyFilterFrame(in: contentRoot)
         XCTAssertLessThanOrEqual(keyBefore.maxX, contentPaneFrame.maxX)
+
+        // Placeholder drawingRect and focused field-editor cursor align vertically with Omnibox buttons
+        let cellDrawingRect = try XCTUnwrap(idleSearchField.cell?.drawingRect(forBounds: idleSearchField.bounds))
+        let drawingRectInRoot = idleSearchField.convert(cellDrawingRect, to: contentRoot)
+        XCTAssertEqual(
+            drawingRectInRoot.midY,
+            keyBefore.midY,
+            accuracy: 1.5,
+            "Omnibox search placeholder/text drawingRect midY (\(drawingRectInRoot.midY)) must match button midY (\(keyBefore.midY))"
+        )
+        window.makeFirstResponder(idleSearchField)
+        pumpRunLoop(seconds: 0.1)
+        let editor = try XCTUnwrap(idleSearchField.currentEditor())
+        let editorFrameInRoot = editor.convert(editor.bounds, to: contentRoot)
+        XCTAssertEqual(
+            editorFrameInRoot.midY,
+            keyBefore.midY,
+            accuracy: 1.5,
+            "Omnibox active field-editor cursor midY (\(editorFrameInRoot.midY)) must match button midY (\(keyBefore.midY))"
+        )
+        window.makeFirstResponder(nil)
+        pumpRunLoop(seconds: 0.1)
+
         filterSession.start(store: store, interpreter: KeyEventInterpreter(requireModifier: false)) { _ in }
         pumpRunLoop()
         let keyDuring = try omniboxKeyFilterFrame(in: contentRoot)
@@ -1483,7 +1508,7 @@ final class UILayoutGeometryTests: XCTestCase {
         filterSession.stop(store: store)
         pumpRunLoop()
 
-        // 2. Worst-case 5 simultaneous active tokens + search text at 1080x560 stays strictly on ONE single row with zero overflow
+        // 2. Active multi-filter state keeps search bar full-width (>= 180pt) without duplicate chips on the search bar
         ui.sourceFilter = .appMenu
         ui.categoryFilter = HotkeyAction.Kind.runShortcut.label
         ui.enabledFilter = .disabled
@@ -1502,16 +1527,20 @@ final class UILayoutGeometryTests: XCTestCase {
                 .first(where: { isEffectivelyVisible($0) })
         )
         let activeSearchFrame = activeSearchField.convert(activeSearchField.bounds, to: contentRoot)
-        XCTAssertGreaterThanOrEqual(activeSearchFrame.width, 100, "Active Omnibox search field width must remain >= 100pt even with all 5 filters, got \(activeSearchFrame.width)")
+        XCTAssertGreaterThanOrEqual(
+            activeSearchFrame.width,
+            180,
+            "Omnibox search field must remain full-width (>= 180pt) without duplicate inline filter tokens, got \(activeSearchFrame.width)"
+        )
 
         let axItems = accessibilityTextValues(in: window).compactMap { item -> (text: String, frame: NSRect)? in
             let frame = contentRoot.convert(window.convertFromScreen(item.frame), from: nil)
             guard frame.width > 10 && frame.height > 10 else { return nil }
             return (item.text, frame)
         }
-        let tokenAX = try XCTUnwrap(
-            axItems.first(where: { $0.text.contains("Remove filter") || $0.text.contains("active filters") }),
-            "Expected token or summary chip in AX tree; saw \(axItems.map(\.text))"
+        XCTAssertFalse(
+            axItems.contains(where: { $0.text.contains("Remove filter") }),
+            "Omnibox must not duplicate inline removable filter tokens inside the search bar"
         )
         let keyAX = try XCTUnwrap(
             axItems.first(where: { $0.text == "Filter by key" }),
@@ -1526,7 +1555,7 @@ final class UILayoutGeometryTests: XCTestCase {
             "Expected Clear button in AX tree"
         )
 
-        let omniboxAXFrames = [tokenAX.frame, keyAX.frame, filterMenuAX.frame, clearAX.frame]
+        let omniboxAXFrames = [keyAX.frame, filterMenuAX.frame, clearAX.frame]
         let omniboxButtons = buttonBoundsFrames(in: contentRoot).filter { frame in
             frame.minX >= contentPaneFrame.minX - 1
                 && frame.maxX <= contentPaneFrame.maxX + 20
@@ -1536,7 +1565,7 @@ final class UILayoutGeometryTests: XCTestCase {
         for frame in omniboxAXFrames + omniboxButtons {
             XCTAssertGreaterThanOrEqual(frame.minX, contentPaneFrame.minX - 2)
             XCTAssertLessThanOrEqual(frame.maxX, contentPaneFrame.maxX + 2, "Omnibox control overflowed content pane: \(frame) > \(contentPaneFrame.maxX)")
-            XCTAssertEqual(frame.midY, activeSearchFrame.midY, accuracy: 10.0, "All Omnibox tokens and buttons must stay on ONE single row")
+            XCTAssertEqual(frame.midY, activeSearchFrame.midY, accuracy: 8.0, "All Omnibox controls must stay vertically aligned on ONE single row")
         }
     }
 
@@ -1663,7 +1692,7 @@ final class UILayoutGeometryTests: XCTestCase {
         for tab in settingsTabs {
             let (tabWindow, _) = hostInWindow(
                 tab.view,
-                size: NSSize(width: 820, height: 500),
+                size: NSSize(width: 580, height: 480),
                 sizingOptions: []
             )
             defer { tabWindow.orderOut(nil) }
@@ -1673,7 +1702,7 @@ final class UILayoutGeometryTests: XCTestCase {
             var axTextFrames: [NSRect] = []
             for item in rawAXTexts where !item.text.hasPrefix("TestAXWindow-") {
                 let converted = contentView.convert(tabWindow.convertFromScreen(item.frame), from: nil)
-                if converted.width > 4 && converted.width < 805 && converted.height > 4 && converted.height < 120 {
+                if converted.width > 4 && converted.width < 570 && converted.height > 4 && converted.height < 120 {
                     axTextFrames.append(converted)
                 }
             }
@@ -1687,7 +1716,7 @@ final class UILayoutGeometryTests: XCTestCase {
             }
             let buttonFrames: [NSRect] = buttonBoundsFrames(in: contentView)
             let interactiveFrames: [NSRect] = (rawControls + buttonFrames).filter {
-                $0.width > 0 && $0.width < 805 && $0.height > 0
+                $0.width > 0 && $0.width < 570 && $0.height > 0
             }
             let combinedFrames: [NSRect] = axTextFrames + interactiveFrames
             let minContentX = try XCTUnwrap(combinedFrames.map(\.minX).min(), "Expected content frames in \(tab.name) tab")
@@ -1695,17 +1724,17 @@ final class UILayoutGeometryTests: XCTestCase {
             XCTAssertLessThanOrEqual(
                 minContentX,
                 45,
-                "\(tab.name) tab must align cleanly near 20pt left margin at 820pt width (got minX \(minContentX))"
+                "\(tab.name) tab must align cleanly near 20pt left margin at 580pt width (got minX \(minContentX))"
             )
 
             if tab.expectTrailingControl {
                 let maxControlX = try XCTUnwrap(interactiveFrames.map(\.maxX).max(), "Expected trailing controls in \(tab.name) tab")
                 XCTAssertGreaterThanOrEqual(
                     maxControlX,
-                    750,
-                    "\(tab.name) tab controls must span full width near 800pt at 820pt width (got maxX \(maxControlX))"
+                    510,
+                    "\(tab.name) tab controls must span full width near 560pt at 580pt width (got maxX \(maxControlX))"
                 )
-                XCTAssertLessThanOrEqual(maxControlX, 805)
+                XCTAssertLessThanOrEqual(maxControlX, 565)
             }
 
             if tab.name == "General" {

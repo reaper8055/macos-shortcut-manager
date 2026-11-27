@@ -62,20 +62,31 @@ final class ShortcutManagerUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(window.frame.width, 1020)
         XCTAssertGreaterThanOrEqual(window.frame.height, 560)
 
+        let appMenusAllItem = window.descendants(matching: .any)["sidebar.appMenusAll"]
+        let allItem = window.descendants(matching: .any)["sidebar.all"]
+        let customItem = window.descendants(matching: .any)["sidebar.custom"]
+        let systemAllItem = window.descendants(matching: .any)["sidebar.systemAll"]
+
+        // Select "Lock Screen" in All Apps (row 0, materialized in viewport), verify preservation in All Shortcuts,
+        // and verify selection clears when switching to scopes that exclude app menu shortcuts.
+        appMenusAllItem.waitAndTap()
         let lockScreenRow = window.staticTexts["Lock Screen"]
         lockScreenRow.waitAndTap()
         XCTAssertTrue(window.staticTexts["App Menu Shortcut"].waitForExistence(timeout: 3))
 
-        let customItem = window.descendants(matching: .any)["sidebar.custom"]
+        allItem.waitAndTap()
+        XCTAssertTrue(window.staticTexts["App Menu Shortcut"].waitForExistence(timeout: 3))
+
         customItem.waitAndTap()
         XCTAssertTrue(window.staticTexts["Select a Shortcut"].waitForExistence(timeout: 3))
 
-        let allItem = window.descendants(matching: .any)["sidebar.all"]
-        allItem.waitAndTap()
+        appMenusAllItem.waitAndTap()
         lockScreenRow.waitAndTap()
         XCTAssertTrue(window.staticTexts["App Menu Shortcut"].waitForExistence(timeout: 3))
 
-        let systemAllItem = window.descendants(matching: .any)["sidebar.systemAll"]
+        allItem.waitAndTap()
+        XCTAssertTrue(window.staticTexts["App Menu Shortcut"].waitForExistence(timeout: 3))
+
         systemAllItem.waitAndTap()
         XCTAssertTrue(window.staticTexts["Select a Shortcut"].waitForExistence(timeout: 3))
     }
@@ -158,6 +169,7 @@ final class ShortcutManagerUITests: XCTestCase {
         )
         let settingsWindow = app.windows.matching(settingsPredicate).firstMatch
         XCTAssertTrue(settingsWindow.waitForExistence(timeout: 5))
+        XCTAssertEqual(settingsWindow.frame.width, 580, accuracy: 8, "Settings window width must be narrowed to ~580pt")
 
         let overflowButtons = settingsWindow.buttons.matching(NSPredicate(format: "label CONTAINS '>>' OR title CONTAINS '>>'"))
         XCTAssertEqual(overflowButtons.count, 0)
@@ -227,6 +239,7 @@ final class ShortcutManagerUITests: XCTestCase {
         )
         let settingsWindow = app.windows.matching(settingsPredicate).firstMatch
         XCTAssertTrue(settingsWindow.waitForExistence(timeout: 5))
+        XCTAssertEqual(settingsWindow.frame.width, 580, accuracy: 8, "Settings window width must be narrowed to ~580pt")
         settingsWindow.typeKey("w", modifierFlags: .command)
         XCTAssertTrue(settingsWindow.waitForNonExistence(timeout: 3))
 
@@ -357,6 +370,7 @@ final class ShortcutManagerUITests: XCTestCase {
         )
         let settingsWindow = app.windows.matching(settingsPredicate).firstMatch
         XCTAssertTrue(settingsWindow.waitForExistence(timeout: 5))
+        XCTAssertEqual(settingsWindow.frame.width, 580, accuracy: 8, "Settings window width must be narrowed to ~580pt")
 
         settingsWindow.buttons["Backups"].waitAndTap()
         XCTAssertTrue(settingsWindow.staticTexts["Automatic & Manual Snapshots"].waitForExistence(timeout: 3))
@@ -559,7 +573,7 @@ final class ShortcutManagerUITests: XCTestCase {
         XCTAssertTrue(window.staticTexts["Lock Screen"].waitForExistence(timeout: 3))
         XCTAssertTrue(clearButton.waitForNonExistence(timeout: 3))
 
-        // 2. Open + Filter popover -> toggle Modified -> close popover -> remove inline token directly in 1 click
+        // 2. Open + Filter popover -> toggle Modified -> close popover -> badge shows 1 active -> toggle off cleanly
         let filterMenuButton = window.buttons["filter.menu"]
         filterMenuButton.waitAndTap()
         let modifiedOption = popoverButton("filter.modified")
@@ -568,12 +582,14 @@ final class ShortcutManagerUITests: XCTestCase {
 
         XCTAssertTrue(window.staticTexts["1 shortcut"].waitForExistence(timeout: 3))
         XCTAssertTrue(window.staticTexts["Lock Screen"].exists)
-        let modifiedToken = window.buttons["filter.token.modified"]
-        XCTAssertTrue(modifiedToken.waitForExistence(timeout: 3))
+        XCTAssertEqual(filterMenuButton.label, "Filters, 1 active")
         XCTAssertTrue(clearButton.waitForExistence(timeout: 3))
 
-        modifiedToken.waitAndTap()
+        filterMenuButton.waitAndTap()
+        popoverButton("filter.modified").waitAndTap()
+        popoverButton("Done").waitAndTap()
         XCTAssertTrue(clearButton.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(filterMenuButton.label, "Add filter")
 
         // 3. Chain Source -> Category -> State inside one popover session, narrow with inline search, then Clear
         filterMenuButton.waitAndTap()
@@ -584,12 +600,7 @@ final class ShortcutManagerUITests: XCTestCase {
 
         XCTAssertTrue(window.staticTexts["Switch to Desktop 1"].waitForExistence(timeout: 3))
         XCTAssertFalse(window.staticTexts["Lock Screen"].exists)
-        XCTAssertTrue(window.buttons["filter.token.source"].exists)
-        XCTAssertTrue(
-            window.buttons["filter.token.category"].exists
-                || window.buttons["filter.token.overflow"].exists
-                || window.buttons["filter.token.summary"].exists
-        )
+        XCTAssertEqual(filterMenuButton.label, "Filters, 3 active")
 
         searchField.clearAndType("Desktop 1")
         XCTAssertTrue(window.staticTexts["1 shortcut"].waitForExistence(timeout: 3))

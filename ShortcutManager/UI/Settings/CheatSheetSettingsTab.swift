@@ -67,6 +67,6 @@ struct CheatSheetSettingsTab: View {
 #if DEBUG
 #Preview("Cheat Sheet Settings") {
     CheatSheetSettingsTab()
-        .frame(width: 660, height: 480)
+        .frame(width: 580, height: 480)
 }
 #endif

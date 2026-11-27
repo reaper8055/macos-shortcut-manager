@@ -37,7 +37,7 @@ struct SettingsView: View {
             ProfilesSettingsTab(presentedSheet: $presentedSheet)
                 .tabItem { Label("Profiles", systemImage: "square.and.arrow.up.on.square") }
         }
-        .frame(minWidth: 660, idealWidth: 680, minHeight: 480, idealHeight: 500)
+        .frame(minWidth: 580, idealWidth: 580, maxWidth: 580, minHeight: 480, idealHeight: 500)
         .sheet(item: $presentedSheet) { sheet in
             switch sheet {
             case .exportProfile:

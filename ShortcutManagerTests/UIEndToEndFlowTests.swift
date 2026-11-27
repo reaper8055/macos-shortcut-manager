@@ -1413,7 +1413,7 @@ final class UIEndToEndFlowTests: XCTestCase {
             ProfilesSettingsTab(presentedSheet: .constant(nil))
                 .environment(store)
                 .environment(ui),
-            size: NSSize(width: 660, height: 480)
+            size: NSSize(width: 580, height: 480)
         )
         defer { profilesWindow.orderOut(nil) }
         assertAllPickersValid(in: profilesWindow.contentView, since: start)
@@ -1613,30 +1613,6 @@ final class UIEndToEndFlowTests: XCTestCase {
         XCTAssertEqual(ui.enabledFilter, .enabled)
         XCTAssertTrue(ui.modifiedOnly)
         XCTAssertEqual(entriesTableView(in: window.contentView)?.numberOfRows, 1)
-
-        // 5. Omnibox token ordering & Backspace popLastOmniboxToken semantics
-        ui.requestSelectSidebar(.all)
-        ui.clearAllFilters()
-        ui.sourceFilter = .system
-        ui.categoryFilter = "Mission Control"
-        ui.enabledFilter = .disabled
-        ui.modifiedOnly = true
-        ui.comboFilter = shellCombo
-        XCTAssertEqual(
-            ui.activeOmniboxTokens(for: .all).map(\.id),
-            ["source", "category", "state", "modified", "key"]
-        )
-        XCTAssertTrue(ui.popLastOmniboxToken(for: .all, store: store))
-        XCTAssertNil(ui.comboFilter)
-        XCTAssertTrue(ui.popLastOmniboxToken(for: .all, store: store))
-        XCTAssertFalse(ui.modifiedOnly)
-        XCTAssertTrue(ui.popLastOmniboxToken(for: .all, store: store))
-        XCTAssertEqual(ui.enabledFilter, .all)
-        XCTAssertTrue(ui.popLastOmniboxToken(for: .all, store: store))
-        XCTAssertNil(ui.categoryFilter)
-        XCTAssertTrue(ui.popLastOmniboxToken(for: .all, store: store))
-        XCTAssertEqual(ui.sourceFilter, .all)
-        XCTAssertFalse(ui.popLastOmniboxToken(for: .all, store: store))
 
         assertAllPickersValid(in: window.contentView, since: start)
     }
