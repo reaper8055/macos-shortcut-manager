@@ -43,9 +43,6 @@ struct MainView: View {
             : []
         let entries = isConflicts ? [] : filteredEntries
         let filterCount = isConflicts ? conflictGroups.count : entries.count
-        let baseCount = isConflicts
-            ? store.conflictGroups.count
-            : store.baseEntriesCount(for: sidebar.entryScope)
         let visibleEntryIDs = Set((isConflicts ? conflictGroups.flatMap(\.entries) : entries).map(\.id))
         let existingEntryIDs = Set(store.allEntries.map(\.id))
 
@@ -74,17 +71,6 @@ struct MainView: View {
                         actionTitle: "Dismiss"
                     ) {
                         store.needsLogout = false
-                    }
-                    Divider()
-                }
-                if store.customHotkeysPaused {
-                    StatusBanner(
-                        severity: .warning,
-                        message: "Custom hotkeys are paused and will not trigger globally.",
-                        cornerRadius: 0,
-                        actionTitle: "Resume"
-                    ) {
-                        store.customHotkeysPaused = false
                     }
                     Divider()
                 }
@@ -123,7 +109,11 @@ struct MainView: View {
                     Divider()
                 }
 
-                filterBar(count: filterCount, baseCount: baseCount, isConflicts: isConflicts)
+                OmniboxFilterBar(
+                    count: filterCount,
+                    isConflicts: isConflicts,
+                    recorderSession: activeFilterRecorderSession
+                )
 
                 Divider()
 
@@ -143,6 +133,14 @@ struct MainView: View {
                 .navigationSplitViewColumnWidth(min: 360, ideal: 400)
         }
         .toolbar {
+            if store.customHotkeysPaused {
+                ToolbarItem(placement: .navigation) {
+                    PausedHotkeysToolbarPill {
+                        store.customHotkeysPaused = false
+                    }
+                }
+            }
+
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
                     guard ui.presentedSheet == nil else { return }
@@ -281,226 +279,6 @@ struct MainView: View {
             ? (count == 1 ? "conflict" : "conflicts")
             : (count == 1 ? "shortcut" : "shortcuts")
         return "\(count) \(noun)"
-    }
-
-    private func filterBar(count: Int, baseCount: Int, isConflicts: Bool) -> some View {
-        @Bindable var ui = ui
-        let sidebar = ui.sidebar ?? .all
-        let showSourcePill = sidebar == .all || sidebar == .conflicts
-        let categories = store.availableFilterCategories(for: sidebar.entryScope, sourceFilter: ui.sourceFilter)
-        let showCategoryPill = categories.count > 1 || ui.categoryFilter != nil
-        let showStatePill = !isConflicts
-        let isSystemCategory: Bool = if case .systemCategory = sidebar { true } else { false }
-        let showModifiedPill = sidebar == .all || sidebar == .conflicts || sidebar == .systemAll || isSystemCategory
-
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                InlineSearchField(text: $ui.searchText, focusNonce: ui.searchFocusNonce)
-                    .frame(minWidth: 185, idealWidth: 230, maxWidth: 270)
-
-                ShortcutRecorderView(
-                    combo: $ui.comboFilter,
-                    requireModifier: false,
-                    showConflicts: false,
-                    showReservedHint: false,
-                    showInlineFeedback: false,
-                    clearButtonPlacement: .trailing,
-                    minButtonWidth: 152,
-                    session: activeFilterRecorderSession,
-                    accessibilityLabel: "Filter by key"
-                )
-
-                Spacer(minLength: 4)
-
-                if ui.hasActiveFilters {
-                    Button("Clear") {
-                        ui.clearAllFilters()
-                    }
-                    .controlSize(.small)
-                    .fixedSize()
-                    .help("Clear all active filters")
-                    .accessibilityHint("Resets search text, key filter, and all facet filters")
-                }
-
-                HStack(spacing: 4) {
-                    Text(Self.filterCountLabel(count: count, isConflicts: isConflicts))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .fixedSize()
-                    if ui.hasActiveFilters && count != baseCount {
-                        ViewThatFits(in: .horizontal) {
-                            Text("of \(baseCount)")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                                .monospacedDigit()
-                                .fixedSize()
-                            EmptyView()
-                        }
-                    }
-                }
-            }
-
-            HStack(spacing: 6) {
-                if showSourcePill {
-                    let sourceLabel = ui.sourceFilter == .all ? "Source" : "Source: \(ui.sourceFilter.chipLabel)"
-                    Menu {
-                        ForEach(ShortcutSourceFilter.allCases) { option in
-                            Toggle(option.displayLabel, isOn: Binding(
-                                get: { ui.sourceFilter == option },
-                                set: { isSelected in
-                                    let nextSource = isSelected ? option : .all
-                                    ui.sourceFilter = nextSource
-                                    if let activeCategory = ui.categoryFilter {
-                                        let compatible = store.availableFilterCategories(
-                                            for: sidebar.entryScope,
-                                            sourceFilter: nextSource
-                                        )
-                                        if !compatible.contains(where: { $0.name == activeCategory }) {
-                                            ui.categoryFilter = nil
-                                        }
-                                    }
-                                }
-                            ))
-                        }
-                    } label: {
-                        filterPillLabel(
-                            title: sourceLabel,
-                            trailingChevron: true,
-                            isActive: ui.sourceFilter != .all,
-                            maxTextWidth: 100
-                        )
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .frame(maxWidth: 130)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .layoutPriority(1)
-                    .accessibilityIdentifier("filter.source")
-                    .help("Filter by shortcut source")
-                }
-
-                if showCategoryPill {
-                    let defaultCategoryTitle = (sidebar == .custom || ui.sourceFilter == .custom) ? "Action" : "Category"
-                    let categoryLabel = ui.categoryFilter ?? defaultCategoryTitle
-                    Menu {
-                        Toggle("All", isOn: Binding(
-                            get: { ui.categoryFilter == nil },
-                            set: { if $0 { ui.categoryFilter = nil } }
-                        ))
-                        if !categories.isEmpty {
-                            Divider()
-                            ForEach(categories, id: \.name) { item in
-                                Toggle("\(item.name) (\(item.count))", isOn: Binding(
-                                    get: { ui.categoryFilter == item.name },
-                                    set: { ui.categoryFilter = $0 ? item.name : nil }
-                                ))
-                            }
-                        }
-                    } label: {
-                        filterPillLabel(
-                            title: categoryLabel,
-                            trailingChevron: true,
-                            isActive: ui.categoryFilter != nil,
-                            maxTextWidth: 104
-                        )
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .frame(maxWidth: 136)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .layoutPriority(1)
-                    .accessibilityIdentifier("filter.category")
-                    .help("Filter by category or action type")
-                }
-
-                if showStatePill {
-                    Menu {
-                        ForEach(ShortcutEnabledFilter.allCases) { option in
-                            Toggle(option.displayLabel, isOn: Binding(
-                                get: { ui.enabledFilter == option },
-                                set: { ui.enabledFilter = $0 ? option : .all }
-                            ))
-                        }
-                    } label: {
-                        filterPillLabel(
-                            title: ui.enabledFilter.chipLabel,
-                            trailingChevron: true,
-                            isActive: ui.enabledFilter != .all
-                        )
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .accessibilityIdentifier("filter.state")
-                    .help("Filter by enabled state")
-                }
-
-                if showModifiedPill {
-                    Button {
-                        ui.modifiedOnly.toggle()
-                    } label: {
-                        filterPillLabel(
-                            title: "Modified",
-                            systemImage: ui.modifiedOnly ? "checkmark.circle.fill" : "slider.horizontal.3",
-                            isActive: ui.modifiedOnly
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .accessibilityIdentifier("filter.modified")
-                    .accessibilityValue(ui.modifiedOnly ? "On" : "Off")
-                    .accessibilityAddTraits(ui.modifiedOnly ? .isSelected : [])
-                    .help("Show only modified or custom shortcuts")
-                }
-
-                Spacer(minLength: 0)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-    }
-
-    @ViewBuilder
-    private func filterPillLabel(
-        title: String,
-        systemImage: String? = nil,
-        trailingChevron: Bool = false,
-        isActive: Bool,
-        maxTextWidth: CGFloat? = nil
-    ) -> some View {
-        HStack(spacing: 4) {
-            if let systemImage {
-                Image(systemName: systemImage)
-                    .font(.caption2)
-                    .accessibilityHidden(true)
-            }
-            Text(title)
-                .font(.caption.weight(isActive ? .semibold : .medium))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: maxTextWidth)
-            if trailingChevron {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(isActive ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
-                    .accessibilityHidden(true)
-            }
-        }
-        .foregroundStyle(isActive ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.primary))
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
-        .background(
-            isActive ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.08),
-            in: Capsule()
-        )
-        .overlay(
-            Capsule()
-                .strokeBorder(
-                    isActive ? Color.accentColor.opacity(0.45) : Color.secondary.opacity(0.24),
-                    lineWidth: 1
-                )
-        )
     }
 
     @ViewBuilder
@@ -756,20 +534,6 @@ struct MainView: View {
             }
         } catch {
             presentedError = PresentableError(error)
-        }
-    }
-}
-
-private extension SidebarItem {
-    var entryScope: ShortcutStore.EntryScope {
-        switch self {
-        case .all: .all
-        case .conflicts: .conflicts
-        case .systemAll: .systemAll
-        case .systemCategory(let category): .systemCategory(category)
-        case .appMenusAll: .appMenusAll
-        case .appMenuDomain(let domain): .appMenuDomain(domain)
-        case .custom: .custom
         }
     }
 }

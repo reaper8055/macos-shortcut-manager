@@ -440,6 +440,20 @@ final class UILayoutGeometryTests: XCTestCase {
         return try XCTUnwrap(frames.first, "Expected ShortcutRecorderView button frame in \(String(describing: root))")
     }
 
+    private func omniboxKeyFilterFrame(in root: NSView?) throws -> NSRect {
+        let searchFrame: NSRect = if let searchField = allSubviews(in: root)
+            .compactMap({ $0 as? NSSearchField })
+            .first(where: { isEffectivelyVisible($0) }) {
+            searchField.convert(searchField.bounds, to: root)
+        } else {
+            .zero
+        }
+        let frames = buttonBoundsFrames(in: root).filter {
+            $0.width >= 68 && $0.width <= 84 && $0.height >= 20 && $0.minX >= searchFrame.maxX - 1
+        }
+        return try XCTUnwrap(frames.min(by: { $0.minX < $1.minX }), "Expected Omnibox Key filter button frame in \(String(describing: root))")
+    }
+
     func testRecorderButtonDoesNotShiftInsideGroupedFormsDuringDynamicStates() async throws {
         let tempDir = try TemporaryDirectory(prefix: "UILayoutRecorderStability")
         defer { tempDir.cleanup() }
@@ -881,10 +895,10 @@ final class UILayoutGeometryTests: XCTestCase {
         )
         defer { mainWindow.orderOut(nil) }
 
-        let filterInitialFrame = try recorderButtonFrame(in: mainWindow.contentView)
+        let filterInitialFrame = try omniboxKeyFilterFrame(in: mainWindow.contentView)
         filterSession.start(store: store, interpreter: KeyEventInterpreter(requireModifier: false)) { _ in }
         pumpRunLoop()
-        let filterRecordingFrame = try recorderButtonFrame(in: mainWindow.contentView)
+        let filterRecordingFrame = try omniboxKeyFilterFrame(in: mainWindow.contentView)
         XCTAssertEqual(filterRecordingFrame.minX, filterInitialFrame.minX, accuracy: 0.5)
         XCTAssertEqual(filterRecordingFrame.minY, filterInitialFrame.minY, accuracy: 0.5)
         XCTAssertEqual(filterRecordingFrame.width, filterInitialFrame.width, accuracy: 0.5)
@@ -960,7 +974,7 @@ final class UILayoutGeometryTests: XCTestCase {
         }
         guard let targetAXWindow else { return [] }
 
-        let screenMaxY = NSScreen.screens.map(\.frame.maxY).max() ?? NSScreen.main?.frame.maxY ?? 0
+        let screenMaxY = NSScreen.screens.first?.frame.maxY ?? NSScreen.main?.frame.maxY ?? 0
         var results: [(String, NSRect)] = []
 
         func axFrame(of el: AXUIElement) -> NSRect {
@@ -1396,10 +1410,10 @@ final class UILayoutGeometryTests: XCTestCase {
         )
     }
 
-    // MARK: - UX3 Phase 2 Chained Filter Bar & Inline Search Geometry Tests
+    // MARK: - UX3 Phase 4 Option D Single-Row Omnibox & Toolbar Paused Pill Geometry Tests
 
     func testMainViewChainedFilterBarAtMinSizeHasNoClippingAndUnambiguousRecorder() async throws {
-        let tempDir = try TemporaryDirectory(prefix: "UILayoutPhase2FilterBar")
+        let tempDir = try TemporaryDirectory(prefix: "UILayoutPhase4Omnibox")
         defer { tempDir.cleanup() }
         let store = ShortcutStore.makeTestStore(
             in: tempDir.url,
@@ -1421,13 +1435,8 @@ final class UILayoutGeometryTests: XCTestCase {
         ))
 
         let ui = UIState()
-        ui.sourceFilter = .appMenu // "Source: App Menus" (widest source chip)
-        ui.categoryFilter = HotkeyAction.Kind.runShortcut.label // "Run Shortcut (Shortcuts app)" (long category name)
-        ui.enabledFilter = .disabled
-        ui.modifiedOnly = true
-        ui.searchText = "Shortcut"
-
         let filterSession = RecorderSession()
+        store.customHotkeysPaused = true
         let (window, _) = hostInWindow(
             MainView(filterRecorderSession: filterSession)
                 .environment(store)
@@ -1437,66 +1446,97 @@ final class UILayoutGeometryTests: XCTestCase {
         defer { window.orderOut(nil) }
 
         let contentRoot = try XCTUnwrap(window.contentView)
-
-        // 1. InlineSearchField (NSSearchField) is visible and >= 180pt wide at 1080x560
-        let searchField = try XCTUnwrap(
-            allSubviews(in: contentRoot)
-                .compactMap { $0 as? NSSearchField }
-                .first(where: { isEffectivelyVisible($0) }),
-            "Expected visible NSSearchField in MainView filter bar"
+        let titlebarAndContentViews = allSubviews(in: contentRoot.superview)
+        let visibleClippedIndicators = titlebarAndContentViews.filter {
+            String(describing: type(of: $0)).contains("ClippedItemsIndicator") && isEffectivelyVisible($0)
+        }
+        XCTAssertTrue(
+            visibleClippedIndicators.isEmpty,
+            "MainView toolbar (even with PausedHotkeysToolbarPill) must not overflow with >> at 1080x560"
         )
-        let searchFrame = searchField.convert(searchField.bounds, to: contentRoot)
-        XCTAssertGreaterThanOrEqual(searchFrame.width, 180, "InlineSearchField width must be >= 180pt, got \(searchFrame.width)")
 
-        // 2. Determine content pane frame inside NavigationSplitView (just below/around searchField)
         let splitView = try XCTUnwrap(allSubviews(in: contentRoot).compactMap { $0 as? NSSplitView }.first)
         XCTAssertGreaterThanOrEqual(splitView.arrangedSubviews.count, 3)
         let contentPaneView = splitView.arrangedSubviews[1]
         let contentPaneFrame = contentPaneView.convert(contentPaneView.bounds, to: contentRoot)
         XCTAssertGreaterThanOrEqual(contentPaneFrame.width, 515)
 
-        // 3. Filter by key recorder button stays unambiguous (>= 150pt) and stationary on recording start
-        let recorderFrameBefore = try recorderButtonFrame(in: contentRoot)
-        XCTAssertGreaterThanOrEqual(recorderFrameBefore.width, 150)
-        XCTAssertGreaterThanOrEqual(recorderFrameBefore.height, 22)
-        XCTAssertLessThanOrEqual(recorderFrameBefore.maxX, contentPaneFrame.maxX)
+        // 1. Idle Omnibox: borderless NSSearchField >= 180pt, AXSearchField preserved, single-row alignment, stationary Key button
+        let idleSearchField = try XCTUnwrap(
+            allSubviews(in: contentRoot)
+                .compactMap { $0 as? NSSearchField }
+                .first(where: { isEffectivelyVisible($0) }),
+            "Expected visible NSSearchField in OmniboxFilterBar"
+        )
+        XCTAssertEqual((idleSearchField.cell as? NSSearchFieldCell)?.accessibilitySubrole(), .searchField)
+        let idleSearchFrame = idleSearchField.convert(idleSearchField.bounds, to: contentRoot)
+        XCTAssertGreaterThanOrEqual(idleSearchFrame.width, 180, "Idle Omnibox search field width must be >= 180pt, got \(idleSearchFrame.width)")
 
+        let keyBefore = try omniboxKeyFilterFrame(in: contentRoot)
+        XCTAssertLessThanOrEqual(keyBefore.maxX, contentPaneFrame.maxX)
         filterSession.start(store: store, interpreter: KeyEventInterpreter(requireModifier: false)) { _ in }
         pumpRunLoop()
-        let recorderFrameDuring = try recorderButtonFrame(in: contentRoot)
-        XCTAssertEqual(recorderFrameDuring.minX, recorderFrameBefore.minX, accuracy: 0.5)
-        XCTAssertEqual(recorderFrameDuring.minY, recorderFrameBefore.minY, accuracy: 0.5)
+        let keyDuring = try omniboxKeyFilterFrame(in: contentRoot)
+        XCTAssertEqual(keyDuring.minX, keyBefore.minX, accuracy: 0.5)
+        XCTAssertEqual(keyDuring.minY, keyBefore.minY, accuracy: 0.5)
+        XCTAssertEqual(keyDuring.width, keyBefore.width, accuracy: 0.5)
         filterSession.stop(store: store)
         pumpRunLoop()
 
-        // 4. All filter bar controls (search, recorder, Clear, and Row 2 facet pills) stay inside content pane bounds
-        //    and every filter pill stays strictly < 150pt wide so recorderButtonFrame remains unambiguous.
-        let menuButtonFrames = allSubviews(in: contentRoot)
-            .compactMap { $0 as? NSPopUpButton }
-            .filter { $0.pullsDown && isEffectivelyVisible($0) }
-            .map { $0.convert($0.bounds, to: contentRoot) }
-        let filterControlButtons = (buttonBoundsFrames(in: contentRoot) + menuButtonFrames).filter { frame in
-            frame.minX >= contentPaneFrame.minX - 1
-                && frame.maxX <= contentPaneFrame.maxX + 1
-                && frame.minY >= searchFrame.minY - 6
-                && frame.maxY <= searchFrame.maxY + 46
-        }
-        XCTAssertGreaterThanOrEqual(filterControlButtons.count, 6, "Expected recorder, Clear, and 4 facet pills inside filter bar")
-        for frame in filterControlButtons {
-            XCTAssertGreaterThanOrEqual(frame.minX, contentPaneFrame.minX)
-            XCTAssertLessThanOrEqual(frame.maxX, contentPaneFrame.maxX, "Filter control overflowed content pane: \(frame) > \(contentPaneFrame.maxX)")
-        }
+        // 2. Worst-case 5 simultaneous active tokens + search text at 1080x560 stays strictly on ONE single row with zero overflow
+        ui.sourceFilter = .appMenu
+        ui.categoryFilter = HotkeyAction.Kind.runShortcut.label
+        ui.enabledFilter = .disabled
+        ui.modifiedOnly = true
+        ui.comboFilter = longCategoryCombo
+        ui.searchText = "Shortcut"
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
+        pumpRunLoop()
+        window.layoutIfNeeded()
+        window.displayIfNeeded()
 
-        // Row 2 pills sit below Row 1 (searchField.maxY) and each must be < 150pt wide.
-        let row2Pills = filterControlButtons.filter { $0.minY >= searchFrame.maxY - 2 }
-        XCTAssertEqual(row2Pills.count, 4, "Expected Source, Category, State, and Modified pills on Row 2")
-        for pillFrame in row2Pills {
-            XCTAssertLessThan(pillFrame.width, 150, "Filter pill width (\(pillFrame.width)) must remain < 150pt")
+        let activeSearchField = try XCTUnwrap(
+            allSubviews(in: contentRoot)
+                .compactMap { $0 as? NSSearchField }
+                .first(where: { isEffectivelyVisible($0) })
+        )
+        let activeSearchFrame = activeSearchField.convert(activeSearchField.bounds, to: contentRoot)
+        XCTAssertGreaterThanOrEqual(activeSearchFrame.width, 100, "Active Omnibox search field width must remain >= 100pt even with all 5 filters, got \(activeSearchFrame.width)")
+
+        let axItems = accessibilityTextValues(in: window).compactMap { item -> (text: String, frame: NSRect)? in
+            let frame = contentRoot.convert(window.convertFromScreen(item.frame), from: nil)
+            guard frame.width > 10 && frame.height > 10 else { return nil }
+            return (item.text, frame)
         }
-        XCTAssertEqual(menuButtonFrames.count, 3, "Expected Source, Category, and State pull-down menu pills")
-        XCTAssertLessThan(menuButtonFrames.min(by: { $0.minX < $1.minX })?.width ?? 999, 140, "Source pill width must remain < 140pt")
-        for menuFrame in menuButtonFrames {
-            XCTAssertLessThanOrEqual(menuFrame.width, 145, "Menu pill width (\(menuFrame.width)) must remain <= 145pt")
+        let tokenAX = try XCTUnwrap(
+            axItems.first(where: { $0.text.contains("Remove filter") || $0.text.contains("active filters") }),
+            "Expected token or summary chip in AX tree; saw \(axItems.map(\.text))"
+        )
+        let keyAX = try XCTUnwrap(
+            axItems.first(where: { $0.text == "Filter by key" }),
+            "Expected Filter by key in AX tree"
+        )
+        let filterMenuAX = try XCTUnwrap(
+            axItems.first(where: { $0.text == "Filters, 4 active" }),
+            "Expected Filters, 4 active in AX tree; saw \(axItems.map(\.text))"
+        )
+        let clearAX = try XCTUnwrap(
+            axItems.first(where: { $0.text == "Clear" }),
+            "Expected Clear button in AX tree"
+        )
+
+        let omniboxAXFrames = [tokenAX.frame, keyAX.frame, filterMenuAX.frame, clearAX.frame]
+        let omniboxButtons = buttonBoundsFrames(in: contentRoot).filter { frame in
+            frame.minX >= contentPaneFrame.minX - 1
+                && frame.maxX <= contentPaneFrame.maxX + 20
+                && frame.minY >= activeSearchFrame.minY - 12
+                && frame.maxY <= activeSearchFrame.maxY + 40
+        }
+        for frame in omniboxAXFrames + omniboxButtons {
+            XCTAssertGreaterThanOrEqual(frame.minX, contentPaneFrame.minX - 2)
+            XCTAssertLessThanOrEqual(frame.maxX, contentPaneFrame.maxX + 2, "Omnibox control overflowed content pane: \(frame) > \(contentPaneFrame.maxX)")
+            XCTAssertEqual(frame.midY, activeSearchFrame.midY, accuracy: 10.0, "All Omnibox tokens and buttons must stay on ONE single row")
         }
     }
 

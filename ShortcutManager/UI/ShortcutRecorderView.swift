@@ -228,7 +228,7 @@ struct ShortcutRecorderFeedbackView: View {
     }
 }
 
-private struct RecorderAnchorView: NSViewRepresentable {
+struct RecorderAnchorView: NSViewRepresentable {
     let anchorBox: RecorderAnchorBox
 
     func makeNSView(context: Context) -> NSView {

@@ -53,13 +53,14 @@ final class UIEndToEndFlowTests: XCTestCase {
     private func hostInWindow<V: View>(
         _ rootView: V,
         size: NSSize = NSSize(width: 1220, height: 740),
+        styleMask: NSWindow.StyleMask = [.borderless],
         sizingOptions: NSHostingSizingOptions = []
     ) -> (window: NSWindow, controller: NSHostingController<V>) {
         let controller = NSHostingController(rootView: rootView)
         controller.sizingOptions = sizingOptions
         let window = NSWindow(
             contentRect: NSRect(origin: NSPoint(x: 80, y: 80), size: size),
-            styleMask: [.borderless],
+            styleMask: styleMask,
             backing: .buffered,
             defer: false
         )
@@ -95,6 +96,47 @@ final class UIEndToEndFlowTests: XCTestCase {
         allSubviews(in: root)
             .compactMap { ($0 as? NSTextField)?.stringValue }
             .filter { !$0.isEmpty }
+    }
+
+    private func windowHasAccessibilityLabel(_ target: String, in window: NSWindow) -> Bool {
+        let markerTitle = window.title.isEmpty ? "FlowAXWindow-\(UUID().uuidString)" : window.title
+        if window.title.isEmpty {
+            window.title = markerTitle
+        }
+        let appAX = AXUIElementCreateApplication(getpid())
+        var windowsRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appAX, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+              let axWindows = windowsRef as? [AXUIElement] else {
+            return false
+        }
+        guard let targetWindow = axWindows.first(where: { win in
+            var titleRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(win, kAXTitleAttribute as CFString, &titleRef) == .success else {
+                return false
+            }
+            return (titleRef as? String) == markerTitle
+        }) else {
+            return false
+        }
+        func walk(_ element: AXUIElement) -> Bool {
+            for attr in [kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute] {
+                var valRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(element, attr as CFString, &valRef) == .success,
+                   let value = valRef as? String,
+                   value.contains(target) {
+                    return true
+                }
+            }
+            var childrenRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+               let children = childrenRef as? [AXUIElement] {
+                for child in children where walk(child) {
+                    return true
+                }
+            }
+            return false
+        }
+        return walk(targetWindow)
     }
 
     private func textViewValues(in root: NSView?) -> [String] {
@@ -631,25 +673,35 @@ final class UIEndToEndFlowTests: XCTestCase {
         bothBannersWindow.orderOut(nil)
         XCTAssertGreaterThan(bothBannersHeight, errorOnlyHeight, "MenuBarView must render lastActionFeedback independently of backgroundError")
 
-        // Verify customHotkeysPaused banner surfaces in MainView (reduces table scroll height) and disappears on resume.
+        // Verify customHotkeysPaused surfaces in MainView's toolbar without reducing table scroll height.
         store.customHotkeysPaused = true
         let (mainPaused, _) = hostInWindow(
             MainView()
                 .environment(store)
-                .environment(ui)
+                .environment(ui),
+            styleMask: [.titled, .closable, .resizable]
         )
         let pausedTableHeight = tableScrollHeight(in: mainPaused.contentView)
+        XCTAssertTrue(
+            windowHasAccessibilityLabel("Custom hotkeys paused — Resume", in: mainPaused),
+            "PausedHotkeysToolbarPill should appear in MainView toolbar when customHotkeysPaused is true"
+        )
         mainPaused.orderOut(nil)
 
         store.customHotkeysPaused = false
         let (mainResumed, _) = hostInWindow(
             MainView()
                 .environment(store)
-                .environment(ui)
+                .environment(ui),
+            styleMask: [.titled, .closable, .resizable]
         )
         let resumedTableHeight = tableScrollHeight(in: mainResumed.contentView)
+        XCTAssertFalse(
+            windowHasAccessibilityLabel("Custom hotkeys paused — Resume", in: mainResumed),
+            "PausedHotkeysToolbarPill should disappear when customHotkeysPaused is false"
+        )
         mainResumed.orderOut(nil)
-        XCTAssertGreaterThan(resumedTableHeight, pausedTableHeight, "Paused banner should reduce table scroll height when customHotkeysPaused is true")
+        XCTAssertEqual(resumedTableHeight, pausedTableHeight, accuracy: 1, "Toolbar paused pill must not shift or shrink MainView table scroll height")
     }
 
     func testFlow11_ProfileImportWarningsBannerAndBackupRestore() async throws {
@@ -1561,6 +1613,30 @@ final class UIEndToEndFlowTests: XCTestCase {
         XCTAssertEqual(ui.enabledFilter, .enabled)
         XCTAssertTrue(ui.modifiedOnly)
         XCTAssertEqual(entriesTableView(in: window.contentView)?.numberOfRows, 1)
+
+        // 5. Omnibox token ordering & Backspace popLastOmniboxToken semantics
+        ui.requestSelectSidebar(.all)
+        ui.clearAllFilters()
+        ui.sourceFilter = .system
+        ui.categoryFilter = "Mission Control"
+        ui.enabledFilter = .disabled
+        ui.modifiedOnly = true
+        ui.comboFilter = shellCombo
+        XCTAssertEqual(
+            ui.activeOmniboxTokens(for: .all).map(\.id),
+            ["source", "category", "state", "modified", "key"]
+        )
+        XCTAssertTrue(ui.popLastOmniboxToken(for: .all, store: store))
+        XCTAssertNil(ui.comboFilter)
+        XCTAssertTrue(ui.popLastOmniboxToken(for: .all, store: store))
+        XCTAssertFalse(ui.modifiedOnly)
+        XCTAssertTrue(ui.popLastOmniboxToken(for: .all, store: store))
+        XCTAssertEqual(ui.enabledFilter, .all)
+        XCTAssertTrue(ui.popLastOmniboxToken(for: .all, store: store))
+        XCTAssertNil(ui.categoryFilter)
+        XCTAssertTrue(ui.popLastOmniboxToken(for: .all, store: store))
+        XCTAssertEqual(ui.sourceFilter, .all)
+        XCTAssertFalse(ui.popLastOmniboxToken(for: .all, store: store))
 
         assertAllPickersValid(in: window.contentView, since: start)
     }
