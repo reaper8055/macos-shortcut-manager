@@ -49,7 +49,6 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
     let onPickFromRunningApp: () -> Void
     @ViewBuilder let footer: () -> Footer
     @State private var ownedRecorderSession = RecorderSession()
-    @FocusState private var isMenuTitleFocused: Bool
 
     private var activeRecorderSession: RecorderSession {
         recorderSession ?? ownedRecorderSession
@@ -118,16 +117,13 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
                     Text("Menu Title")
 
                     HStack(spacing: 8) {
-                        TextField(
-                            "",
+                        BezeledTextField(
                             text: $menuTitle,
-                            prompt: Text(useFullPath ? "File>Export>PDF…" : menuTitlePrompt)
+                            placeholder: useFullPath ? "File>Export>PDF…" : menuTitlePrompt,
+                            accessibilityLabel: "Menu Title",
+                            requestInitialFocus: autoFocusPrimaryField
                         )
-                        .labelsHidden()
-                        .textFieldStyle(.roundedBorder)
-                        .focused($isMenuTitleFocused)
                         .frame(maxWidth: .infinity)
-                        .accessibilityLabel("Menu Title")
 
                         if domain != PreferenceDomains.global,
                            AppRelauncher.isRunning(domain) {
@@ -182,12 +178,5 @@ struct AppMenuShortcutFormFields<Footer: View>: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear {
-            if autoFocusPrimaryField {
-                DispatchQueue.main.async {
-                    isMenuTitleFocused = true
-                }
-            }
-        }
     }
 }

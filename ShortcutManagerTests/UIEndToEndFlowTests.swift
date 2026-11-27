@@ -1368,7 +1368,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         let reviewBannerFocusRings = allSubviews(in: profilesWindow.contentView)
             .filter { String(describing: type(of: $0)) == "_FocusRingView" }
             .map { $0.convert($0.bounds, to: profilesWindow.contentView) }
-            .filter { $0.minY > 180 && $0.width < 200 }
+            .filter { $0.minY > 120 && $0.width < 220 }
         XCTAssertFalse(reviewBannerFocusRings.isEmpty, "ProfilesSettingsTab must render Review Disabled button when pending review items exist")
 
         // Marking reviewed clears unreviewedImportedHotkeyIDs and restores MainView table geometry to baseline

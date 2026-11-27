@@ -159,58 +159,62 @@ struct CustomHotkeyFormFields<Footer: View>: View {
         let showEmptyComboWarning = hotkey.isEnabled
             && hotkey.combo == nil
             && (!isCreationMode || didClearComboInSession)
+
+        Group {
+            if hotkey.action.kind.isScript {
+                scriptFormContent(
+                    nameError: nameError,
+                    actionError: actionError,
+                    showEmptyComboWarning: showEmptyComboWarning
+                )
+            } else {
+                compactFormContent(
+                    nameError: nameError,
+                    actionError: actionError,
+                    showEmptyComboWarning: showEmptyComboWarning
+                )
+            }
+        }
+        .onAppear {
+            if let externalDraftValuesByKind {
+                externalDraftValuesByKind.wrappedValue[hotkey.action.kind] = hotkey.action.value
+            } else {
+                ownedDraftValuesByKind[hotkey.action.kind] = hotkey.action.value
+            }
+            if autoFocusPrimaryField {
+                DispatchQueue.main.async {
+                    isNameFocused = true
+                }
+            }
+        }
+        .onChange(of: hotkey.action.value) { _, newValue in
+            if let externalDraftValuesByKind {
+                externalDraftValuesByKind.wrappedValue[hotkey.action.kind] = newValue
+            } else {
+                ownedDraftValuesByKind[hotkey.action.kind] = newValue
+            }
+        }
+        .onChange(of: hotkey.combo) { oldValue, newValue in
+            if oldValue != nil && newValue == nil {
+                didClearComboInSession = true
+            }
+        }
+    }
+
+    // MARK: Compact Grouped Form (Non-Script Actions)
+
+    private func compactFormContent(
+        nameError: String?,
+        actionError: String?,
+        showEmptyComboWarning: Bool
+    ) -> some View {
         Form {
             Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 12) {
-                        Text("Name")
-                        TextField("", text: $hotkey.name, prompt: Text("e.g. Open Terminal"))
-                            .labelsHidden()
-                            .multilineTextAlignment(.trailing)
-                            .frame(maxWidth: .infinity)
-                            .focused($isNameFocused)
-                            .accessibilityLabel("Name")
-                    }
-
-                    if let nameError {
-                        FormInlineCallout(severity: .error, message: nameError)
-                    }
-                }
+                nameRow(nameError: nameError)
 
                 Toggle("Enabled", isOn: $hotkey.isEnabled)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .center, spacing: 12) {
-                        Text("Key Combination")
-                        Spacer(minLength: 12)
-                        ShortcutRecorderView(
-                            combo: $hotkey.combo,
-                            conflictScope: nil,
-                            excludingEntryID: excludingEntryID,
-                            requireModifier: true,
-                            allowFunctionModifier: false,
-                            showConflicts: hotkey.isEnabled,
-                            showInlineFeedback: false,
-                            clearButtonPlacement: .leading,
-                            session: activeRecorderSession
-                        )
-                    }
-
-                    ShortcutRecorderFeedbackView(
-                        combo: hotkey.combo,
-                        session: activeRecorderSession,
-                        conflictScope: nil,
-                        excludingEntryID: excludingEntryID,
-                        showConflicts: hotkey.isEnabled
-                    )
-
-                    if showEmptyComboWarning {
-                        FormInlineCallout(
-                            severity: .warning,
-                            message: "Key Combination is empty — this enabled hotkey won't trigger globally."
-                        )
-                    }
-                }
+                keyCombinationRow(showEmptyComboWarning: showEmptyComboWarning)
             }
 
             Section {
@@ -259,46 +263,36 @@ struct CustomHotkeyFormFields<Footer: View>: View {
                             }
 
                         case .openURL:
-                            Text("URL or Path")
-                            HStack(spacing: 8) {
-                                TextField(
-                                    "",
-                                    text: $hotkey.action.value,
-                                    prompt: Text("https://example.com or ~/Documents/Notes.pdf")
-                                )
-                                .labelsHidden()
-                                .textFieldStyle(.roundedBorder)
-                                .frame(maxWidth: .infinity)
-                                .accessibilityLabel("URL or Path")
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("URL or Path")
+                                HStack(spacing: 8) {
+                                    BezeledTextField(
+                                        text: $hotkey.action.value,
+                                        placeholder: "https://example.com or ~/Documents/Notes.pdf",
+                                        accessibilityLabel: "URL or Path"
+                                    )
+                                    .frame(maxWidth: .infinity)
 
-                                Button("Choose File…") {
-                                    let panel = NSOpenPanel()
-                                    panel.canChooseFiles = true
-                                    panel.canChooseDirectories = true
-                                    if panel.runModal() == .OK, let url = panel.url {
-                                        hotkey.action.value = url.path
+                                    Button("Choose File…") {
+                                        let panel = NSOpenPanel()
+                                        panel.canChooseFiles = true
+                                        panel.canChooseDirectories = true
+                                        if panel.runModal() == .OK, let url = panel.url {
+                                            hotkey.action.value = url.path
+                                        }
                                     }
+                                    .fixedSize()
                                 }
-                                .fixedSize()
                             }
 
-                        case .shellScript:
-                            scriptEditorBlock(
-                                title: "Shell Script (/bin/zsh)",
-                                accessibilityLabel: "Shell script"
-                            )
-
-                        case .appleScript:
-                            scriptEditorBlock(
-                                title: "AppleScript",
-                                accessibilityLabel: "AppleScript"
-                            )
+                        case .shellScript, .appleScript:
+                            EmptyView()
 
                         case .runShortcut:
                             if shortcutsList.isEmpty {
                                 HStack(spacing: 12) {
                                     Text("Shortcut Name")
-                                    TextField("", text: $hotkey.action.value, prompt: Text("e.g. Morning Routine"))
+                                    TextField("", text: $hotkey.action.value, prompt: Text(verbatim: "e.g. Morning Routine").foregroundStyle(.tertiary))
                                         .labelsHidden()
                                         .multilineTextAlignment(.trailing)
                                         .frame(maxWidth: .infinity)
@@ -339,34 +333,162 @@ struct CustomHotkeyFormFields<Footer: View>: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear {
-            if let externalDraftValuesByKind {
-                externalDraftValuesByKind.wrappedValue[hotkey.action.kind] = hotkey.action.value
-            } else {
-                ownedDraftValuesByKind[hotkey.action.kind] = hotkey.action.value
-            }
-            if autoFocusPrimaryField {
-                DispatchQueue.main.async {
-                    isNameFocused = true
+    }
+
+    // MARK: Flex-Stretching Form (Script Actions)
+
+    private func scriptFormContent(
+        nameError: String?,
+        actionError: String?,
+        showEmptyComboWarning: Bool
+    ) -> some View {
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    GroupedSectionCard {
+                        GroupedCardRow(showDivider: true) {
+                            nameRow(nameError: nameError, usesPlainTextFieldStyle: true)
+                        }
+
+                        GroupedToggleRow(
+                            title: "Enabled",
+                            isOn: $hotkey.isEnabled,
+                            showDivider: true
+                        )
+
+                        GroupedCardRow(showDivider: false) {
+                            keyCombinationRow(showEmptyComboWarning: showEmptyComboWarning)
+                        }
+                    }
+
+                    GroupedSectionCard(fillsHeight: true) {
+                        GroupedCardRow(showDivider: true) {
+                            HStack(spacing: 12) {
+                                Text("Action Type")
+                                Spacer(minLength: 12)
+                                Picker("Action Type", selection: actionKindBinding) {
+                                    ForEach(HotkeyAction.Kind.allCases) { kind in
+                                        Label(kind.label, systemImage: kind.systemImage).tag(kind)
+                                    }
+                                }
+                                .labelsHidden()
+                                .fixedSize()
+                                .accessibilityLabel("Action Type")
+                            }
+                        }
+
+                        GroupedCardRow(showDivider: false, fillsHeight: true) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                scriptEditorBlock(
+                                    title: hotkey.action.kind == .shellScript ? "Shell Script (/bin/zsh)" : "AppleScript",
+                                    accessibilityLabel: hotkey.action.kind == .shellScript ? "Shell script" : "AppleScript",
+                                    expandsVertically: true
+                                )
+
+                                if let actionError {
+                                    FormInlineCallout(severity: .error, message: actionError)
+                                }
+                            }
+                            .id(hotkey.action.kind)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        }
+                    }
+
+                    if Footer.self != EmptyView.self {
+                        GroupedSectionCard {
+                            GroupedCardRow {
+                                footer()
+                            }
+                        }
+                    }
                 }
+                .padding(20)
+                .frame(
+                    minWidth: max(proxy.size.width, 0),
+                    maxWidth: max(proxy.size.width, 0),
+                    minHeight: max(proxy.size.height, 0),
+                    alignment: .topLeading
+                )
             }
         }
-        .onChange(of: hotkey.action.value) { _, newValue in
-            if let externalDraftValuesByKind {
-                externalDraftValuesByKind.wrappedValue[hotkey.action.kind] = newValue
-            } else {
-                ownedDraftValuesByKind[hotkey.action.kind] = newValue
+    }
+
+    // MARK: Shared Row Builders
+
+    private func nameRow(nameError: String?, usesPlainTextFieldStyle: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Text("Name")
+                nameField(usesPlainTextFieldStyle: usesPlainTextFieldStyle)
             }
-        }
-        .onChange(of: hotkey.combo) { oldValue, newValue in
-            if oldValue != nil && newValue == nil {
-                didClearComboInSession = true
+
+            if let nameError {
+                FormInlineCallout(severity: .error, message: nameError)
             }
         }
     }
 
     @ViewBuilder
-    private func scriptEditorBlock(title: String, accessibilityLabel: String) -> some View {
+    private func nameField(usesPlainTextFieldStyle: Bool) -> some View {
+        let base = TextField(
+            "",
+            text: $hotkey.name,
+            prompt: Text(verbatim: "e.g. Open Terminal").foregroundStyle(.tertiary)
+        )
+        .labelsHidden()
+        .multilineTextAlignment(.trailing)
+        .frame(maxWidth: .infinity)
+        .focused($isNameFocused)
+        .accessibilityLabel("Name")
+
+        if usesPlainTextFieldStyle {
+            base.textFieldStyle(.plain)
+        } else {
+            base
+        }
+    }
+
+    private func keyCombinationRow(showEmptyComboWarning: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 12) {
+                Text("Key Combination")
+                Spacer(minLength: 12)
+                ShortcutRecorderView(
+                    combo: $hotkey.combo,
+                    conflictScope: nil,
+                    excludingEntryID: excludingEntryID,
+                    requireModifier: true,
+                    allowFunctionModifier: false,
+                    showConflicts: hotkey.isEnabled,
+                    showInlineFeedback: false,
+                    clearButtonPlacement: .leading,
+                    session: activeRecorderSession
+                )
+            }
+
+            ShortcutRecorderFeedbackView(
+                combo: hotkey.combo,
+                session: activeRecorderSession,
+                conflictScope: nil,
+                excludingEntryID: excludingEntryID,
+                showConflicts: hotkey.isEnabled
+            )
+
+            if showEmptyComboWarning {
+                FormInlineCallout(
+                    severity: .warning,
+                    message: "Key Combination is empty — this enabled hotkey won't trigger globally."
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func scriptEditorBlock(
+        title: String,
+        accessibilityLabel: String,
+        expandsVertically: Bool = false
+    ) -> some View {
         HStack(alignment: .center, spacing: 8) {
             Text(title)
                 .font(.callout.weight(.medium))
@@ -384,9 +506,11 @@ struct CustomHotkeyFormFields<Footer: View>: View {
         MonospacedScriptEditor(
             text: $hotkey.action.value,
             minHeight: 165,
+            expandsVertically: expandsVertically,
             accessibilityLabel: accessibilityLabel,
             onFocusChange: { isScriptEditorFocused?.wrappedValue = $0 }
         )
+        .frame(maxWidth: .infinity, maxHeight: expandsVertically ? .infinity : nil)
     }
 }
 

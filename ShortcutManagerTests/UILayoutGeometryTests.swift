@@ -1499,4 +1499,182 @@ final class UILayoutGeometryTests: XCTestCase {
             XCTAssertLessThanOrEqual(menuFrame.width, 145, "Menu pill width (\(menuFrame.width)) must remain <= 145pt")
         }
     }
+
+    // MARK: - UX3 Phase 3 Placeholder Dimming, Script Stretch & Settings Cohesion Tests
+
+    private func assertDimmedPlainPlaceholder(_ field: NSTextField, expected: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        let attributed = try XCTUnwrap(field.placeholderAttributedString, "Expected placeholderAttributedString", file: file, line: line)
+        XCTAssertEqual(attributed.string, expected, file: file, line: line)
+        let fullRange = NSRange(location: 0, length: attributed.length)
+        attributed.enumerateAttributes(in: fullRange) { attrs, _, _ in
+            XCTAssertNil(attrs[.link], "Placeholder text must not carry link styling", file: file, line: line)
+            XCTAssertEqual(
+                attrs[.foregroundColor] as? NSColor,
+                NSColor.placeholderTextColor,
+                "Placeholder text must use NSColor.placeholderTextColor",
+                file: file,
+                line: line
+            )
+        }
+    }
+
+    func testUX3Phase3PlaceholderDimmingScriptStretchAndSettingsCohesion() async throws {
+        let tempDir = try TemporaryDirectory(prefix: "UILayoutPhase3Cohesion")
+        defer { tempDir.cleanup() }
+        let store = ShortcutStore.makeTestStore(in: tempDir.url, backend: InMemoryPreferencesBackend.seededBaseline())
+        await store.reloadAll()
+        try await store.createBackup(reason: "Phase 3 Settings Cohesion")
+
+        // 1. URL or Path and Menu Title placeholders use dimmed placeholderTextColor with zero blue link attributes
+        let blankURLHotkey = CustomHotkey(
+            name: "",
+            combo: nil,
+            action: HotkeyAction(kind: .openURL, value: "")
+        )
+        let (urlPlaceholderWindow, _) = hostInWindow(
+            CustomHotkeyFormFields(
+                hotkey: .constant(blankURLHotkey),
+                excludingEntryID: nil,
+                shortcutsList: []
+            )
+            .environment(store),
+            size: NSSize(width: 520, height: 420),
+            sizingOptions: []
+        )
+        defer { urlPlaceholderWindow.orderOut(nil) }
+
+        let urlField = try XCTUnwrap(
+            allSubviews(in: urlPlaceholderWindow.contentView)
+                .compactMap { $0 as? NSTextField }
+                .first(where: { $0.isEditable && $0.accessibilityLabel() == "URL or Path" })
+        )
+        try assertDimmedPlainPlaceholder(urlField, expected: "https://example.com or ~/Documents/Notes.pdf")
+
+        let (menuPlaceholderWindow, _) = hostInWindow(
+            AppMenuShortcutFormFields(
+                domain: .constant(PreferenceDomains.global),
+                menuTitle: .constant(""),
+                useFullPath: .constant(false),
+                combo: .constant(nil),
+                excludingEntryID: nil,
+                onPickFromRunningApp: {}
+            )
+            .environment(store),
+            size: NSSize(width: 480, height: 360),
+            sizingOptions: []
+        )
+        defer { menuPlaceholderWindow.orderOut(nil) }
+
+        let menuField = try XCTUnwrap(
+            allSubviews(in: menuPlaceholderWindow.contentView)
+                .compactMap { $0 as? NSTextField }
+                .first(where: { $0.isEditable && $0.accessibilityLabel() == "Menu Title" })
+        )
+        try assertDimmedPlainPlaceholder(menuField, expected: "Exact menu item title")
+
+        // 2. Inline script editor in NewCustomHotkeySheet stretches to footer at default size and grows on resize (zero dead whitespace)
+        for kind in [HotkeyAction.Kind.shellScript, HotkeyAction.Kind.appleScript] {
+            let scriptDraft = CustomHotkey(
+                name: "Stretch \(kind.rawValue)",
+                combo: nil,
+                action: HotkeyAction(kind: kind, value: "echo stretch")
+            )
+            let (scriptWindow, _) = hostInWindow(
+                NewCustomHotkeySheet(initialDraft: scriptDraft)
+                    .environment(store)
+                    .environment(UIState()),
+                size: NSSize(width: 560, height: 420),
+                styleMask: [.titled, .closable],
+                sizingOptions: []
+            )
+            defer { scriptWindow.orderOut(nil) }
+            pumpRunLoop(seconds: 0.35)
+
+            let scriptTextView = try XCTUnwrap(
+                allSubviews(in: scriptWindow.contentView)
+                    .compactMap { $0 as? NSTextView }
+                    .first(where: { $0.isEditable && isEffectivelyVisible($0) })
+            )
+            let scriptScroll = try XCTUnwrap(scriptTextView.enclosingScrollView)
+            let scrollFrameBefore = scriptScroll.convert(scriptScroll.bounds, to: scriptWindow.contentView)
+            let createButtonBefore = try XCTUnwrap(buttonBoundsFrames(in: scriptWindow.contentView).max(by: { $0.minY < $1.minY }))
+            let gapBefore = createButtonBefore.minY - scrollFrameBefore.maxY
+            XCTAssertGreaterThanOrEqual(scrollFrameBefore.height, 200, "Script editor should stretch vertically to fill card space for \(kind.rawValue)")
+            XCTAssertLessThanOrEqual(gapBefore, 75, "Dead whitespace below script editor (\(gapBefore)pt) should not exceed card/footer chrome for \(kind.rawValue)")
+
+            scriptWindow.setContentSize(NSSize(width: 760, height: 780))
+            pumpRunLoop(seconds: 0.25)
+            let scrollFrameAfter = scriptScroll.convert(scriptScroll.bounds, to: scriptWindow.contentView)
+            let createButtonAfter = try XCTUnwrap(buttonBoundsFrames(in: scriptWindow.contentView).max(by: { $0.minY < $1.minY }))
+            let gapAfter = createButtonAfter.minY - scrollFrameAfter.maxY
+            XCTAssertGreaterThanOrEqual(scrollFrameAfter.height, scrollFrameBefore.height + 120, "Script editor must stretch when resizing \(kind.rawValue) sheet taller")
+            XCTAssertLessThanOrEqual(gapAfter, 75, "Dead whitespace must stay compact (\(gapAfter)pt) after resizing \(kind.rawValue) sheet taller")
+        }
+
+        // 3. All 5 Settings tabs use cohesive 20pt-inset full-width geometry (no narrow .formStyle(.grouped) centering)
+        let settingsTabs: [(name: String, expectTrailingControl: Bool, view: AnyView)] = [
+            ("General", true, AnyView(GeneralSettingsTab())),
+            ("Cheat Sheet", true, AnyView(CheatSheetSettingsTab())),
+            ("Permissions", true, AnyView(PermissionsSettingsTab())),
+            ("Profiles", false, AnyView(ProfilesSettingsTab(presentedSheet: .constant(nil)).environment(store).environment(UIState()))),
+            ("Backups", true, AnyView(BackupsSettingsTab(presentedError: .constant(nil)).environment(store)))
+        ]
+
+        for tab in settingsTabs {
+            let (tabWindow, _) = hostInWindow(
+                tab.view,
+                size: NSSize(width: 820, height: 500),
+                sizingOptions: []
+            )
+            defer { tabWindow.orderOut(nil) }
+
+            let contentView = try XCTUnwrap(tabWindow.contentView)
+            let rawAXTexts = accessibilityTextValues(in: tabWindow)
+            var axTextFrames: [NSRect] = []
+            for item in rawAXTexts where !item.text.hasPrefix("TestAXWindow-") {
+                let converted = contentView.convert(tabWindow.convertFromScreen(item.frame), from: nil)
+                if converted.width > 4 && converted.width < 805 && converted.height > 4 && converted.height < 120 {
+                    axTextFrames.append(converted)
+                }
+            }
+            var rawControls: [NSRect] = []
+            for view in allSubviews(in: contentView) {
+                guard let control = view as? NSControl,
+                      !(control is NSScroller),
+                      isEffectivelyVisible(control),
+                      control.frame.width > 10 else { continue }
+                rawControls.append(control.convert(control.bounds, to: contentView))
+            }
+            let buttonFrames: [NSRect] = buttonBoundsFrames(in: contentView)
+            let interactiveFrames: [NSRect] = (rawControls + buttonFrames).filter {
+                $0.width > 0 && $0.width < 805 && $0.height > 0
+            }
+            let combinedFrames: [NSRect] = axTextFrames + interactiveFrames
+            let minContentX = try XCTUnwrap(combinedFrames.map(\.minX).min(), "Expected content frames in \(tab.name) tab")
+            XCTAssertGreaterThanOrEqual(minContentX, 16)
+            XCTAssertLessThanOrEqual(
+                minContentX,
+                45,
+                "\(tab.name) tab must align cleanly near 20pt left margin at 820pt width (got minX \(minContentX))"
+            )
+
+            if tab.expectTrailingControl {
+                let maxControlX = try XCTUnwrap(interactiveFrames.map(\.maxX).max(), "Expected trailing controls in \(tab.name) tab")
+                XCTAssertGreaterThanOrEqual(
+                    maxControlX,
+                    750,
+                    "\(tab.name) tab controls must span full width near 800pt at 820pt width (got maxX \(maxControlX))"
+                )
+                XCTAssertLessThanOrEqual(maxControlX, 805)
+            }
+
+            if tab.name == "General" {
+                let switchCount = allSubviews(in: contentView)
+                    .compactMap { $0 as? NSSwitch }
+                    .filter { isEffectivelyVisible($0) }
+                    .count
+                XCTAssertGreaterThanOrEqual(switchCount, 3, "GeneralSettingsTab must expose 3 native NSSwitch controls")
+            }
+        }
+    }
 }

@@ -13,106 +13,131 @@ struct GeneralSettingsTab: View {
         AppIconVariant(rawValue: iconVariantRaw) ?? .optionA
     }
 
-    var body: some View {
-        Form {
-            Section("Startup & Menu Bar") {
-                Toggle("Launch at login", isOn: Binding(
-                    get: { launchAtLoginStatus == .enabled || launchAtLoginStatus == .requiresApproval },
-                    set: { newValue in
-                        do {
-                            try LaunchAtLogin.set(newValue)
-                            launchAtLoginError = nil
-                            launchAtLoginStatus = LaunchAtLogin.status
-                        } catch {
-                            launchAtLoginError = error.localizedDescription
-                            launchAtLoginStatus = LaunchAtLogin.status
-                        }
-                    }
-                ))
-                if launchAtLoginStatus == .requiresApproval {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Label("Approval required in System Settings → General → Login Items.",
-                              systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 8)
-                        Button("Open Login Items…") {
-                            LaunchAtLogin.openLoginItemsSettings()
-                        }
-                        .controlSize(.small)
-                        .fixedSize()
-                    }
+    private var launchAtLoginBinding: Binding<Bool> {
+        Binding(
+            get: { launchAtLoginStatus == .enabled || launchAtLoginStatus == .requiresApproval },
+            set: { newValue in
+                do {
+                    try LaunchAtLogin.set(newValue)
+                    launchAtLoginError = nil
+                    launchAtLoginStatus = LaunchAtLogin.status
+                } catch {
+                    launchAtLoginError = error.localizedDescription
+                    launchAtLoginStatus = LaunchAtLogin.status
                 }
-                if let launchAtLoginError {
-                    Label(launchAtLoginError, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
+            }
+        )
+    }
+
+    var body: some View {
+        SettingsScrollContainer {
+            GroupedSectionCard(title: "Startup & Menu Bar") {
+                GroupedCardRow(showDivider: true) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .center, spacing: 12) {
+                            Text("Launch at login")
+                            Spacer(minLength: 12)
+                            NativeSwitch(isOn: launchAtLoginBinding, accessibilityLabel: "Launch at login")
+                        }
+
+                        if launchAtLoginStatus == .requiresApproval {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Label(
+                                    "Approval required in System Settings → General → Login Items.",
+                                    systemImage: "exclamationmark.triangle.fill"
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 8)
+                                Button("Open Login Items…") {
+                                    LaunchAtLogin.openLoginItemsSettings()
+                                }
+                                .controlSize(.small)
+                                .fixedSize()
+                            }
+                        }
+
+                        if let launchAtLoginError {
+                            Label(launchAtLoginError, systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
 
-                Toggle("Show icon in menu bar", isOn: $showMenuBarIcon)
-                    .onChange(of: showMenuBarIcon) { _, newValue in
-                        if !newValue { hideDockIconWhenClosed = false }
-                        AppDelegate.updateActivationPolicy()
-                    }
-                Toggle("Hide Dock icon when main window is closed", isOn: $hideDockIconWhenClosed)
-                    .disabled(!showMenuBarIcon)
-                    .onChange(of: hideDockIconWhenClosed) { _, _ in
-                        AppDelegate.updateActivationPolicy()
-                    }
+                GroupedToggleRow(
+                    title: "Show icon in menu bar",
+                    isOn: $showMenuBarIcon,
+                    showDivider: true
+                )
+                .onChange(of: showMenuBarIcon) { _, newValue in
+                    if !newValue { hideDockIconWhenClosed = false }
+                    AppDelegate.updateActivationPolicy()
+                }
+
+                GroupedToggleRow(
+                    title: "Hide Dock icon when main window is closed",
+                    isOn: $hideDockIconWhenClosed,
+                    isDisabled: !showMenuBarIcon,
+                    showDivider: false
+                )
+                .onChange(of: hideDockIconWhenClosed) { _, _ in
+                    AppDelegate.updateActivationPolicy()
+                }
             }
 
-            Section("Icon Appearance") {
-                HStack(spacing: 12) {
-                    ForEach(AppIconVariant.allCases) { variant in
-                        let isSelected = variant == activeVariant
-                        Button {
-                            iconVariantRaw = variant.rawValue
-                            AppDelegate.applyApplicationIcon(variant: variant)
-                        } label: {
-                            VStack(spacing: 6) {
-                                HStack(spacing: 8) {
-                                    Image(variant.appIconImageName)
-                                        .resizable()
-                                        .interpolation(.high)
-                                        .frame(width: 44, height: 44)
-                                        .accessibilityHidden(true)
-                                    Image(variant.menuBarImageName)
-                                        .resizable()
-                                        .interpolation(.high)
-                                        .frame(width: 18, height: 18)
-                                        .foregroundStyle(isSelected ? Color.accentColor : .secondary)
-                                        .accessibilityHidden(true)
+            GroupedSectionCard(title: "Icon Appearance") {
+                GroupedCardRow(verticalPadding: 12) {
+                    HStack(spacing: 12) {
+                        ForEach(AppIconVariant.allCases) { variant in
+                            let isSelected = variant == activeVariant
+                            Button {
+                                iconVariantRaw = variant.rawValue
+                                AppDelegate.applyApplicationIcon(variant: variant)
+                            } label: {
+                                VStack(spacing: 6) {
+                                    HStack(spacing: 8) {
+                                        Image(variant.appIconImageName)
+                                            .resizable()
+                                            .interpolation(.high)
+                                            .frame(width: 44, height: 44)
+                                            .accessibilityHidden(true)
+                                        Image(variant.menuBarImageName)
+                                            .resizable()
+                                            .interpolation(.high)
+                                            .frame(width: 18, height: 18)
+                                            .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                                            .accessibilityHidden(true)
+                                    }
+                                    Text(variant.title)
+                                        .font(.caption.weight(isSelected ? .semibold : .medium))
+                                        .foregroundStyle(isSelected ? .primary : .secondary)
+                                    Text(variant.subtitle)
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
                                 }
-                                Text(variant.title)
-                                    .font(.caption.weight(isSelected ? .semibold : .medium))
-                                    .foregroundStyle(isSelected ? .primary : .secondary)
-                                Text(variant.subtitle)
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .padding(.horizontal, 8)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
+                                )
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .padding(.horizontal, 8)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
-                            )
+                            .buttonStyle(.plain)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
-                .padding(.vertical, 4)
             }
         }
-        .formStyle(.grouped)
         .onAppear {
             launchAtLoginStatus = LaunchAtLogin.status
         }
@@ -125,6 +150,6 @@ struct GeneralSettingsTab: View {
 #if DEBUG
 #Preview("General Settings") {
     GeneralSettingsTab()
-        .frame(width: 500, height: 360)
+        .frame(width: 660, height: 480)
 }
 #endif

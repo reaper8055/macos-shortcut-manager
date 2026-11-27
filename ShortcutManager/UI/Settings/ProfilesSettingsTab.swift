@@ -7,22 +7,26 @@ struct ProfilesSettingsTab: View {
 
     var body: some View {
         let pendingReviewIDs = store.pendingImportedReviewIDs
-        Form {
-            Section("Portable JSON Profiles") {
-                HStack {
-                    Button("Export Profile…") {
-                        presentedSheet = .exportProfile
-                    }
-                    Button("Import Profile…") {
-                        if let url = ProfileFilePanels.chooseProfileURL() {
-                            presentedSheet = .importProfile(url)
+        SettingsScrollContainer {
+            GroupedSectionCard(
+                title: "Portable JSON Profiles",
+                footer: "Profiles let you share or version-control your system shortcuts, app menu shortcuts, and custom hotkeys as a single JSON file."
+            ) {
+                GroupedCardRow {
+                    HStack(spacing: 10) {
+                        Button("Export Profile…") {
+                            presentedSheet = .exportProfile
                         }
+                        .fixedSize()
+                        Button("Import Profile…") {
+                            if let url = ProfileFilePanels.chooseProfileURL() {
+                                presentedSheet = .importProfile(url)
+                            }
+                        }
+                        .fixedSize()
+                        Spacer(minLength: 0)
                     }
                 }
-                Text("Profiles let you share or version-control your system shortcuts, app menu shortcuts, and custom hotkeys as a single JSON file.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let summary = store.lastImportSummary,
@@ -31,24 +35,25 @@ struct ProfilesSettingsTab: View {
                 let count = pendingReviewIDs.count
                 let appliedWord = summary.appliedCount == 1 ? "shortcut" : "shortcuts"
                 let actionWord = count == 1 ? "action" : "actions"
-                Section("Last Import") {
-                    StatusBanner(
-                        severity: .warning,
-                        message: "Imported \(summary.appliedCount) \(appliedWord) — \(count) guarded \(actionWord) imported disabled for review.",
-                        systemImage: "exclamationmark.shield.fill",
-                        actionTitle: "Review Disabled (\(count))"
-                    ) {
-                        (ui ?? AppDelegate.ui)?.requestNavigate(
-                            sidebar: .custom,
-                            selecting: ShortcutEntry.id(forCustom: firstID),
-                            clearFilters: true
-                        )
-                        AppDelegate.showMainWindow()
+                GroupedSectionCard(title: "Last Import") {
+                    GroupedCardRow {
+                        StatusBanner(
+                            severity: .warning,
+                            message: "Imported \(summary.appliedCount) \(appliedWord) — \(count) guarded \(actionWord) imported disabled for review.",
+                            systemImage: "exclamationmark.shield.fill",
+                            actionTitle: "Review Disabled (\(count))"
+                        ) {
+                            (ui ?? AppDelegate.ui)?.requestNavigate(
+                                sidebar: .custom,
+                                selecting: ShortcutEntry.id(forCustom: firstID),
+                                clearFilters: true
+                            )
+                            AppDelegate.showMainWindow()
+                        }
                     }
                 }
             }
         }
-        .formStyle(.grouped)
     }
 }
 
@@ -57,6 +62,6 @@ struct ProfilesSettingsTab: View {
     ProfilesSettingsTab(presentedSheet: .constant(nil))
         .environment(PreviewFixtures.makeStore())
         .environment(UIState())
-        .frame(width: 500, height: 360)
+        .frame(width: 660, height: 480)
 }
 #endif
