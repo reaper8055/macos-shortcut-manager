@@ -257,6 +257,31 @@ enum ShortcutEnabledFilter: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// High-level grouping for filter categories across system groups, app menus, and custom actions.
+enum ShortcutCategoryKind: String, CaseIterable, Hashable, Sendable {
+    case systemGroup
+    case application
+    case actionType
+
+    var sectionTitle: String {
+        switch self {
+        case .systemGroup: "System Groups"
+        case .application: "Applications"
+        case .actionType: "Custom Actions"
+        }
+    }
+}
+
+/// Metadata-enriched category filter option for `OmniboxFilterPopover`.
+struct FilterCategoryItem: Identifiable, Equatable, Hashable, Sendable {
+    let name: String
+    let count: Int
+    let kind: ShortcutCategoryKind
+    let systemImage: String
+
+    var id: String { name }
+}
+
 /// Combined chained filter criteria applied with strict AND semantics.
 struct ShortcutFilterCriteria: Equatable, Hashable, Sendable {
     var query: String = ""

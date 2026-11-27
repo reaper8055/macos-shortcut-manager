@@ -43,6 +43,9 @@ struct MainView: View {
             : []
         let entries = isConflicts ? [] : filteredEntries
         let filterCount = isConflicts ? conflictGroups.count : entries.count
+        let totalCount = isConflicts
+            ? store.conflictGroups.count
+            : store.baseEntriesCount(for: sidebar.entryScope)
         let visibleEntryIDs = Set((isConflicts ? conflictGroups.flatMap(\.entries) : entries).map(\.id))
         let existingEntryIDs = Set(store.allEntries.map(\.id))
 
@@ -111,6 +114,7 @@ struct MainView: View {
 
                 OmniboxFilterBar(
                     count: filterCount,
+                    totalCount: totalCount,
                     isConflicts: isConflicts,
                     recorderSession: activeFilterRecorderSession
                 )

@@ -586,11 +586,15 @@ final class ShortcutManagerUITests: XCTestCase {
         XCTAssertTrue(window.staticTexts["Lock Screen"].waitForExistence(timeout: 3))
         XCTAssertTrue(clearButton.waitForNonExistence(timeout: 3))
 
-        // 2. Open + Filter popover -> toggle Modified -> close popover -> badge shows 1 active -> toggle off cleanly
+        // 2. Open + Filter popover -> toggle Modified -> verify Clear stays hidden while popover is open -> Done -> Clear appears -> toggle off cleanly
         let filterMenuButton = window.buttons["filter.menu"]
         filterMenuButton.waitAndTap()
         let modifiedOption = popoverButton("filter.modified")
         modifiedOption.waitAndTap()
+        XCTAssertFalse(
+            window.buttons["filter.clear"].exists,
+            "Omnibox Clear pill must remain hidden while Filter Shortcuts popover is open"
+        )
         popoverButton("Done").waitAndTap()
 
         XCTAssertTrue(window.staticTexts["1 shortcut"].waitForExistence(timeout: 3))
@@ -599,16 +603,33 @@ final class ShortcutManagerUITests: XCTestCase {
         XCTAssertTrue(clearButton.waitForExistence(timeout: 3))
 
         filterMenuButton.waitAndTap()
+        XCTAssertFalse(
+            window.buttons["filter.clear"].exists,
+            "Omnibox Clear pill must hide again whenever Filter Shortcuts popover reopens"
+        )
         popoverButton("filter.modified").waitAndTap()
         popoverButton("Done").waitAndTap()
         XCTAssertTrue(clearButton.waitForNonExistence(timeout: 3))
         XCTAssertEqual(filterMenuButton.label, "Add filter")
 
-        // 3. Chain Source -> Category -> State inside one popover session, narrow with inline search, then Clear
+        // 3. Cycle Source: App Menus (1 item, "Any Application" reset row) -> System inside one popover session,
+        // verify "Mission Control" remains unclipped & hittable without scrolling, narrow with State + search, then Clear
         filterMenuButton.waitAndTap()
+        popoverButton("filter.source.appMenu").waitAndTap()
+        let appResetRow = popoverButton("filter.category.all")
+        XCTAssertTrue(appResetRow.waitForExistence(timeout: 3))
+        XCTAssertEqual(appResetRow.label, "Any Application")
+
         popoverButton("filter.source.system").waitAndTap()
-        popoverButton("filter.category.Mission Control").waitAndTap()
+        let missionControlOption = popoverButton("filter.category.Mission Control")
+        XCTAssertTrue(missionControlOption.waitForExistence(timeout: 3))
+        XCTAssertTrue(
+            missionControlOption.isHittable,
+            "Mission Control category row must remain unclipped and hittable after cycling App Menus -> System"
+        )
+        missionControlOption.click()
         popoverButton("filter.state.disabled").waitAndTap()
+        XCTAssertFalse(window.buttons["filter.clear"].exists)
         popoverButton("Done").waitAndTap()
 
         XCTAssertTrue(window.staticTexts["Switch to Desktop 1"].waitForExistence(timeout: 3))

@@ -18,6 +18,7 @@ enum SidebarItem: Hashable {
         case "Input Sources": "globe"
         case "Accessibility": "accessibility"
         case "Launchpad & Dock": "dock.rectangle"
+        case "App Shortcuts": "menubar.arrow.up.rectangle"
         default: "gearshape"
         }
     }

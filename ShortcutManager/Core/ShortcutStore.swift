@@ -184,6 +184,10 @@ final class ShortcutStore {
         baseEntries(for: scope).count
     }
 
+    nonisolated private static let knownSystemCategories: Set<String> = Set(
+        SymbolicHotKeysCatalog.all.map(\.category)
+    ).union(["Other"])
+
     /// Available category / action-kind filter values and counts for `scope` narrowed by `sourceFilter`.
     func availableFilterCategories(
         for scope: EntryScope,
@@ -202,6 +206,72 @@ final class ShortcutStore {
                 }
                 return cmp == .orderedAscending
             }
+    }
+
+    /// Available metadata-enriched category options for `scope` narrowed by `sourceFilter`.
+    func availableFilterCategoryItems(
+        for scope: EntryScope,
+        sourceFilter: ShortcutSourceFilter = .all
+    ) -> [FilterCategoryItem] {
+        var buckets: [String: (count: Int, kind: ShortcutCategoryKind, systemImage: String)] = [:]
+        for entry in baseEntries(for: scope) where sourceFilter.matches(entry.source) {
+            let name = displayCategory(for: entry)
+            if var existing = buckets[name] {
+                existing.count += 1
+                buckets[name] = existing
+            } else {
+                let metadata = entryCategoryMetadata(for: entry, displayName: name)
+                buckets[name] = (count: 1, kind: metadata.kind, systemImage: metadata.systemImage)
+            }
+        }
+        return buckets
+            .map { key, value in
+                FilterCategoryItem(
+                    name: key,
+                    count: value.count,
+                    kind: value.kind,
+                    systemImage: value.systemImage
+                )
+            }
+            .sorted {
+                let cmp = $0.name.localizedCaseInsensitiveCompare($1.name)
+                if cmp == .orderedSame {
+                    return $0.name < $1.name
+                }
+                return cmp == .orderedAscending
+            }
+    }
+
+    private func entryCategoryMetadata(
+        for entry: ShortcutEntry,
+        displayName: String
+    ) -> (kind: ShortcutCategoryKind, systemImage: String) {
+        switch entry.source {
+        case .system:
+            return (.systemGroup, SidebarItem.icon(forSystemCategory: displayName))
+        case .appMenu(let domain, _):
+            let icon = domain == PreferenceDomains.global ? "globe" : "app"
+            return (.application, icon)
+        case .custom(let id):
+            let icon = customHotkey(id: id)?.action.kind.systemImage ?? "bolt.fill"
+            return (.actionType, icon)
+        }
+    }
+
+    /// Infers category domain kind and SF Symbol for a preserved category filter with 0 matches in the active scope.
+    nonisolated static func inferredCategoryMetadata(
+        for categoryName: String
+    ) -> (kind: ShortcutCategoryKind, systemImage: String) {
+        if let actionKind = HotkeyAction.Kind.allCases.first(where: { $0.label == categoryName }) {
+            return (.actionType, actionKind.systemImage)
+        }
+        if categoryName == "All Applications" {
+            return (.application, "globe")
+        }
+        if knownSystemCategories.contains(categoryName) {
+            return (.systemGroup, SidebarItem.icon(forSystemCategory: categoryName))
+        }
+        return (.application, "tag")
     }
 
     private func entryMatchesCriteria(

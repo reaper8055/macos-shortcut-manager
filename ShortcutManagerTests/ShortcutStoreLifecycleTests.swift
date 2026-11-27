@@ -842,4 +842,89 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
         XCTAssertEqual(ui.enabledFilter, .all)
         XCTAssertFalse(ui.modifiedOnly)
     }
+
+    func testAvailableFilterCategoryItemsAndInferredCategoryMetadata() async throws {
+        let tempDir = try TemporaryDirectory(prefix: "CategoryMetadataItems")
+        defer { tempDir.cleanup() }
+        let store = ShortcutStore.makeTestStore(
+            in: tempDir.url,
+            backend: InMemoryPreferencesBackend.seededBaseline(),
+            candidateDomains: { ["com.apple.Safari"] }
+        )
+        await store.reloadAll()
+
+        try await store.setAppMenuShortcut(
+            domain: "com.apple.Safari",
+            menuTitle: "Show Web Inspector",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_I), modifiers: [.option, .command])
+        )
+        try store.addCustomHotkey(CustomHotkey(
+            name: "Open Terminal",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_T), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")
+        ))
+        try store.addCustomHotkey(CustomHotkey(
+            name: "Run Morning Shortcut",
+            combo: KeyCombo(keyCode: UInt16(kVK_ANSI_M), modifiers: [.control, .option]),
+            action: HotkeyAction(kind: .runShortcut, value: "Morning")
+        ))
+
+        XCTAssertEqual(SidebarItem.icon(forSystemCategory: "App Shortcuts"), "menubar.arrow.up.rectangle")
+        XCTAssertEqual(
+            ShortcutCategoryKind.allCases.map(\.sectionTitle),
+            ["System Groups", "Applications", "Custom Actions"]
+        )
+
+        // Exact name & count parity with availableFilterCategories
+        let legacyAll = store.availableFilterCategories(for: .all)
+        let richAll = store.availableFilterCategoryItems(for: .all)
+        XCTAssertEqual(richAll.map(\.name), legacyAll.map(\.name))
+        XCTAssertEqual(richAll.map(\.count), legacyAll.map(\.count))
+        XCTAssertEqual(Set(richAll.map(\.id)).count, richAll.count, "Every FilterCategoryItem id must be unique")
+
+        // System scope items carry .systemGroup + SidebarItem icons (including App Shortcuts)
+        let systemItems = store.availableFilterCategoryItems(for: .all, sourceFilter: .system)
+        XCTAssertTrue(systemItems.allSatisfy { $0.kind == .systemGroup })
+        let appShortcutsItem = try XCTUnwrap(systemItems.first(where: { $0.name == "App Shortcuts" }))
+        XCTAssertEqual(appShortcutsItem.systemImage, "menubar.arrow.up.rectangle")
+        XCTAssertEqual(appShortcutsItem.count, 1)
+        let missionControlItem = try XCTUnwrap(systemItems.first(where: { $0.name == "Mission Control" }))
+        XCTAssertEqual(missionControlItem.systemImage, "macwindow.on.rectangle")
+
+        // App Menu scope items distinguish global ("globe") vs per-app ("app")
+        let appItems = store.availableFilterCategoryItems(for: .all, sourceFilter: .appMenu)
+        XCTAssertEqual(appItems.count, 2)
+        XCTAssertTrue(appItems.allSatisfy { $0.kind == .application })
+        let globalAppItem = try XCTUnwrap(appItems.first(where: { $0.name == "All Applications" }))
+        XCTAssertEqual(globalAppItem.systemImage, "globe")
+        let safariAppItem = try XCTUnwrap(appItems.first(where: { $0.name != "All Applications" }))
+        XCTAssertEqual(safariAppItem.systemImage, "app")
+
+        // Custom scope items carry .actionType + HotkeyAction.Kind.systemImage
+        let customItems = store.availableFilterCategoryItems(for: .custom)
+        XCTAssertEqual(customItems.map(\.name), ["Launch App", "Run Shortcut (Shortcuts app)"])
+        XCTAssertEqual(customItems.map(\.kind), [.actionType, .actionType])
+        XCTAssertEqual(customItems.map(\.systemImage), ["app.badge", "square.2.layers.3d"])
+
+        // Static metadata inference for 0-count preserved category filters
+        let actionMeta = ShortcutStore.inferredCategoryMetadata(for: "Run Shell Script")
+        XCTAssertEqual(actionMeta.kind, .actionType)
+        XCTAssertEqual(actionMeta.systemImage, "terminal")
+
+        let globalMeta = ShortcutStore.inferredCategoryMetadata(for: "All Applications")
+        XCTAssertEqual(globalMeta.kind, .application)
+        XCTAssertEqual(globalMeta.systemImage, "globe")
+
+        let appShortcutsMeta = ShortcutStore.inferredCategoryMetadata(for: "App Shortcuts")
+        XCTAssertEqual(appShortcutsMeta.kind, .systemGroup)
+        XCTAssertEqual(appShortcutsMeta.systemImage, "menubar.arrow.up.rectangle")
+
+        let otherSystemMeta = ShortcutStore.inferredCategoryMetadata(for: "Other")
+        XCTAssertEqual(otherSystemMeta.kind, .systemGroup)
+        XCTAssertEqual(otherSystemMeta.systemImage, "gearshape")
+
+        let unknownAppMeta = ShortcutStore.inferredCategoryMetadata(for: "Uninstalled FooApp")
+        XCTAssertEqual(unknownAppMeta.kind, .application)
+        XCTAssertEqual(unknownAppMeta.systemImage, "tag")
+    }
 }

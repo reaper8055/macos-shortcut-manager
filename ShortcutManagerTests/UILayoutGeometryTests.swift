@@ -456,6 +456,20 @@ final class UILayoutGeometryTests: XCTestCase {
         return try XCTUnwrap(frames.min(by: { $0.minX < $1.minX }), "Expected Omnibox Key filter button frame in \(String(describing: root))")
     }
 
+    private func omniboxFilterMenuFrame(in root: NSView?) throws -> NSRect {
+        let keyFrame = try omniboxKeyFilterFrame(in: root)
+        let frames = buttonBoundsFrames(in: root).filter {
+            $0.width >= 68 && $0.width <= 84
+                && $0.height >= 20
+                && $0.minX >= keyFrame.maxX - 1
+                && abs($0.midY - keyFrame.midY) <= 4
+        }
+        return try XCTUnwrap(
+            frames.min(by: { $0.minX < $1.minX }),
+            "Expected Omnibox + Filter menu button frame in \(String(describing: root))"
+        )
+    }
+
     func testRecorderButtonDoesNotShiftInsideGroupedFormsDuringDynamicStates() async throws {
         let tempDir = try TemporaryDirectory(prefix: "UILayoutRecorderStability")
         defer { tempDir.cleanup() }
@@ -1476,7 +1490,10 @@ final class UILayoutGeometryTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(idleSearchFrame.width, 180, "Idle Omnibox search field width must be >= 180pt, got \(idleSearchFrame.width)")
 
         let keyBefore = try omniboxKeyFilterFrame(in: contentRoot)
-        XCTAssertLessThanOrEqual(keyBefore.maxX, contentPaneFrame.maxX)
+        let filterBefore = try omniboxFilterMenuFrame(in: contentRoot)
+        XCTAssertEqual(keyBefore.width, 72, accuracy: 1.0)
+        XCTAssertEqual(filterBefore.width, 74, accuracy: 1.0)
+        XCTAssertLessThanOrEqual(filterBefore.maxX, contentPaneFrame.maxX)
 
         // Placeholder drawingRect and focused field-editor cursor align vertically with Omnibox buttons
         let cellDrawingRect = try XCTUnwrap(idleSearchField.cell?.drawingRect(forBounds: idleSearchField.bounds))
@@ -1503,13 +1520,16 @@ final class UILayoutGeometryTests: XCTestCase {
         filterSession.start(store: store, interpreter: KeyEventInterpreter(requireModifier: false)) { _ in }
         pumpRunLoop()
         let keyDuring = try omniboxKeyFilterFrame(in: contentRoot)
+        let filterDuring = try omniboxFilterMenuFrame(in: contentRoot)
         XCTAssertEqual(keyDuring.minX, keyBefore.minX, accuracy: 0.5)
         XCTAssertEqual(keyDuring.minY, keyBefore.minY, accuracy: 0.5)
         XCTAssertEqual(keyDuring.width, keyBefore.width, accuracy: 0.5)
+        XCTAssertEqual(filterDuring.minX, filterBefore.minX, accuracy: 0.5)
+        XCTAssertEqual(filterDuring.width, filterBefore.width, accuracy: 0.5)
         filterSession.stop(store: store)
         pumpRunLoop()
 
-        // 2. Active multi-filter state keeps search bar full-width (>= 180pt) without duplicate chips on the search bar
+        // 2. Active multi-filter state keeps search bar full-width (>= 180pt) without duplicate chips and with 0.0pt right-cluster shift
         ui.sourceFilter = .appMenu
         ui.categoryFilter = HotkeyAction.Kind.runShortcut.label
         ui.enabledFilter = .disabled
@@ -1534,6 +1554,14 @@ final class UILayoutGeometryTests: XCTestCase {
             "Omnibox search field must remain full-width (>= 180pt) without duplicate inline filter tokens, got \(activeSearchFrame.width)"
         )
 
+        let keyAfter = try omniboxKeyFilterFrame(in: contentRoot)
+        let filterAfter = try omniboxFilterMenuFrame(in: contentRoot)
+        XCTAssertEqual(keyAfter.minX, keyBefore.minX, accuracy: 0.5, "Key button must shift 0.0pt across facets & Clear")
+        XCTAssertEqual(keyAfter.width, keyBefore.width, accuracy: 0.5)
+        XCTAssertEqual(filterAfter.minX, filterBefore.minX, accuracy: 0.5, "Filter button must shift 0.0pt across facets & Clear")
+        XCTAssertEqual(filterAfter.width, filterBefore.width, accuracy: 0.5)
+        XCTAssertEqual(filterAfter.maxX, filterBefore.maxX, accuracy: 0.5)
+
         let axItems = accessibilityTextValues(in: window).compactMap { item -> (text: String, frame: NSRect)? in
             let frame = contentRoot.convert(window.convertFromScreen(item.frame), from: nil)
             guard frame.width > 10 && frame.height > 10 else { return nil }
@@ -1554,6 +1582,12 @@ final class UILayoutGeometryTests: XCTestCase {
         let clearAX = try XCTUnwrap(
             axItems.first(where: { $0.text == "Clear" }),
             "Expected Clear button in AX tree"
+        )
+        XCTAssertLessThan(clearAX.frame.width, 68, "Clear micro-pill must stay strictly < 68pt wide")
+        XCTAssertLessThanOrEqual(clearAX.frame.maxX, keyAfter.minX, "Clear micro-pill must sit left of stationary Key & Filter controls")
+        XCTAssertTrue(
+            axItems.contains(where: { $0.text == "0 shortcuts" }),
+            "Filtered Omnibox count AXStaticText must preserve MainView.filterCountLabel accessibility label"
         )
 
         let omniboxAXFrames = [keyAX.frame, filterMenuAX.frame, clearAX.frame]
@@ -1760,5 +1794,231 @@ final class UILayoutGeometryTests: XCTestCase {
                 XCTAssertEqual(switchCount, 4, "GeneralSettingsTab must expose 4 native NSSwitch controls")
             }
         }
+    }
+
+    @MainActor
+    @Observable
+    fileprivate final class OmniboxPopoverHarnessModel {
+        var count: Int = 56
+        var totalCount: Int = 56
+        var isPopoverPresented: Bool = false
+    }
+
+    private struct OmniboxPopoverHarnessView: View {
+        @Bindable var model: OmniboxPopoverHarnessModel
+        let store: ShortcutStore
+        let ui: UIState
+        let session: RecorderSession
+
+        var body: some View {
+            VStack(spacing: 0) {
+                OmniboxFilterBar(
+                    count: model.count,
+                    totalCount: model.totalCount,
+                    isConflicts: false,
+                    recorderSession: session
+                )
+                .environment(store)
+                .environment(ui)
+
+                Button("Popover Anchor") {}
+                    .popover(isPresented: $model.isPopoverPresented, arrowEdge: .bottom) {
+                        OmniboxFilterPopover(
+                            isPresented: $model.isPopoverPresented,
+                            count: model.count,
+                            totalCount: model.totalCount,
+                            isConflicts: false,
+                            recorderSession: session
+                        )
+                        .environment(store)
+                        .environment(ui)
+                    }
+
+                Spacer(minLength: 0)
+            }
+            .frame(width: 518, height: 520)
+        }
+    }
+
+    func testOptionBOmniboxZeroShiftAndPopoverScrollViewStability() async throws {
+        let tempDir = try TemporaryDirectory(prefix: "UILayoutOptionBOmniboxPopover")
+        defer { tempDir.cleanup() }
+        let store = ShortcutStore.makeTestStore(
+            in: tempDir.url,
+            backend: InMemoryPreferencesBackend.seededBaseline()
+        )
+        await store.reloadAll()
+
+        // 1. Omnibox Clear lifecycle: hidden while popover is open, shown once popover dismisses (e.g. via ⌘F searchFocusNonce)
+        let lifecycleUI = UIState()
+        lifecycleUI.sourceFilter = .system
+        lifecycleUI.modifiedOnly = true
+        let lifecycleSession = RecorderSession()
+        let (openPopWindow, _) = hostInWindow(
+            VStack(spacing: 0) {
+                OmniboxFilterBar(
+                    count: 2,
+                    totalCount: 31,
+                    isConflicts: false,
+                    recorderSession: lifecycleSession,
+                    initialPopoverPresented: true
+                )
+                .environment(store)
+                .environment(lifecycleUI)
+                Spacer(minLength: 0)
+            }
+            .frame(width: 518, height: 300),
+            size: NSSize(width: 518, height: 300),
+            sizingOptions: []
+        )
+        defer { openPopWindow.orderOut(nil) }
+        pumpRunLoop(seconds: 0.3)
+
+        let openBarRoot = try XCTUnwrap(openPopWindow.contentView)
+        let keyWhileOpen = try omniboxKeyFilterFrame(in: openBarRoot)
+        let filterWhileOpen = try omniboxFilterMenuFrame(in: openBarRoot)
+        let openAXTexts = accessibilityTextValues(in: openPopWindow).map(\.text)
+        XCTAssertFalse(
+            openAXTexts.contains("Clear"),
+            "Clear micro-pill must stay hidden whenever isFilterPopoverPresented == true"
+        )
+
+        // Pressing ⌘F increments searchFocusNonce -> dismisses popover -> Clear appears with 0.0pt shift on Key & Filter
+        lifecycleUI.searchFocusNonce &+= 1
+        pumpRunLoop(seconds: 0.3)
+        openPopWindow.layoutIfNeeded()
+
+        let closedAXTexts = accessibilityTextValues(in: openPopWindow).map(\.text)
+        XCTAssertTrue(
+            closedAXTexts.contains("Clear"),
+            "Clear micro-pill must appear once Filter popover closes while filters remain active"
+        )
+        let keyAfterClose = try omniboxKeyFilterFrame(in: openBarRoot)
+        let filterAfterClose = try omniboxFilterMenuFrame(in: openBarRoot)
+        XCTAssertEqual(keyAfterClose.minX, keyWhileOpen.minX, accuracy: 0.5)
+        XCTAssertEqual(filterAfterClose.minX, filterWhileOpen.minX, accuracy: 0.5)
+
+        // 2. Worst-case 3-digit 999 of 999 at 518pt split-pane width keeps NSSearchField >= 180pt & 0.0pt right-cluster shift
+        let model = OmniboxPopoverHarnessModel()
+        let ui = UIState()
+        let session = RecorderSession()
+        let (window, _) = hostInWindow(
+            OmniboxPopoverHarnessView(model: model, store: store, ui: ui, session: session),
+            size: NSSize(width: 518, height: 520),
+            sizingOptions: []
+        )
+        defer { window.orderOut(nil) }
+
+        let root = try XCTUnwrap(window.contentView)
+        let idleKey = try omniboxKeyFilterFrame(in: root)
+        let idleFilter = try omniboxFilterMenuFrame(in: root)
+
+        model.count = 999
+        model.totalCount = 999
+        ui.sourceFilter = .system
+        ui.categoryFilter = "Mission Control"
+        ui.enabledFilter = .enabled
+        ui.modifiedOnly = true
+        ui.comboFilter = KeyCombo(keyCode: UInt16(kVK_ANSI_W), modifiers: [.control, .option, .shift, .command])
+        window.layoutIfNeeded()
+        pumpRunLoop(seconds: 0.25)
+
+        let worstSearchField = try XCTUnwrap(
+            allSubviews(in: root)
+                .compactMap { $0 as? NSSearchField }
+                .first(where: { isEffectivelyVisible($0) })
+        )
+        let worstSearchFrame = worstSearchField.convert(worstSearchField.bounds, to: root)
+        XCTAssertGreaterThanOrEqual(
+            worstSearchFrame.width,
+            180,
+            "NSSearchField.bounds.width must stay >= 180pt even at 3-digit 999 of 999 + Clear pill on 518pt split-pane, got \(worstSearchFrame.width)"
+        )
+        let worstKey = try omniboxKeyFilterFrame(in: root)
+        let worstFilter = try omniboxFilterMenuFrame(in: root)
+        XCTAssertEqual(worstKey.minX, idleKey.minX, accuracy: 0.5)
+        XCTAssertEqual(worstKey.width, 72, accuracy: 1.0)
+        XCTAssertEqual(worstFilter.minX, idleFilter.minX, accuracy: 0.5)
+        XCTAssertEqual(worstFilter.width, 74, accuracy: 1.0)
+        XCTAssertEqual(worstFilter.maxX, idleFilter.maxX, accuracy: 0.5)
+
+        // 3. Real AppKit NSPopover (_NSPopoverWindow) Category NSScrollView non-collapse across All -> App Menus (1 -> 0) -> System -> Custom -> Reset
+        ui.clearAllFilters()
+        model.count = store.allEntries.count
+        model.totalCount = store.allEntries.count
+        model.isPopoverPresented = true
+        pumpRunLoop(seconds: 0.35)
+
+        func activePopoverWindow() throws -> NSWindow {
+            let children = window.childWindows ?? []
+            return try XCTUnwrap(
+                children.first(where: { $0.isVisible }),
+                "Expected visible _NSPopoverWindow attached to host window"
+            )
+        }
+
+        func visibleCategoryScrollHeight() throws -> CGFloat? {
+            let popWin = try activePopoverWindow()
+            popWin.layoutIfNeeded()
+            return allSubviews(in: popWin.contentView)
+                .compactMap { $0 as? NSScrollView }
+                .first(where: { isEffectivelyVisible($0) })?
+                .frame.height
+        }
+
+        // Source: All (8 system groups + 1 global app menu + group headers -> capped at 200pt)
+        let allScrollH = try XCTUnwrap(try visibleCategoryScrollHeight())
+        XCTAssertEqual(allScrollH, 200, accuracy: 2.0)
+
+        // Source: App Menus (1 item: "Any Application" + "All Applications (1)" -> 54pt)
+        ui.sourceFilter = .appMenu
+        pumpRunLoop(seconds: 0.3)
+        let oneAppScrollH = try XCTUnwrap(try visibleCategoryScrollHeight())
+        XCTAssertEqual(oneAppScrollH, 54, accuracy: 2.0)
+
+        // Source: App Menus with 0 items -> calm 38pt empty card (no NSScrollView)
+        try await store.removeAppMenuShortcut(domain: PreferenceDomains.global, menuTitle: "Lock Screen")
+        pumpRunLoop(seconds: 0.3)
+        XCTAssertNil(try visibleCategoryScrollHeight())
+        XCTAssertGreaterThanOrEqual((try activePopoverWindow()).frame.height, 240)
+
+        // Source: System after 0-item shrunken popover -> MUST expand back to 200pt (never 0pt!)
+        ui.sourceFilter = .system
+        pumpRunLoop(seconds: 0.3)
+        let systemScrollH = try XCTUnwrap(
+            try visibleCategoryScrollHeight(),
+            "Category NSScrollView must exist under Source: System"
+        )
+        XCTAssertEqual(
+            systemScrollH,
+            200,
+            accuracy: 2.0,
+            "Category NSScrollView must expand to 200pt after 0-item App Menus transition (never collapse to 0pt)"
+        )
+
+        // Source: Custom (0 items -> empty card, then 2 distinct action kinds -> 82pt)
+        ui.sourceFilter = .custom
+        pumpRunLoop(seconds: 0.3)
+        XCTAssertNil(try visibleCategoryScrollHeight())
+
+        try store.addCustomHotkey(CustomHotkey(
+            name: "Launch Finder",
+            combo: nil,
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")
+        ))
+        try store.addCustomHotkey(CustomHotkey(
+            name: "Echo Script",
+            combo: nil,
+            action: HotkeyAction(kind: .shellScript, value: "echo ok")
+        ))
+        pumpRunLoop(seconds: 0.3)
+        let customScrollH = try XCTUnwrap(try visibleCategoryScrollHeight())
+        XCTAssertEqual(customScrollH, 82, accuracy: 2.0)
+
+        // Reset back to Source: All from narrower 82pt list -> expands back to 200pt
+        ui.clearAllFilters()
+        pumpRunLoop(seconds: 0.3)
+        let resetScrollH = try XCTUnwrap(try visibleCategoryScrollHeight())
+        XCTAssertEqual(resetScrollH, 200, accuracy: 2.0)
     }
 }
