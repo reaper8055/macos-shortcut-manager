@@ -28,39 +28,39 @@ extension SidebarItem {
     }
 }
 
-/// Calm compact toolbar capsule shown in `MainView` when custom global hotkeys are paused.
-struct PausedHotkeysToolbarPill: View {
+/// Subtle Finder-style bottom status bar shown below the shortcut list when custom global hotkeys are paused.
+struct PausedHotkeysStatusBar: View {
     let onResume: () -> Void
 
     var body: some View {
-        Button(action: onResume) {
-            HStack(spacing: 5) {
-                Image(systemName: "pause.circle.fill")
-                    .font(.caption)
-                    .accessibilityHidden(true)
-                Text("Hotkeys Paused")
-                    .font(.caption.weight(.medium))
-                Text("·")
-                    .opacity(0.6)
-                    .accessibilityHidden(true)
-                Text("Resume")
-                    .font(.caption.weight(.semibold))
-                    .underline()
-            }
-            .foregroundStyle(.orange)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(Color.orange.opacity(0.12), in: Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(Color.orange.opacity(0.45), lineWidth: 1)
-            )
+        HStack(alignment: .center, spacing: 6) {
+            Image(systemName: "pause.circle.fill")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.orange.opacity(0.8))
+                .accessibilityHidden(true)
+
+            Text("Custom global hotkeys are paused")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 8)
+
+            Button("Resume", action: onResume)
+                .buttonStyle(.plain)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Color.accentColor)
+                .contentShape(Rectangle())
+                .fixedSize()
+                .accessibilityIdentifier("statusbar.pausedResume")
+                .accessibilityLabel("Resume custom global hotkeys")
+                .help("Resume custom global hotkeys")
         }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .accessibilityIdentifier("toolbar.pausedResume")
-        .accessibilityLabel("Custom hotkeys paused — Resume")
-        .help("Custom global hotkeys are paused. Click to resume.")
+        .padding(.horizontal, 12)
+        .frame(height: 26)
+        .frame(maxWidth: .infinity)
+        .background(Color.primary.opacity(0.025))
     }
 }
 

@@ -2,8 +2,10 @@ import AppKit
 import SwiftUI
 
 struct GeneralSettingsTab: View {
+    @Environment(ShortcutStore.self) private var store: ShortcutStore?
     @AppStorage(AppSettingsKey.showMenuBarIcon) private var showMenuBarIcon = true
     @AppStorage(AppSettingsKey.hideDockIconWhenClosed) private var hideDockIconWhenClosed = true
+    @AppStorage(AppSettingsKey.customHotkeysPaused) private var storedCustomHotkeysPaused = false
     @AppStorage(AppSettingsKey.iconVariant) private var iconVariantRaw = AppIconVariant.optionA.rawValue
 
     @State private var launchAtLoginStatus = LaunchAtLogin.status
@@ -11,6 +13,19 @@ struct GeneralSettingsTab: View {
 
     private var activeVariant: AppIconVariant {
         AppIconVariant(rawValue: iconVariantRaw) ?? .optionA
+    }
+
+    private var pauseCustomHotkeysBinding: Binding<Bool> {
+        Binding(
+            get: { store?.customHotkeysPaused ?? storedCustomHotkeysPaused },
+            set: { newValue in
+                if let store {
+                    store.customHotkeysPaused = newValue
+                } else {
+                    storedCustomHotkeysPaused = newValue
+                }
+            }
+        )
     }
 
     private var launchAtLoginBinding: Binding<Bool> {
@@ -88,6 +103,25 @@ struct GeneralSettingsTab: View {
                 }
             }
 
+            GroupedSectionCard(title: "Global Hotkeys") {
+                GroupedCardRow {
+                    HStack(alignment: .center, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Pause custom global hotkeys")
+                            Text("Temporarily suspend custom hotkeys from triggering without disabling individual shortcuts.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 12)
+                        NativeSwitch(
+                            isOn: pauseCustomHotkeysBinding,
+                            accessibilityLabel: "Pause custom global hotkeys"
+                        )
+                    }
+                }
+            }
+
             GroupedSectionCard(title: "Icon Appearance") {
                 GroupedCardRow(verticalPadding: 12) {
                     HStack(spacing: 12) {
@@ -150,6 +184,7 @@ struct GeneralSettingsTab: View {
 #if DEBUG
 #Preview("General Settings") {
     GeneralSettingsTab()
-        .frame(width: 580, height: 480)
+        .environment(PreviewFixtures.makeStore())
+        .frame(width: 580, height: 500)
 }
 #endif

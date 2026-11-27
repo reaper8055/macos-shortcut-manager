@@ -293,6 +293,10 @@ private struct ShortcutCommands: Commands {
         CommandGroup(after: .toolbar) {
             Button("Reload Shortcuts") { Task { await store.reloadAll() } }
                 .keyboardShortcut("r")
+            Divider()
+            Button(store.customHotkeysPaused ? "Resume Custom Hotkeys" : "Pause Custom Hotkeys") {
+                store.customHotkeysPaused.toggle()
+            }
         }
     }
 }

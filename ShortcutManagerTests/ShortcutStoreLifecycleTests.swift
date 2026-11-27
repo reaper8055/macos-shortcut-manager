@@ -576,6 +576,9 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
         let rootB = storeB.storage.fileURL.deletingLastPathComponent()
         XCTAssertNotEqual(rootA, rootB, "AppStoreFactory must create UUID-isolated temp directories")
 
+        storeA.customHotkeysPaused = true
+        XCTAssertFalse(storeB.customHotkeysPaused, "AppStoreFactory must isolate UserDefaults across test store instances")
+
         try storeA.addCustomHotkey(CustomHotkey(
             name: "Isolated Test Hotkey",
             combo: KeyCombo(keyCode: UInt16(kVK_ANSI_I), modifiers: [.control, .option]),

@@ -124,6 +124,13 @@ struct MainView: View {
                     entriesTableView(entries: entries)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+
+                if store.customHotkeysPaused {
+                    Divider()
+                    PausedHotkeysStatusBar {
+                        store.customHotkeysPaused = false
+                    }
+                }
             }
             .frame(minWidth: 520, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .navigationSplitViewColumnWidth(min: 520, ideal: 580)
@@ -133,14 +140,6 @@ struct MainView: View {
                 .navigationSplitViewColumnWidth(min: 360, ideal: 400)
         }
         .toolbar {
-            if store.customHotkeysPaused {
-                ToolbarItem(placement: .navigation) {
-                    PausedHotkeysToolbarPill {
-                        store.customHotkeysPaused = false
-                    }
-                }
-            }
-
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
                     guard ui.presentedSheet == nil else { return }

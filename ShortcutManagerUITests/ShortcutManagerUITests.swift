@@ -200,9 +200,22 @@ final class ShortcutManagerUITests: XCTestCase {
 
         settingsWindow.buttons["General"].waitAndTap()
         XCTAssertTrue(settingsWindow.staticTexts["Startup & Menu Bar"].waitForExistence(timeout: 3))
-        XCTAssertGreaterThanOrEqual(settingsWindow.switches.count, 3)
+        XCTAssertTrue(settingsWindow.staticTexts["Global Hotkeys"].waitForExistence(timeout: 3))
+        XCTAssertGreaterThanOrEqual(settingsWindow.switches.count, 4)
+
+        let pauseSwitch = settingsWindow.switches["Pause custom global hotkeys"]
+        pauseSwitch.waitAndTap()
 
         settingsWindow.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(settingsWindow.waitForNonExistence(timeout: 3))
+
+        let pausedStatusText = mainWindow.staticTexts["Custom global hotkeys are paused"]
+        XCTAssertTrue(pausedStatusText.waitForExistence(timeout: 3))
+        let resumeButton = mainWindow.buttons["statusbar.pausedResume"].exists
+            ? mainWindow.buttons["statusbar.pausedResume"]
+            : mainWindow.buttons["Resume custom global hotkeys"]
+        resumeButton.waitAndTap()
+        XCTAssertTrue(pausedStatusText.waitForNonExistence(timeout: 3))
     }
 
     @MainActor

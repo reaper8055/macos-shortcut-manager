@@ -673,7 +673,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         bothBannersWindow.orderOut(nil)
         XCTAssertGreaterThan(bothBannersHeight, errorOnlyHeight, "MenuBarView must render lastActionFeedback independently of backgroundError")
 
-        // Verify customHotkeysPaused surfaces in MainView's toolbar without reducing table scroll height.
+        // Verify customHotkeysPaused surfaces in MainView's bottom status bar and syncs with GeneralSettingsTab.
         store.customHotkeysPaused = true
         let (mainPaused, _) = hostInWindow(
             MainView()
@@ -683,8 +683,8 @@ final class UIEndToEndFlowTests: XCTestCase {
         )
         let pausedTableHeight = tableScrollHeight(in: mainPaused.contentView)
         XCTAssertTrue(
-            windowHasAccessibilityLabel("Custom hotkeys paused — Resume", in: mainPaused),
-            "PausedHotkeysToolbarPill should appear in MainView toolbar when customHotkeysPaused is true"
+            windowHasAccessibilityLabel("Resume custom global hotkeys", in: mainPaused),
+            "PausedHotkeysStatusBar should appear at the bottom of MainView when customHotkeysPaused is true"
         )
         mainPaused.orderOut(nil)
 
@@ -697,11 +697,37 @@ final class UIEndToEndFlowTests: XCTestCase {
         )
         let resumedTableHeight = tableScrollHeight(in: mainResumed.contentView)
         XCTAssertFalse(
-            windowHasAccessibilityLabel("Custom hotkeys paused — Resume", in: mainResumed),
-            "PausedHotkeysToolbarPill should disappear when customHotkeysPaused is false"
+            windowHasAccessibilityLabel("Resume custom global hotkeys", in: mainResumed),
+            "PausedHotkeysStatusBar should disappear when customHotkeysPaused is false"
         )
         mainResumed.orderOut(nil)
-        XCTAssertEqual(resumedTableHeight, pausedTableHeight, accuracy: 1, "Toolbar paused pill must not shift or shrink MainView table scroll height")
+        XCTAssertEqual(
+            resumedTableHeight - pausedTableHeight,
+            27,
+            accuracy: 2.5,
+            "PausedHotkeysStatusBar (26pt + 1pt Divider) should occupy exact bottom status bar height"
+        )
+
+        let (generalSettingsWindow, _) = hostInWindow(
+            GeneralSettingsTab()
+                .environment(store),
+            size: NSSize(width: 580, height: 500)
+        )
+        defer { generalSettingsWindow.orderOut(nil) }
+        let pauseSwitch = try XCTUnwrap(
+            allSubviews(in: generalSettingsWindow.contentView)
+                .compactMap { $0 as? NSSwitch }
+                .first(where: { $0.accessibilityLabel() == "Pause custom global hotkeys" })
+        )
+        XCTAssertEqual(pauseSwitch.state, .off)
+        pauseSwitch.state = .on
+        _ = pauseSwitch.sendAction(pauseSwitch.action, to: pauseSwitch.target)
+        pumpRunLoop()
+        XCTAssertTrue(store.customHotkeysPaused, "Toggling Pause custom global hotkeys in GeneralSettingsTab must update ShortcutStore")
+        pauseSwitch.state = .off
+        _ = pauseSwitch.sendAction(pauseSwitch.action, to: pauseSwitch.target)
+        pumpRunLoop()
+        XCTAssertFalse(store.customHotkeysPaused)
     }
 
     func testFlow11_ProfileImportWarningsBannerAndBackupRestore() async throws {

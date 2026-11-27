@@ -14,8 +14,15 @@ enum AppStoreFactory {
             return ShortcutStore(liveHotkeys: true)
         }
 
+        let runID = UUID().uuidString
         let tempRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ShortcutManager-Test-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("ShortcutManager-Test-\(runID)", isDirectory: true)
+        let suiteName = "com.grimreaper.ShortcutManager.Test.\(runID)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName) ?? .standard
+        if isolatedDefaults !== UserDefaults.standard {
+            isolatedDefaults.removePersistentDomain(forName: suiteName)
+            AppSettingsKey.registerDefaults(in: isolatedDefaults)
+        }
 
         let (initialDomains, candidateDomains) = fixtureConfiguration(isScreenshots: isScreenshots)
         let backend = InMemoryPreferencesBackend(initialDomains)
@@ -25,8 +32,12 @@ enum AppStoreFactory {
             backupDirectory: tempRoot.appendingPathComponent("Backups", isDirectory: true),
             candidateDomains: candidateDomains,
             liveHotkeys: false,
+            userDefaults: isolatedDefaults,
             activateSettings: { true },
             onShutdown: {
+                if isolatedDefaults !== UserDefaults.standard {
+                    isolatedDefaults.removePersistentDomain(forName: suiteName)
+                }
                 try? FileManager.default.removeItem(at: tempRoot)
             }
         )

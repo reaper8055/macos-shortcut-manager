@@ -864,7 +864,8 @@ final class UILayoutGeometryTests: XCTestCase {
 
         // 2. GeneralSettingsTab renders cleanly at 580x480 without horizontal overflow
         let (generalWindow, _) = hostInWindow(
-            GeneralSettingsTab(),
+            GeneralSettingsTab()
+                .environment(store),
             size: NSSize(width: 580, height: 480),
             sizingOptions: []
         )
@@ -1454,7 +1455,7 @@ final class UILayoutGeometryTests: XCTestCase {
         }
         XCTAssertTrue(
             visibleClippedIndicators.isEmpty,
-            "MainView toolbar (even with PausedHotkeysToolbarPill) must not overflow with >> at 1080x560"
+            "MainView toolbar must not overflow with >> at 1080x560"
         )
 
         let splitView = try XCTUnwrap(allSubviews(in: contentRoot).compactMap { $0 as? NSSplitView }.first)
@@ -1567,6 +1568,20 @@ final class UILayoutGeometryTests: XCTestCase {
             XCTAssertLessThanOrEqual(frame.maxX, contentPaneFrame.maxX + 2, "Omnibox control overflowed content pane: \(frame) > \(contentPaneFrame.maxX)")
             XCTAssertEqual(frame.midY, activeSearchFrame.midY, accuracy: 8.0, "All Omnibox controls must stay vertically aligned on ONE single row")
         }
+
+        // 3. PausedHotkeysStatusBar sits cleanly at the bottom of the content column (never in the titlebar)
+        let resumeStatusAX = try XCTUnwrap(
+            axItems.first(where: { $0.text == "Resume custom global hotkeys" }),
+            "Expected Resume custom global hotkeys in bottom status bar AX tree"
+        )
+        XCTAssertGreaterThanOrEqual(resumeStatusAX.frame.minX, contentPaneFrame.minX - 2)
+        XCTAssertLessThanOrEqual(resumeStatusAX.frame.maxX, contentPaneFrame.maxX + 2)
+        XCTAssertGreaterThanOrEqual(
+            resumeStatusAX.frame.minY,
+            contentPaneFrame.maxY - 34,
+            "PausedHotkeysStatusBar Resume action must anchor inside the 26pt bottom status bar"
+        )
+        XCTAssertLessThanOrEqual(resumeStatusAX.frame.maxY, contentPaneFrame.maxY + 2)
     }
 
     // MARK: - UX3 Phase 3 Placeholder Dimming, Script Stretch & Settings Cohesion Tests
@@ -1682,7 +1697,7 @@ final class UILayoutGeometryTests: XCTestCase {
 
         // 3. All 5 Settings tabs use cohesive 20pt-inset full-width geometry (no narrow .formStyle(.grouped) centering)
         let settingsTabs: [(name: String, expectTrailingControl: Bool, view: AnyView)] = [
-            ("General", true, AnyView(GeneralSettingsTab())),
+            ("General", true, AnyView(GeneralSettingsTab().environment(store))),
             ("Cheat Sheet", true, AnyView(CheatSheetSettingsTab())),
             ("Permissions", true, AnyView(PermissionsSettingsTab())),
             ("Profiles", false, AnyView(ProfilesSettingsTab(presentedSheet: .constant(nil)).environment(store).environment(UIState()))),
@@ -1742,7 +1757,7 @@ final class UILayoutGeometryTests: XCTestCase {
                     .compactMap { $0 as? NSSwitch }
                     .filter { isEffectivelyVisible($0) }
                     .count
-                XCTAssertGreaterThanOrEqual(switchCount, 3, "GeneralSettingsTab must expose 3 native NSSwitch controls")
+                XCTAssertEqual(switchCount, 4, "GeneralSettingsTab must expose 4 native NSSwitch controls")
             }
         }
     }
