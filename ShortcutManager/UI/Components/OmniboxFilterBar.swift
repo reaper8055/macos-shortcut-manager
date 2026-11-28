@@ -751,6 +751,7 @@ struct OmniboxFilterPopover: View {
                                         }
                                     }
                                 }
+                                .padding(.trailing, 14)
                             }
                             .frame(height: scrollHeight)
                             .id("\(sidebarScopeKey(for: sidebar))-\(ui.sourceFilter.rawValue)")
@@ -835,11 +836,18 @@ struct OmniboxFilterPopover: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Spacer(minLength: 6)
+                    .layoutPriority(1)
                 Text("\(item.count)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(
+                        isSelected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.07),
+                        in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    )
                     .fixedSize()
+                Spacer(minLength: 4)
             }
             .padding(.horizontal, 8)
             .frame(height: 26)

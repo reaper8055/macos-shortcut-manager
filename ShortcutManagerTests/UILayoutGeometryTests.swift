@@ -1957,24 +1957,98 @@ final class UILayoutGeometryTests: XCTestCase {
             )
         }
 
-        func visibleCategoryScrollHeight() throws -> CGFloat? {
+        func visibleCategoryScrollView() throws -> NSScrollView? {
             let popWin = try activePopoverWindow()
             popWin.layoutIfNeeded()
             return allSubviews(in: popWin.contentView)
                 .compactMap { $0 as? NSScrollView }
-                .first(where: { isEffectivelyVisible($0) })?
-                .frame.height
+                .first(where: { isEffectivelyVisible($0) })
+        }
+
+        func visibleCategoryScrollHeight() throws -> CGFloat? {
+            try visibleCategoryScrollView()?.frame.height
+        }
+
+        @discardableResult
+        func assertCategoryRowScrollerClearance(
+            context: String,
+            file: StaticString = #filePath,
+            line: UInt = #line
+        ) throws -> CGFloat {
+            let popoverScrollView = try XCTUnwrap(
+                try visibleCategoryScrollView(),
+                "Expected visible Category NSScrollView in \(context)",
+                file: file,
+                line: line
+            )
+            popoverScrollView.layoutSubtreeIfNeeded()
+            let docView = try XCTUnwrap(
+                popoverScrollView.documentView,
+                "Expected documentView inside Category NSScrollView in \(context)",
+                file: file,
+                line: line
+            )
+            let allRowButtons = allSubviews(in: docView).filter { view in
+                guard view.bounds.height >= 20, view.bounds.width > 30 else {
+                    return false
+                }
+                let typeName = String(describing: type(of: view))
+                if typeName == "KeyViewProxy" || typeName == "_FocusRingView" {
+                    return true
+                }
+                return (view is NSButton) && isEffectivelyVisible(view)
+            }
+            let visibleRowButtons = allRowButtons.filter { view in
+                view.convert(view.bounds, to: popoverScrollView).intersects(popoverScrollView.bounds)
+            }
+            XCTAssertFalse(
+                visibleRowButtons.isEmpty,
+                "Expected visible category row buttons (_FocusRingView / KeyViewProxy / NSButton) inside popoverScrollView.documentView in \(context)",
+                file: file,
+                line: line
+            )
+            let maxAllowedMaxX = popoverScrollView.bounds.width - 12
+            var observedWidth: CGFloat = 0
+            for button in allRowButtons {
+                let rowFrameInScrollView = button.convert(button.bounds, to: popoverScrollView)
+                observedWidth = rowFrameInScrollView.width
+                XCTAssertEqual(
+                    rowFrameInScrollView.height,
+                    26,
+                    accuracy: 1.0,
+                    "Category row height must remain 26pt in \(context)",
+                    file: file,
+                    line: line
+                )
+                XCTAssertGreaterThanOrEqual(
+                    rowFrameInScrollView.minX,
+                    -0.5,
+                    "Category row minX must not underflow scrollView leading edge in \(context)",
+                    file: file,
+                    line: line
+                )
+                XCTAssertLessThanOrEqual(
+                    rowFrameInScrollView.maxX,
+                    maxAllowedMaxX,
+                    "Category row maxX (\(rowFrameInScrollView.maxX)) must stay <= popoverScrollView.bounds.width - 12 (\(maxAllowedMaxX)) in \(context)",
+                    file: file,
+                    line: line
+                )
+            }
+            return observedWidth
         }
 
         // Source: All (8 system groups + 1 global app menu + group headers -> capped at 200pt)
         let allScrollH = try XCTUnwrap(try visibleCategoryScrollHeight())
         XCTAssertEqual(allScrollH, 200, accuracy: 2.0)
+        let allRowW = try assertCategoryRowScrollerClearance(context: "Source: All")
 
         // Source: App Menus (1 item: "Any Application" + "All Applications (1)" -> 54pt)
         ui.sourceFilter = .appMenu
         pumpRunLoop(seconds: 0.3)
         let oneAppScrollH = try XCTUnwrap(try visibleCategoryScrollHeight())
         XCTAssertEqual(oneAppScrollH, 54, accuracy: 2.0)
+        try assertCategoryRowScrollerClearance(context: "Source: App Menus (1 item)")
 
         // Source: App Menus with 0 items -> calm 38pt empty card (no NSScrollView)
         try await store.removeAppMenuShortcut(domain: PreferenceDomains.global, menuTitle: "Lock Screen")
@@ -1995,6 +2069,15 @@ final class UILayoutGeometryTests: XCTestCase {
             accuracy: 2.0,
             "Category NSScrollView must expand to 200pt after 0-item App Menus transition (never collapse to 0pt)"
         )
+        let sysRowW = try assertCategoryRowScrollerClearance(context: "Source: System")
+
+        // Selecting a category row (plus a long synthesized title) keeps selection pill & inline badge clear of the scroller lane
+        ui.categoryFilter = "Mission Control"
+        pumpRunLoop(seconds: 0.2)
+        let selectedSysRowW = try assertCategoryRowScrollerClearance(context: "Source: System (Mission Control selected)")
+        XCTAssertEqual(selectedSysRowW, sysRowW, accuracy: 0.5)
+        ui.categoryFilter = nil
+        pumpRunLoop(seconds: 0.2)
 
         // Source: Custom (0 items -> empty card, then 2 distinct action kinds -> 82pt)
         ui.sourceFilter = .custom
@@ -2014,11 +2097,19 @@ final class UILayoutGeometryTests: XCTestCase {
         pumpRunLoop(seconds: 0.3)
         let customScrollH = try XCTUnwrap(try visibleCategoryScrollHeight())
         XCTAssertEqual(customScrollH, 82, accuracy: 2.0)
+        try assertCategoryRowScrollerClearance(context: "Source: Custom (2 items)")
+
+        // Long synthesized category name truncates cleanly at 26pt without pushing badge or row into scroller lane
+        ui.categoryFilter = "Extremely Long Custom Category Name That Must Truncate Before Inline Count Badge"
+        pumpRunLoop(seconds: 0.2)
+        try assertCategoryRowScrollerClearance(context: "Long category truncation + inline badge")
 
         // Reset back to Source: All from narrower 82pt list -> expands back to 200pt
         ui.clearAllFilters()
         pumpRunLoop(seconds: 0.3)
         let resetScrollH = try XCTUnwrap(try visibleCategoryScrollHeight())
         XCTAssertEqual(resetScrollH, 200, accuracy: 2.0)
+        let resetRowW = try assertCategoryRowScrollerClearance(context: "Reset to Source: All")
+        XCTAssertEqual(resetRowW, allRowW, accuracy: 0.5)
     }
 }
