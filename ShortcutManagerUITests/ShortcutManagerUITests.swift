@@ -488,7 +488,7 @@ final class ShortcutManagerUITests: XCTestCase {
     }
 
     @MainActor
-    func testPhase1FormsURLWidthAndScriptSheetExpandEditor() throws {
+    func testFormsURLWidthAndScriptSheetExpandEditor() throws {
         let (_, window) = launchMainWindow()
 
         window.buttons["New Custom Hotkey"].waitAndTap()
@@ -502,7 +502,7 @@ final class ShortcutManagerUITests: XCTestCase {
         let nameField = newSheet.textFields["Name"].exists
             ? newSheet.textFields["Name"]
             : newSheet.textFields.firstMatch
-        nameField.clearAndType("Phase 1 Flow")
+        nameField.clearAndType("Form Validation Flow")
 
         // 2. Open URL / File: full-width URL or Path text field (>= 200pt)
         let actionPicker = newSheet.popUpButtons["Action Type"].exists

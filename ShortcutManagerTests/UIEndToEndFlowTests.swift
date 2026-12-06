@@ -7,7 +7,7 @@ import XCTest
 @testable import ShortcutManager
 
 @MainActor
-final class UIEndToEndFlowTests: XCTestCase {
+final class UIEndToEndFlowTests: XCTestCase, UILayoutTestHarness {
     private var tempDir: TemporaryDirectory!
     private var testDefaultsSuiteName: String!
     private var testDefaults: UserDefaults!
@@ -43,53 +43,27 @@ final class UIEndToEndFlowTests: XCTestCase {
         )
     }
 
-    private func pumpRunLoop(seconds: TimeInterval = 0.22) {
-        let end = Date().addingTimeInterval(seconds)
-        while Date() < end {
-            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.015))
-        }
-    }
-
-    private func hostInWindow<V: View>(
+    /// Flow tests host borderless, non-self-sizing windows by default.
+    private func hostFlowWindow<V: View>(
         _ rootView: V,
         size: NSSize = NSSize(width: 1220, height: 740),
         styleMask: NSWindow.StyleMask = [.borderless],
         sizingOptions: NSHostingSizingOptions = []
     ) -> (window: NSWindow, controller: NSHostingController<V>) {
-        let controller = NSHostingController(rootView: rootView)
-        controller.sizingOptions = sizingOptions
-        let window = NSWindow(
-            contentRect: NSRect(origin: NSPoint(x: 80, y: 80), size: size),
+        hostInWindow(
+            rootView,
+            size: size,
             styleMask: styleMask,
-            backing: .buffered,
-            defer: false
+            sizingOptions: sizingOptions,
+            origin: NSPoint(x: 80, y: 80),
+            settleSeconds: 0.22
         )
-        window.contentViewController = controller
-        window.setContentSize(size)
-        window.orderBack(nil)
-        window.layoutIfNeeded()
-        window.displayIfNeeded()
-        pumpRunLoop()
-        window.layoutIfNeeded()
-        window.displayIfNeeded()
-        return (window, controller)
-    }
-
-    private func allSubviews(in root: NSView?) -> [NSView] {
-        guard let root else { return [] }
-        return [root] + root.subviews.flatMap { allSubviews(in: $0) }
-    }
-
-    private func entriesTableView(in root: NSView?) -> NSTableView? {
-        allSubviews(in: root)
-            .compactMap { $0 as? NSTableView }
-            .first { $0.tableColumns.count >= 5 }
     }
 
     private func conflictsListTableView(in root: NSView?) -> NSTableView? {
         allSubviews(in: root)
             .compactMap { $0 as? NSTableView }
-            .first { $0.tableColumns.count < 5 && String(describing: type(of: $0)).contains("List") || String(describing: type(of: $0)) == "SwiftUIOutlineListView" }
+            .first { $0.tableColumns.count < 4 && String(describing: type(of: $0)).contains("List") || String(describing: type(of: $0)) == "SwiftUIOutlineListView" }
     }
 
     private func textFieldValues(in root: NSView?) -> [String] {
@@ -202,7 +176,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         await store.reloadAll()
         let ui = UIState()
 
-        let (window, _) = hostInWindow(
+        let (window, _) = hostFlowWindow(
             MainView()
                 .environment(store)
                 .environment(ui)
@@ -228,7 +202,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         let ui = UIState()
         ui.selectedEntryID = ShortcutEntry.id(forSystem: 79)
 
-        let (window, _) = hostInWindow(
+        let (window, _) = hostFlowWindow(
             MainView()
                 .environment(store)
                 .environment(ui)
@@ -268,7 +242,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         let lockScreenID = ShortcutEntry.id(forAppMenu: PreferenceDomains.global, title: "Lock Screen")
         ui.selectedEntryID = lockScreenID
 
-        let (window, _) = hostInWindow(
+        let (window, _) = hostFlowWindow(
             MainView()
                 .environment(store)
                 .environment(ui)
@@ -373,7 +347,7 @@ final class UIEndToEndFlowTests: XCTestCase {
             let item = CustomHotkey(name: "Kind \(action.kind.rawValue)", combo: nil, action: action)
             try store.addCustomHotkey(item)
             let detailUI = UIState()
-            let (detailWindow, _) = hostInWindow(
+            let (detailWindow, _) = hostFlowWindow(
                 CustomHotkeyDetailView(hotkey: item)
                     .environment(store)
                     .environment(detailUI),
@@ -397,7 +371,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         let lockID = ShortcutEntry.id(forAppMenu: PreferenceDomains.global, title: "Lock Screen")
         let lockEntry = try XCTUnwrap(store.entry(id: lockID))
         let appMenuUI = UIState()
-        let (appMenuWindow, _) = hostInWindow(
+        let (appMenuWindow, _) = hostFlowWindow(
             AppMenuShortcutDetailView(entry: lockEntry)
                 .environment(store)
                 .environment(appMenuUI),
@@ -431,7 +405,7 @@ final class UIEndToEndFlowTests: XCTestCase {
 
         let ui = UIState()
         ui.selectedEntryID = ShortcutEntry.id(forCustom: hk.id)
-        let (window, _) = hostInWindow(
+        let (window, _) = hostFlowWindow(
             MainView()
                 .environment(store)
                 .environment(ui)
@@ -459,7 +433,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         let sys79ID = ShortcutEntry.id(forSystem: 79)
         ui.selectedEntryID = sys79ID
 
-        let (window, _) = hostInWindow(
+        let (window, _) = hostFlowWindow(
             MainView()
                 .environment(store)
                 .environment(ui)
@@ -511,7 +485,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         ui.sidebar = .custom
         ui.selectedEntryID = ShortcutEntry.id(forCustom: hkA.id)
 
-        let (window, _) = hostInWindow(
+        let (window, _) = hostFlowWindow(
             MainView()
                 .environment(store)
                 .environment(ui)
@@ -550,7 +524,7 @@ final class UIEndToEndFlowTests: XCTestCase {
 
         // Host NewAppMenuShortcutSheet with an unknown domain not in store.installedApps -> fallback tag prevents Picker warning.
         let unknownDomain = "com.example.UninstalledEditor"
-        let (sheetWindow, _) = hostInWindow(
+        let (sheetWindow, _) = hostFlowWindow(
             NewAppMenuShortcutSheet(initialDomain: unknownDomain)
                 .environment(store)
                 .environment(ui),
@@ -562,7 +536,7 @@ final class UIEndToEndFlowTests: XCTestCase {
 
         // Create, rename, and delete app menu shortcut; SidebarView falls back when domain empties.
         ui.sidebar = .appMenuDomain(unknownDomain)
-        let (mainWindow, _) = hostInWindow(
+        let (mainWindow, _) = hostFlowWindow(
             MainView()
                 .environment(store)
                 .environment(ui)
@@ -606,7 +580,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         ui.sidebar = .conflicts
         ui.selectedEntryID = ShortcutEntry.id(forCustom: hk1.id)
 
-        let (window, _) = hostInWindow(
+        let (window, _) = hostFlowWindow(
             MainView()
                 .environment(store)
                 .environment(ui)
@@ -638,7 +612,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         let ui = UIState()
         ui.selectedEntryID = ShortcutEntry.id(forSystem: 79)
 
-        let (sparseMenuWindow, _) = hostInWindow(
+        let (sparseMenuWindow, _) = hostFlowWindow(
             MenuBarView()
                 .environment(store)
                 .environment(ui),
@@ -650,7 +624,7 @@ final class UIEndToEndFlowTests: XCTestCase {
 
         // Setting backgroundError increases height; setting lastActionFeedback as well renders independently (not else if) and increases height further.
         store.backgroundError = PresentableError(title: "Sync Error", message: "Background preference sync failed")
-        let (errorOnlyWindow, _) = hostInWindow(
+        let (errorOnlyWindow, _) = hostFlowWindow(
             MenuBarView()
                 .environment(store)
                 .environment(ui),
@@ -662,7 +636,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         XCTAssertGreaterThan(errorOnlyHeight, baseHeight)
 
         store.lastActionFeedback = ActionFeedback(message: "Ran MB Hotkey 0", isError: false, hotkeyID: store.customHotkeys.first?.id)
-        let (bothBannersWindow, _) = hostInWindow(
+        let (bothBannersWindow, _) = hostFlowWindow(
             MenuBarView()
                 .environment(store)
                 .environment(ui),
@@ -675,7 +649,7 @@ final class UIEndToEndFlowTests: XCTestCase {
 
         // Verify customHotkeysPaused surfaces in MainView's bottom status bar and syncs with GeneralSettingsTab.
         store.customHotkeysPaused = true
-        let (mainPaused, _) = hostInWindow(
+        let (mainPaused, _) = hostFlowWindow(
             MainView()
                 .environment(store)
                 .environment(ui),
@@ -689,7 +663,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         mainPaused.orderOut(nil)
 
         store.customHotkeysPaused = false
-        let (mainResumed, _) = hostInWindow(
+        let (mainResumed, _) = hostFlowWindow(
             MainView()
                 .environment(store)
                 .environment(ui),
@@ -708,7 +682,7 @@ final class UIEndToEndFlowTests: XCTestCase {
             "PausedHotkeysStatusBar (26pt + 1pt Divider) should occupy exact bottom status bar height"
         )
 
-        let (generalSettingsWindow, _) = hostInWindow(
+        let (generalSettingsWindow, _) = hostFlowWindow(
             GeneralSettingsTab()
                 .environment(store),
             size: NSSize(width: 580, height: 500)
@@ -735,7 +709,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         await store.reloadAll()
         let ui = UIState()
 
-        let (mainWindow, _) = hostInWindow(
+        let (mainWindow, _) = hostFlowWindow(
             MainView()
                 .environment(store)
                 .environment(ui)
@@ -786,7 +760,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         ui.selectedEntryID = ShortcutEntry.id(forCustom: tempHotkey.id)
         ui.hasUnsavedDetailEdits = true
 
-        let (mainWindow, _) = hostInWindow(
+        let (mainWindow, _) = hostFlowWindow(
             MainView()
                 .environment(store)
                 .environment(ui)
@@ -811,7 +785,7 @@ final class UIEndToEndFlowTests: XCTestCase {
 
         // RunningAppMenuPickerSheet for non-running bundle mounts cleanly without Picker warnings.
         let start = Date()
-        let (pickerWindow, _) = hostInWindow(
+        let (pickerWindow, _) = hostFlowWindow(
             RunningAppMenuPickerSheet(bundleID: "com.example.NotRunningApp") { _ in },
             size: NSSize(width: 520, height: 420)
         )
@@ -988,7 +962,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         XCTAssertNotNil(store.hotkeyErrors[hk2.id])
 
         let ui = UIState()
-        let (mainWindow, _) = hostInWindow(
+        let (mainWindow, _) = hostFlowWindow(
             MainView()
                 .environment(store)
                 .environment(ui)
@@ -1043,7 +1017,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         XCTAssertEqual(store.corruptedBackups.count, 1)
 
         // 2. Host BackupsSettingsTab with all snapshot kinds + Damaged Snapshots section
-        let (backupsWindow, _) = hostInWindow(
+        let (backupsWindow, _) = hostFlowWindow(
             BackupsSettingsTab(presentedError: .constant(nil))
                 .environment(store),
             size: NSSize(width: 660, height: 480)
@@ -1053,7 +1027,7 @@ final class UIEndToEndFlowTests: XCTestCase {
 
         // 3. Host BackupInspectorSheet for automatic snapshot containing multi-line custom hotkey
         let newestSnapshot = try XCTUnwrap(store.backups.first)
-        let (inspectorWindow, _) = hostInWindow(
+        let (inspectorWindow, _) = hostFlowWindow(
             BackupInspectorSheet(backup: newestSnapshot, onCompare: { _ in }, onRestore: { _ in })
                 .environment(store),
             size: NSSize(width: 640, height: 480)
@@ -1063,7 +1037,7 @@ final class UIEndToEndFlowTests: XCTestCase {
 
         // 4. Host BackupDiffSheet comparing baseline vs current live and baseline vs newest snapshot
         let baselineSnapshot = try XCTUnwrap(store.backups.first { $0.kind == .baseline })
-        let (diffWindow, _) = hostInWindow(
+        let (diffWindow, _) = hostFlowWindow(
             BackupDiffSheet(initialBaselineID: baselineSnapshot.id, initialTarget: .currentLive)
                 .environment(store),
             size: NSSize(width: 680, height: 480)
@@ -1149,9 +1123,7 @@ final class UIEndToEndFlowTests: XCTestCase {
 
         // When Apply Import is disabled vs enabled, verify via AXUIElement on this process if available,
         // and verify footer renders both Cancel and Apply Import buttons after loading completes.
-        let disabledFooterFocusRings = allSubviews(in: importWindow.contentView)
-            .filter { String(describing: type(of: $0)) == "_FocusRingView" }
-            .map { $0.convert($0.bounds, to: importWindow.contentView) }
+        let disabledFooterFocusRings = focusRingFrames(in: importWindow.contentView)
             .filter { $0.minY >= 400 }
         XCTAssertEqual(disabledFooterFocusRings.count, 2)
         XCTAssertTrue(store.backups.isEmpty, "No-op import preview must not create any backup")
@@ -1192,9 +1164,7 @@ final class UIEndToEndFlowTests: XCTestCase {
             allSubviews(in: applicableWindow.contentView).compactMap { $0 as? NSTableView }.first,
             "Applicable ImportProfileSheet should have finished loading and rendered ImportChangesTable"
         )
-        let enabledFooterFocusRings = allSubviews(in: applicableWindow.contentView)
-            .filter { String(describing: type(of: $0)) == "_FocusRingView" }
-            .map { $0.convert($0.bounds, to: applicableWindow.contentView) }
+        let enabledFooterFocusRings = focusRingFrames(in: applicableWindow.contentView)
             .filter { $0.minY >= 400 }
         XCTAssertEqual(enabledFooterFocusRings.count, 2, "Applicable import must render Apply Import alongside Cancel")
 
@@ -1250,7 +1220,7 @@ final class UIEndToEndFlowTests: XCTestCase {
 
         let ui = UIState()
         ui.selectedEntryID = hkID
-        let (mainWindow, _) = hostInWindow(
+        let (mainWindow, _) = hostFlowWindow(
             MainView()
                 .environment(store)
                 .environment(ui)
@@ -1376,7 +1346,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         try ProfileCodec.encode(profile).write(to: profileURL)
 
         // 1. ImportProfileSheet hosts cleanly with only .environment(store)
-        let (importWindow, _) = hostInWindow(
+        let (importWindow, _) = hostFlowWindow(
             ImportProfileSheet(fileURL: profileURL)
                 .environment(store),
             size: NSSize(width: 660, height: 480)
@@ -1396,7 +1366,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         // 2. Host MainView cleanly first to capture baseline table height, then apply guarded import
         let ui = UIState()
         ui.sidebar = .custom
-        let (mainWindow, _) = hostInWindow(
+        let (mainWindow, _) = hostFlowWindow(
             MainView()
                 .environment(store)
                 .environment(ui)
@@ -1435,7 +1405,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         XCTAssertGreaterThan(topSummaryOnly, 60, "Summary review banner must offset table top after warnings are dismissed")
 
         // ProfilesSettingsTab mounts cleanly and shows Last Import review banner button
-        let (profilesWindow, _) = hostInWindow(
+        let (profilesWindow, _) = hostFlowWindow(
             ProfilesSettingsTab(presentedSheet: .constant(nil))
                 .environment(store)
                 .environment(ui),
@@ -1443,9 +1413,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         )
         defer { profilesWindow.orderOut(nil) }
         assertAllPickersValid(in: profilesWindow.contentView, since: start)
-        let reviewBannerFocusRings = allSubviews(in: profilesWindow.contentView)
-            .filter { String(describing: type(of: $0)) == "_FocusRingView" }
-            .map { $0.convert($0.bounds, to: profilesWindow.contentView) }
+        let reviewBannerFocusRings = focusRingFrames(in: profilesWindow.contentView)
             .filter { $0.minY > 120 && $0.width < 220 }
         XCTAssertFalse(reviewBannerFocusRings.isEmpty, "ProfilesSettingsTab must render Review Disabled button when pending review items exist")
 
@@ -1477,7 +1445,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         await store.reloadAll()
 
         // 1. CustomHotkeyFormFields.switchActionKind preserves per-kind drafts across kind switches & expanded mode
-        var draftAction = HotkeyAction(kind: .shellScript, value: "echo phase1")
+        var draftAction = HotkeyAction(kind: .shellScript, value: "echo initial")
         var cache: [HotkeyAction.Kind: String] = [:]
 
         CustomHotkeyFormFields<EmptyView>.switchActionKind(
@@ -1509,7 +1477,7 @@ final class UIEndToEndFlowTests: XCTestCase {
             installedApps: store.installedApps,
             shortcutsList: ["Morning Routine"]
         )
-        XCTAssertEqual(draftAction.value, "echo phase1")
+        XCTAssertEqual(draftAction.value, "echo initial")
 
         // 2. Host NewCustomHotkeySheet in .openURL and .shellScript (normal & expanded) without Picker warnings
         let ui = UIState()
@@ -1518,7 +1486,7 @@ final class UIEndToEndFlowTests: XCTestCase {
             combo: nil,
             action: HotkeyAction(kind: .openURL, value: "https://example.com")
         )
-        let (urlSheetWindow, _) = hostInWindow(
+        let (urlSheetWindow, _) = hostFlowWindow(
             NewCustomHotkeySheet(initialDraft: urlDraft)
                 .environment(store)
                 .environment(ui),
@@ -1533,7 +1501,7 @@ final class UIEndToEndFlowTests: XCTestCase {
             combo: nil,
             action: HotkeyAction(kind: .shellScript, value: "echo expanded")
         )
-        let (expandedSheetWindow, _) = hostInWindow(
+        let (expandedSheetWindow, _) = hostFlowWindow(
             NewCustomHotkeySheet(initialDraft: scriptDraft, initialEditorExpanded: true)
                 .environment(store)
                 .environment(ui),
@@ -1571,7 +1539,7 @@ final class UIEndToEndFlowTests: XCTestCase {
         )
 
         let ui = UIState()
-        let (window, _) = hostInWindow(
+        let (window, _) = hostFlowWindow(
             MainView()
                 .environment(store)
                 .environment(ui)
