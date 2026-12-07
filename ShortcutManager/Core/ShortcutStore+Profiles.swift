@@ -56,7 +56,9 @@ extension ShortcutStore {
         sourceName: String? = nil
     ) async throws {
         try await enqueueStoreOperation {
-            try await self.performApplyImport(profile, policy: policy, sourceName: sourceName)
+            try await self.withOperationFlags(exclusive: true) {
+                try await self.performApplyImport(profile, policy: policy, sourceName: sourceName)
+            }
         }
     }
 

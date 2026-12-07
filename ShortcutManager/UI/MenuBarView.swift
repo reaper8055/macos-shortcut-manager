@@ -4,6 +4,7 @@ import SwiftUI
 struct MenuBarView: View {
     @Environment(ShortcutStore.self) private var store
     @Environment(UIState.self) private var ui
+    @Environment(AppCoordinator.self) private var coordinator: AppCoordinator?
 
     @AppStorage(AppSettingsKey.iconVariant) private var iconVariantRaw = AppIconVariant.optionA.rawValue
     @State private var query = ""
@@ -19,7 +20,10 @@ struct MenuBarView: View {
 
     private var matchingEntries: [ShortcutEntry] {
         guard !trimmedQuery.isEmpty else { return [] }
-        return Array(store.filteredEntries(scope: .all, query: trimmedQuery, enabledOnly: true).prefix(8))
+        return Array(store.filteredEntries(
+            scope: .all,
+            criteria: ShortcutFilterCriteria(query: trimmedQuery, enabledFilter: .enabled)
+        ).prefix(8))
     }
 
     private var enabledCustomHotkeys: [CustomHotkey] {
@@ -143,7 +147,11 @@ struct MenuBarView: View {
                 Spacer()
                 Button("Settings…") {
                     onDismiss?()
-                    AppDelegate.showSettingsWindow()
+                    if let coordinator {
+                        coordinator.showSettingsWindow()
+                    } else {
+                        AppDelegate.showSettingsWindow()
+                    }
                 }
                 .fixedSize()
                 Button("Quit") {
@@ -281,7 +289,11 @@ struct MenuBarView: View {
         if let id {
             ui.requestNavigate(sidebar: .all, selecting: id, clearFilters: true)
         }
-        AppDelegate.showMainWindow()
+        if let coordinator {
+            coordinator.showMainWindow()
+        } else {
+            AppDelegate.showMainWindow()
+        }
     }
 }
 

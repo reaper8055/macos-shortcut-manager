@@ -51,6 +51,12 @@ enum AppSettingsKey {
         AppIconVariant(rawValue: defaults.string(forKey: iconVariant) ?? "") ?? .optionA
     }
 
+    /// Whether the menu bar status item is shown. Falls back to `true` when the key was never written
+    /// (also for `UserDefaults` suites that did not call `registerDefaults`).
+    static func showMenuBarIcon(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: showMenuBarIcon) as? Bool ?? true
+    }
+
     static func registerDefaults(in defaults: UserDefaults = .standard) {
         defaults.register(defaults: [
             hideDockIconWhenClosed: true,

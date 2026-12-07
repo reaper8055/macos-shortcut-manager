@@ -11,19 +11,32 @@ final class ShortcutStore {
     private(set) var systemEntries: [ShortcutEntry] = []
     private(set) var appMenuEntries: [ShortcutEntry] = []
     private(set) var customHotkeys: [CustomHotkey] = []
+    // Derived caches: only ever written by `rebuildDerivedState()`.
+    private(set) var customEntries: [ShortcutEntry] = []
+    private(set) var allEntries: [ShortcutEntry] = []
+    private(set) var entriesByID: [String: ShortcutEntry] = [:]
+    private(set) var customHotkeysByID: [UUID: CustomHotkey] = [:]
     private(set) var conflictGroups: [ConflictGroup] = []
     private(set) var conflictingIDs: Set<String> = []
+    private var query = ShortcutQuery.empty
     private(set) var hotkeyErrors: [UUID: String] = [:]
     private(set) var installedApps: [AppInfo] = []
     private(set) var backups: [Backup] = []
     private(set) var corruptedBackups: [CorruptedBackup] = []
     private(set) var isBackupOperationInProgress = false
+    /// True while a restore or profile import is rewriting state; synchronous mutators throw `.operationInProgress`.
+    private(set) var isExclusiveOperationInProgress = false
     private(set) var isLoadingAppMenus = false
     private(set) var customStorageCorrupted = false
     private(set) var revision: Int = 0
     var lastImportWarnings: [String] = []
-    var lastImportSummary: ImportSummary?
-    private(set) var unreviewedImportedHotkeyIDs: Set<UUID> = []
+    private var importReview = ImportReviewState()
+    var lastImportSummary: ImportSummary? {
+        get { importReview.summary }
+        set { importReview.summary = newValue }
+    }
+
+    var unreviewedImportedHotkeyIDs: Set<UUID> { importReview.unreviewedIDs }
 
     /// Shown in a non-modal dismissible banner for unprompted/background failures (startup load, async system apply).
     var backgroundError: PresentableError?
@@ -122,9 +135,31 @@ final class ShortcutStore {
 
     // MARK: Derived
 
-    var customEntries: [ShortcutEntry] { customHotkeys.map { $0.makeShortcutEntry() } }
+    /// Rebuilds every cached view of the catalogue (`allEntries`, `customEntries`, id lookups, conflicts,
+    /// the `ShortcutQuery` read model) from `systemEntries` / `appMenuEntries` / `customHotkeys` and bumps `revision`.
+    /// Every mutation of those three inputs must be followed by exactly this call.
+    private func rebuildDerivedState() {
+        let custom = customHotkeys.map { $0.makeShortcutEntry() }
+        let all = systemEntries + appMenuEntries + custom
+        let groups = ConflictDetector.detect(all)
 
-    var allEntries: [ShortcutEntry] { systemEntries + appMenuEntries + customEntries }
+        customEntries = custom
+        allEntries = all
+        entriesByID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        customHotkeysByID = Dictionary(customHotkeys.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        conflictGroups = groups
+        conflictingIDs = Set(groups.flatMap { $0.entries.map(\.id) })
+        query = ShortcutQuery(
+            systemEntries: systemEntries,
+            appMenuEntries: appMenuEntries,
+            customEntries: custom,
+            conflictGroups: groups,
+            conflictingIDs: conflictingIDs,
+            customActionKinds: customHotkeysByID.mapValues(\.action.kind),
+            allEntries: all
+        )
+        revision &+= 1
+    }
 
     var systemCategories: [String] {
         Array(Set(systemEntries.map(\.category))).sorted()
@@ -136,76 +171,19 @@ final class ShortcutStore {
         return seen.map { ($0.key, $0.value) }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    func entry(id: String) -> ShortcutEntry? { allEntries.first { $0.id == id } }
+    func entry(id: String) -> ShortcutEntry? { entriesByID[id] }
 
-    func customHotkey(id: UUID) -> CustomHotkey? { customHotkeys.first { $0.id == id } }
+    func customHotkey(id: UUID) -> CustomHotkey? { customHotkeysByID[id] }
 
-    enum EntryScope: Hashable, Sendable {
-        case all
-        case conflicts
-        case systemAll
-        case systemCategory(String)
-        case appMenusAll
-        case appMenuDomain(String)
-        case custom
-    }
+    typealias EntryScope = ShortcutEntryScope
 
     /// Display category shown in tables and category filter menus (action kind label for custom hotkeys).
     func displayCategory(for entry: ShortcutEntry) -> String {
-        if case .custom(let id) = entry.source, let hotkey = customHotkey(id: id) {
-            return hotkey.action.kind.label
-        }
-        return entry.category
-    }
-
-    private func baseEntries(for scope: EntryScope) -> [ShortcutEntry] {
-        switch scope {
-        case .all:
-            allEntries
-        case .conflicts:
-            allEntries.filter { conflictingIDs.contains($0.id) }
-        case .systemAll:
-            systemEntries
-        case .systemCategory(let category):
-            systemEntries.filter { $0.category == category }
-        case .appMenusAll:
-            appMenuEntries
-        case .appMenuDomain(let domain):
-            appMenuEntries.filter {
-                if case .appMenu(let d, _) = $0.source { return d == domain }
-                return false
-            }
-        case .custom:
-            customEntries
-        }
+        query.displayCategory(for: entry)
     }
 
     func baseEntriesCount(for scope: EntryScope) -> Int {
-        baseEntries(for: scope).count
-    }
-
-    nonisolated private static let knownSystemCategories: Set<String> = Set(
-        SymbolicHotKeysCatalog.all.map(\.category)
-    ).union(["Other"])
-
-    /// Available category / action-kind filter values and counts for `scope` narrowed by `sourceFilter`.
-    func availableFilterCategories(
-        for scope: EntryScope,
-        sourceFilter: ShortcutSourceFilter = .all
-    ) -> [(name: String, count: Int)] {
-        var counts: [String: Int] = [:]
-        for entry in baseEntries(for: scope) where sourceFilter.matches(entry.source) {
-            counts[displayCategory(for: entry), default: 0] += 1
-        }
-        return counts
-            .map { (name: $0.key, count: $0.value) }
-            .sorted {
-                let cmp = $0.name.localizedCaseInsensitiveCompare($1.name)
-                if cmp == .orderedSame {
-                    return $0.name < $1.name
-                }
-                return cmp == .orderedAscending
-            }
+        query.baseEntries(for: scope).count
     }
 
     /// Available metadata-enriched category options for `scope` narrowed by `sourceFilter`.
@@ -213,91 +191,7 @@ final class ShortcutStore {
         for scope: EntryScope,
         sourceFilter: ShortcutSourceFilter = .all
     ) -> [FilterCategoryItem] {
-        var buckets: [String: (count: Int, kind: ShortcutCategoryKind, systemImage: String)] = [:]
-        for entry in baseEntries(for: scope) where sourceFilter.matches(entry.source) {
-            let name = displayCategory(for: entry)
-            if var existing = buckets[name] {
-                existing.count += 1
-                buckets[name] = existing
-            } else {
-                let metadata = entryCategoryMetadata(for: entry, displayName: name)
-                buckets[name] = (count: 1, kind: metadata.kind, systemImage: metadata.systemImage)
-            }
-        }
-        return buckets
-            .map { key, value in
-                FilterCategoryItem(
-                    name: key,
-                    count: value.count,
-                    kind: value.kind,
-                    systemImage: value.systemImage
-                )
-            }
-            .sorted {
-                let cmp = $0.name.localizedCaseInsensitiveCompare($1.name)
-                if cmp == .orderedSame {
-                    return $0.name < $1.name
-                }
-                return cmp == .orderedAscending
-            }
-    }
-
-    private func entryCategoryMetadata(
-        for entry: ShortcutEntry,
-        displayName: String
-    ) -> (kind: ShortcutCategoryKind, systemImage: String) {
-        switch entry.source {
-        case .system:
-            return (.systemGroup, SidebarItem.icon(forSystemCategory: displayName))
-        case .appMenu(let domain, _):
-            let icon = domain == PreferenceDomains.global ? "globe" : "app"
-            return (.application, icon)
-        case .custom(let id):
-            let icon = customHotkey(id: id)?.action.kind.systemImage ?? "bolt.fill"
-            return (.actionType, icon)
-        }
-    }
-
-    /// Infers category domain kind and SF Symbol for a preserved category filter with 0 matches in the active scope.
-    nonisolated static func inferredCategoryMetadata(
-        for categoryName: String
-    ) -> (kind: ShortcutCategoryKind, systemImage: String) {
-        if let actionKind = HotkeyAction.Kind.allCases.first(where: { $0.label == categoryName }) {
-            return (.actionType, actionKind.systemImage)
-        }
-        if categoryName == "All Applications" {
-            return (.application, "globe")
-        }
-        if knownSystemCategories.contains(categoryName) {
-            return (.systemGroup, SidebarItem.icon(forSystemCategory: categoryName))
-        }
-        return (.application, "tag")
-    }
-
-    private func entryMatchesCriteria(
-        _ entry: ShortcutEntry,
-        criteria: ShortcutFilterCriteria,
-        layout: KeyboardLayout
-    ) -> Bool {
-        guard criteria.sourceFilter.matches(entry.source) else { return false }
-        if let categoryFilter = criteria.categoryFilter, !categoryFilter.isEmpty {
-            guard displayCategory(for: entry) == categoryFilter else { return false }
-        }
-        guard criteria.enabledFilter.matches(isEnabled: entry.isEnabled) else { return false }
-        if criteria.modifiedOnly && !entry.isCustomized { return false }
-
-        let trimmedQuery = criteria.trimmedQuery
-        let additionalCategory: String? = if case .custom = entry.source {
-            displayCategory(for: entry)
-        } else {
-            nil
-        }
-        return entry.matches(
-            query: trimmedQuery,
-            comboFilter: criteria.comboFilter,
-            additionalSearchCategory: additionalCategory,
-            layout: layout
-        )
+        query.availableFilterCategoryItems(for: scope, sourceFilter: sourceFilter)
     }
 
     func filteredEntries(
@@ -305,50 +199,14 @@ final class ShortcutStore {
         criteria: ShortcutFilterCriteria,
         layout: KeyboardLayout = .shared
     ) -> [ShortcutEntry] {
-        let base = baseEntries(for: scope)
-        if criteria.isEmpty {
-            return base
-        }
-        return base.filter { entryMatchesCriteria($0, criteria: criteria, layout: layout) }
-    }
-
-    func filteredEntries(
-        scope: EntryScope = .all,
-        query: String = "",
-        comboFilter: KeyCombo? = nil,
-        enabledOnly: Bool = false,
-        layout: KeyboardLayout = .shared
-    ) -> [ShortcutEntry] {
-        filteredEntries(
-            scope: scope,
-            criteria: ShortcutFilterCriteria(
-                query: query,
-                comboFilter: comboFilter,
-                enabledFilter: enabledOnly ? .enabled : .all
-            ),
-            layout: layout
-        )
+        query.filteredEntries(scope: scope, criteria: criteria, layout: layout)
     }
 
     func filteredConflictGroups(
         criteria: ShortcutFilterCriteria,
         layout: KeyboardLayout = .shared
     ) -> [ConflictGroup] {
-        guard !criteria.isEmpty else { return conflictGroups }
-        return conflictGroups.filter { group in
-            group.entries.contains { entryMatchesCriteria($0, criteria: criteria, layout: layout) }
-        }
-    }
-
-    func filteredConflictGroups(
-        query: String = "",
-        comboFilter: KeyCombo? = nil,
-        layout: KeyboardLayout = .shared
-    ) -> [ConflictGroup] {
-        filteredConflictGroups(
-            criteria: ShortcutFilterCriteria(query: query, comboFilter: comboFilter),
-            layout: layout
-        )
+        query.filteredConflictGroups(criteria: criteria, layout: layout)
     }
 
     func conflicts(for combo: KeyCombo, scope: String?, excluding id: String?) -> [ShortcutEntry] {
@@ -405,14 +263,23 @@ final class ShortcutStore {
         ]
     }
 
+    /// Reloads everything from disk / preferences. Serialised on the store queue so it can never interleave with
+    /// restore / import / app-menu writes; custom hotkeys load BEFORE the system reload so conflicts are computed
+    /// against the fresh custom set. Uses `performReloadAppMenus()` (not `reloadAppMenus()`, which re-enters the queue).
     func reloadAll() async {
-        reloadSystem()
-        loadCustomHotkeys()
-        registerHotkeys()
-        refreshBackups()
-        async let appMenusTask: Void = reloadAppMenus()
+        async let queuedReload: Void = reloadAllQueued()
         async let appsTask: Void = refreshInstalledApps()
-        _ = await (appMenusTask, appsTask)
+        _ = await (queuedReload, appsTask)
+    }
+
+    private func reloadAllQueued() async {
+        try? await enqueueStoreOperation {
+            self.loadCustomHotkeys()
+            self.reloadSystem()
+            self.registerHotkeys()
+            self.refreshBackups()
+            await self.performReloadAppMenus()
+        }
     }
 
     func refreshInstalledApps() async {
@@ -426,8 +293,8 @@ final class ShortcutStore {
     func loadCustomHotkeys() {
         do {
             customHotkeys = try storage.load().map(normalizedCustomHotkey)
+            rebuildDerivedState()
             pruneUnreviewedImportedHotkeys()
-            revision &+= 1
             if customStorageCorrupted {
                 backgroundError = nil
             }
@@ -441,43 +308,34 @@ final class ShortcutStore {
     }
 
     var pendingImportedReviewIDs: [UUID] {
-        guard let summary = lastImportSummary else { return [] }
-        return summary.disabledByGuardIDs.filter {
-            unreviewedImportedHotkeyIDs.contains($0) && customHotkey(id: $0) != nil
-        }
+        importReview.pendingReviewIDs { customHotkeysByID[$0] != nil }
     }
 
     @MainActor
     func markImportedHotkeyReviewed(_ id: UUID) {
-        guard unreviewedImportedHotkeyIDs.remove(id) != nil else { return }
-        if let summary = lastImportSummary,
-           pendingImportedReviewIDs.isEmpty,
-           summary.skippedMessages.isEmpty {
-            lastImportSummary = nil
-        }
+        guard importReview.markReviewed(id) else { return }
+        clearSummaryIfResolved()
         revision &+= 1
     }
 
     func recordImportedGuardedHotkeys(_ ids: [UUID]) {
         guard !ids.isEmpty else { return }
-        unreviewedImportedHotkeyIDs.formUnion(ids)
+        importReview.record(ids)
         revision &+= 1
     }
 
     private func pruneUnreviewedImportedHotkeys() {
-        let existingIDs = Set(customHotkeys.map(\.id))
-        unreviewedImportedHotkeyIDs.formIntersection(existingIDs)
-        if let summary = lastImportSummary,
-           !summary.disabledByGuardIDs.isEmpty,
-           pendingImportedReviewIDs.isEmpty,
-           summary.skippedMessages.isEmpty {
-            lastImportSummary = nil
-        }
+        importReview.prune(existingIDs: Set(customHotkeysByID.keys))
+        clearSummaryIfResolved()
+    }
+
+    private func clearSummaryIfResolved() {
+        importReview.clearSummaryIfResolved { customHotkeysByID[$0] != nil }
     }
 
     func reloadSystem() {
         systemEntries = symbolic.loadEntries()
-        recomputeConflicts()
+        rebuildDerivedState()
     }
 
     @discardableResult
@@ -510,13 +368,7 @@ final class ShortcutStore {
         }
         appMenuEntries = entries
         isLoadingAppMenus = false
-        recomputeConflicts()
-    }
-
-    private func recomputeConflicts() {
-        conflictGroups = ConflictDetector.detect(allEntries)
-        conflictingIDs = Set(conflictGroups.flatMap { $0.entries.map(\.id) })
-        revision &+= 1
+        rebuildDerivedState()
     }
 
     func refreshBackups() {
@@ -554,8 +406,31 @@ final class ShortcutStore {
     }
 
     private func performWrite(_ body: () throws -> Void) throws {
+        try ensureNoExclusiveOperation()
         try prepareForWrite()
         try body()
+    }
+
+    /// Synchronous mutators must not interleave with a restore / profile import that is rewriting state across suspension points.
+    private func ensureNoExclusiveOperation() throws {
+        guard !isExclusiveOperationInProgress else {
+            throw ShortcutStoreError.operationInProgress
+        }
+    }
+
+    /// Runs `body` with the in-progress flags raised, always lowering them afterwards.
+    func withOperationFlags<T>(
+        backup: Bool = false,
+        exclusive: Bool = false,
+        _ body: () async throws -> T
+    ) async rethrows -> T {
+        if backup { isBackupOperationInProgress = true }
+        if exclusive { isExclusiveOperationInProgress = true }
+        defer {
+            if exclusive { isExclusiveOperationInProgress = false }
+            if backup { isBackupOperationInProgress = false }
+        }
+        return try await body()
     }
 
     func ensureCustomStorageWritable() throws {
@@ -565,9 +440,11 @@ final class ShortcutStore {
     }
 
     private func mutateCustomHotkeys(_ transform: ([CustomHotkey]) throws -> [CustomHotkey]) throws {
+        try ensureNoExclusiveOperation()
         try ensureCustomStorageWritable()
+        // Compute (and validate) the next state BEFORE any backup is created, so a failed transform never leaves an orphan backup.
+        let next = try transform(customHotkeys)
         try performWrite {
-            let next = try transform(customHotkeys)
             do {
                 try applyCommittedCustomHotkeys(next)
             } catch {
@@ -675,6 +552,7 @@ final class ShortcutStore {
         guard !isShutDown else {
             throw ShortcutStoreError.shutDown
         }
+        try ensureNoExclusiveOperation()
         try ensureCustomStorageWritable()
         try validateCustomHotkey(hotkey)
         try mutateCustomHotkeys { current in
@@ -688,6 +566,7 @@ final class ShortcutStore {
         guard !isShutDown else {
             throw ShortcutStoreError.shutDown
         }
+        try ensureNoExclusiveOperation()
         try ensureCustomStorageWritable()
         try validateCustomHotkey(hotkey)
         try mutateCustomHotkeys { current in
@@ -704,19 +583,15 @@ final class ShortcutStore {
         try mutateCustomHotkeys { current in
             current.filter { $0.id != id }
         }
-        unreviewedImportedHotkeyIDs.remove(id)
-        if let summary = lastImportSummary,
-           !summary.disabledByGuardIDs.isEmpty,
-           pendingImportedReviewIDs.isEmpty,
-           summary.skippedMessages.isEmpty {
-            lastImportSummary = nil
-        }
+        importReview.forget(id)
+        clearSummaryIfResolved()
     }
 
     func upsertCustomHotkeys(_ items: [CustomHotkey]) throws {
         guard !isShutDown else {
             throw ShortcutStoreError.shutDown
         }
+        try ensureNoExclusiveOperation()
         try ensureCustomStorageWritable()
         for item in items {
             try validateCustomHotkey(item)
@@ -749,8 +624,8 @@ final class ShortcutStore {
     func applyCommittedCustomHotkeys(_ next: [CustomHotkey]) throws {
         try storage.save(next)
         customHotkeys = next
+        rebuildDerivedState()
         registerHotkeys()
-        recomputeConflicts()
     }
 
     /// (Re)registers all enabled custom hotkeys with Carbon.
@@ -775,115 +650,6 @@ final class ShortcutStore {
         if !registered.isEmpty {
             let tokensToStore = registered
             registeredTokenBox.withLock { $0.append(contentsOf: tokensToStore) }
-        }
-    }
-
-    // MARK: Backups
-
-    func loadBackupPayload(_ backup: Backup) throws -> BackupPayload {
-        try backupManager.loadPayload(backup)
-    }
-
-    func currentLiveBackupPayload() -> BackupPayload {
-        let capturedCustomHotkeys: [CustomHotkey]? = customStorageCorrupted ? nil : customHotkeys
-        return StoreSnapshot.capture(
-            symbolic: symbolic,
-            appMenus: appMenus,
-            customHotkeys: capturedCustomHotkeys,
-            customStorage: nil
-        ).makeBackupPayload(reason: "Current Live Settings")
-    }
-
-    func createBackup(reason: String = BackupManager.manualBackupReason) async throws {
-        try await enqueueStoreOperation {
-            guard !self.isShutDown else {
-                throw ShortcutStoreError.shutDown
-            }
-            self.isBackupOperationInProgress = true
-            defer {
-                self.isBackupOperationInProgress = false
-                self.refreshBackups()
-            }
-            let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else {
-                throw ShortcutStoreError.emptyBackupName
-            }
-            guard trimmed.unicodeScalars.allSatisfy({
-                !CharacterSet.controlCharacters.contains($0)
-                    && !CharacterSet.newlines.contains($0)
-                    && !MenuShortcutValidator.isBidiControlScalar($0)
-            }) else {
-                throw ShortcutStoreError.backupFailed(detail: "Backup name contains invalid characters.")
-            }
-            do {
-                try self.backupManager.createSnapshot(reason: trimmed, kind: .manual)
-            } catch {
-                throw ShortcutStoreError.backupFailed(detail: error.localizedDescription)
-            }
-        }
-    }
-
-    func restore(_ backup: Backup) async throws {
-        try await enqueueStoreOperation {
-            guard !self.isShutDown else {
-                throw ShortcutStoreError.shutDown
-            }
-            self.isBackupOperationInProgress = true
-            defer {
-                self.isBackupOperationInProgress = false
-                self.refreshBackups()
-            }
-            // Validate target snapshot BEFORE creating pre-restore safety snapshot so damaged backups never leave orphans.
-            _ = try self.backupManager.loadPayload(backup)
-            try self.backupManager.createSnapshot(
-                reason: "Before restoring \(backup.id)",
-                kind: .automatic,
-                allowCorruptCustomStorage: self.customStorageCorrupted
-            )
-            try self.backupManager.restore(backup)
-            self.backgroundError = nil
-            self.lastImportSummary = nil
-            self.lastImportWarnings = []
-            self.loadCustomHotkeys()
-            self.registerHotkeys()
-            await self.applySystemChangesAndWait()
-            await self.performReloadAppMenus()
-        }
-    }
-
-    func deleteBackup(_ backup: Backup) async throws {
-        try await enqueueStoreOperation {
-            guard !self.isShutDown else {
-                throw ShortcutStoreError.shutDown
-            }
-            self.isBackupOperationInProgress = true
-            defer {
-                self.isBackupOperationInProgress = false
-                self.refreshBackups()
-            }
-            do {
-                try self.backupManager.delete(backup)
-            } catch {
-                throw ShortcutStoreError.backupDeleteFailed(detail: error.localizedDescription)
-            }
-        }
-    }
-
-    func deleteCorruptedBackup(_ entry: CorruptedBackup) async throws {
-        try await enqueueStoreOperation {
-            guard !self.isShutDown else {
-                throw ShortcutStoreError.shutDown
-            }
-            self.isBackupOperationInProgress = true
-            defer {
-                self.isBackupOperationInProgress = false
-                self.refreshBackups()
-            }
-            do {
-                try self.backupManager.deleteCorrupted(entry)
-            } catch {
-                throw ShortcutStoreError.backupDeleteFailed(detail: error.localizedDescription)
-            }
         }
     }
 }

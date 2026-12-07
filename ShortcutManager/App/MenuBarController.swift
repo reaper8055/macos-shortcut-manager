@@ -7,11 +7,19 @@ import SwiftUI
 @MainActor
 final class MenuBarController: NSObject, NSPopoverDelegate {
     static let statusButtonSendActionMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
+    /// `.applicationDefined` (with the three dismiss monitors in `installDismissMonitors`) instead of `.transient`.
+    ///
+    /// The status button sends its action on `leftMouseDown` AND `rightMouseDown`. A `.transient` popover closes
+    /// itself on the same mouse-down *before* the button action fires, so clicking the status item (notably with
+    /// the right button) while the popover is open would close it and then immediately re-open it: a
+    /// double-toggle. With `.applicationDefined` the popover never auto-dismisses, so dismissal is explicit:
+    /// a global mouse monitor (clicks in other apps), a local mouse monitor (clicks in our own windows that
+    /// exclude the popover, its child windows and the status button, which toggles by itself), and a local
+    /// key monitor (Escape while the popover is key). All three are removed when the popover closes.
     static let popoverBehavior: NSPopover.Behavior = .applicationDefined
     static let hostingSizingOptions: NSHostingSizingOptions = [.preferredContentSize]
 
-    private let store: ShortcutStore
-    private let ui: UIState
+    private let coordinator: AppCoordinator
     private let userDefaults: UserDefaults
     private let statusBar: NSStatusBar
     private var statusItem: NSStatusItem?
@@ -26,14 +34,26 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     var isPopoverShown: Bool { popover.isShown }
     var isStatusItemVisible: Bool { statusItem?.isVisible ?? false }
 
-    init(
+    /// Convenience for callers (and tests) that only have a store and UI state.
+    convenience init(
         store: ShortcutStore,
         ui: UIState,
         userDefaults: UserDefaults = .standard,
         statusBar: NSStatusBar = .system
     ) {
-        self.store = store
-        self.ui = ui
+        self.init(
+            coordinator: AppCoordinator(store: store, ui: ui),
+            userDefaults: userDefaults,
+            statusBar: statusBar
+        )
+    }
+
+    init(
+        coordinator: AppCoordinator,
+        userDefaults: UserDefaults = .standard,
+        statusBar: NSStatusBar = .system
+    ) {
+        self.coordinator = coordinator
         self.userDefaults = userDefaults
         self.statusBar = statusBar
         self.popover = NSPopover()
@@ -46,8 +66,9 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         let contentView = MenuBarView(onDismiss: { [weak self] in
             self?.closePopover()
         })
-        .environment(store)
-        .environment(ui)
+        .environment(coordinator.store)
+        .environment(coordinator.ui)
+        .environment(coordinator)
 
         let hostingController = NSHostingController(rootView: contentView)
         hostingController.sizingOptions = Self.hostingSizingOptions
@@ -76,7 +97,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     }
 
     static func resolvedShowMenuBarIcon(in defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: AppSettingsKey.showMenuBarIcon) as? Bool ?? true
+        AppSettingsKey.showMenuBarIcon(in: defaults)
     }
 
     static func menuBarImage(for variant: AppIconVariant) -> NSImage {
@@ -210,10 +231,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         ) { [weak self] _ in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    self?.closePopover()
-                }
+            Task { @MainActor in
+                self?.closePopover()
             }
         }
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(

@@ -1,8 +1,9 @@
 import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    @MainActor static var store: ShortcutStore?
-    @MainActor static var ui: UIState?
+    @MainActor static var coordinator: AppCoordinator?
+    @MainActor static var store: ShortcutStore? { coordinator?.store }
+    @MainActor static var ui: UIState? { coordinator?.ui }
     @MainActor static var openMainWindowAction: (@MainActor () -> Void)?
     @MainActor static var openSettingsWindowAction: (@MainActor () -> Void)?
     @MainActor private static var pendingShowMainWindow = false
@@ -32,8 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         Self.applyApplicationIcon()
         Self.store?.start()
-        if let store = Self.store, let ui = Self.ui {
-            menuBarController = MenuBarController(store: store, ui: ui)
+        if let coordinator = Self.coordinator {
+            menuBarController = MenuBarController(coordinator: coordinator)
         }
         if !AppEnvironment.isUITesting {
             CheatSheetController.shared.start {
@@ -47,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 if let closingWindowID,
                    NSApp.windows.contains(where: {
-                       ObjectIdentifier($0) == closingWindowID && $0.identifier?.rawValue.hasPrefix("main") == true
+                       ObjectIdentifier($0) == closingWindowID && SceneID.isMainWindowIdentifier($0.identifier?.rawValue)
                    }) {
                     AppDelegate.ui?.presentedSheet = nil
                 }
@@ -114,7 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             (w.isVisible || w.isMiniaturized) && !(w is NSPanel) && w.styleMask.contains(.titled) && w.level == .normal
         }
         let hide = UserDefaults.standard.bool(forKey: AppSettingsKey.hideDockIconWhenClosed)
-        let showMenuBar = UserDefaults.standard.object(forKey: AppSettingsKey.showMenuBarIcon) as? Bool ?? true
+        let showMenuBar = AppSettingsKey.showMenuBarIcon(in: .standard)
         let policy: NSApplication.ActivationPolicy = (hasWindow || !hide || !showMenuBar) ? .regular : .accessory
         if NSApp.activationPolicy() != policy {
             NSApp.setActivationPolicy(policy)
@@ -139,7 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @discardableResult
     @MainActor static func focusMainWindowIfPresent() -> Bool {
         guard let window = NSApp.windows.first(where: {
-            $0.identifier?.rawValue.hasPrefix("main") == true && ($0.isVisible || $0.isMiniaturized)
+            SceneID.isMainWindowIdentifier($0.identifier?.rawValue) && ($0.isVisible || $0.isMiniaturized)
         }) else {
             return false
         }
@@ -165,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             && !hasSheetParent
             && styleMask.contains(.titled)
             && level == .normal
-            && identifier?.hasPrefix("main") != true
+            && !SceneID.isMainWindowIdentifier(identifier)
     }
 
     @MainActor static func isRegularNonMainWindow(_ window: NSWindow) -> Bool {

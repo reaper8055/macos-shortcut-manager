@@ -48,7 +48,7 @@ struct SidebarView: View {
                 .accessibilityIdentifier("sidebar.systemAll")
                 ForEach(store.systemCategories, id: \.self) { category in
                     NavigationLink(value: SidebarItem.systemCategory(category)) {
-                        Label(category, systemImage: SidebarItem.icon(forSystemCategory: category))
+                        Label(category, systemImage: CategoryPresentation.systemCategoryIcon(category))
                     }
                     .accessibilityIdentifier("sidebar.system.\(category)")
                 }

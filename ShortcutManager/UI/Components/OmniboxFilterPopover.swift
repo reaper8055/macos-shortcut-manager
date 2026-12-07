@@ -108,7 +108,7 @@ struct OmniboxFilterPopover: View {
             .first(where: { $0.name == activeCategory }) {
             metadata = (existingInStore.kind, existingInStore.systemImage)
         } else {
-            metadata = ShortcutStore.inferredCategoryMetadata(for: activeCategory)
+            metadata = CategoryPresentation.inferredMetadata(for: activeCategory)
         }
         let synthesized = FilterCategoryItem(
             name: activeCategory,
@@ -248,7 +248,7 @@ struct OmniboxFilterPopover: View {
                     ) {
                         ui.sourceFilter = option
                         if let activeCategory = ui.categoryFilter {
-                            let compatible = store.availableFilterCategories(
+                            let compatible = store.availableFilterCategoryItems(
                                 for: sidebar.entryScope,
                                 sourceFilter: option
                             )

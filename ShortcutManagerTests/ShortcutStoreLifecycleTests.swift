@@ -712,12 +712,12 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
             []
         )
 
-        // 3. availableFilterCategories(for:sourceFilter:) sorted cleanly by name
-        let customCats = store.availableFilterCategories(for: .custom)
+        // 3. availableFilterCategoryItems(for:sourceFilter:) sorted cleanly by name
+        let customCats = store.availableFilterCategoryItems(for: .custom)
         XCTAssertEqual(customCats.map(\.name), ["Launch App", "Run AppleScript", "Run Shell Script"])
         XCTAssertEqual(customCats.map(\.count), [1, 1, 2])
 
-        let appMenuCats = store.availableFilterCategories(for: .all, sourceFilter: .appMenu)
+        let appMenuCats = store.availableFilterCategoryItems(for: .all, sourceFilter: .appMenu)
         XCTAssertEqual(appMenuCats.map(\.name), ["All Applications"])
         XCTAssertEqual(appMenuCats.map(\.count), [1])
 
@@ -760,7 +760,7 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
         )
         XCTAssertEqual(afterResetModified.map(\.id), [ShortcutEntry.id(forSystem: 64)])
 
-        // 6. filteredConflictGroups(criteria:) + availableFilterCategories(for: .conflicts)
+        // 6. filteredConflictGroups(criteria:) + availableFilterCategoryItems(for: .conflicts)
         // Both launchEnabled and appleEnabled share `sharedCombo` -> 1 conflict group
         XCTAssertEqual(store.conflictGroups.count, 1)
         XCTAssertEqual(
@@ -776,7 +776,7 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
             1
         )
         XCTAssertEqual(
-            store.availableFilterCategories(for: .conflicts).map(\.name),
+            store.availableFilterCategoryItems(for: .conflicts).map(\.name),
             ["Launch App", "Run AppleScript"]
         )
     }
@@ -872,17 +872,17 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
             action: HotkeyAction(kind: .runShortcut, value: "Morning")
         ))
 
-        XCTAssertEqual(SidebarItem.icon(forSystemCategory: "App Shortcuts"), "menubar.arrow.up.rectangle")
+        XCTAssertEqual(CategoryPresentation.systemCategoryIcon("App Shortcuts"), "menubar.arrow.up.rectangle")
         XCTAssertEqual(
             ShortcutCategoryKind.allCases.map(\.sectionTitle),
             ["System Groups", "Applications", "Custom Actions"]
         )
 
-        // Exact name & count parity with availableFilterCategories
-        let legacyAll = store.availableFilterCategories(for: .all)
+        // Name & count parity with a direct tally of displayCategory over the scope
         let richAll = store.availableFilterCategoryItems(for: .all)
-        XCTAssertEqual(richAll.map(\.name), legacyAll.map(\.name))
-        XCTAssertEqual(richAll.map(\.count), legacyAll.map(\.count))
+        var expectedCounts: [String: Int] = [:]
+        for entry in store.allEntries { expectedCounts[store.displayCategory(for: entry), default: 0] += 1 }
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: richAll.map { ($0.name, $0.count) }), expectedCounts)
         XCTAssertEqual(Set(richAll.map(\.id)).count, richAll.count, "Every FilterCategoryItem id must be unique")
 
         // System scope items carry .systemGroup + SidebarItem icons (including App Shortcuts)
@@ -910,23 +910,23 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
         XCTAssertEqual(customItems.map(\.systemImage), ["app.badge", "square.2.layers.3d"])
 
         // Static metadata inference for 0-count preserved category filters
-        let actionMeta = ShortcutStore.inferredCategoryMetadata(for: "Run Shell Script")
+        let actionMeta = CategoryPresentation.inferredMetadata(for: "Run Shell Script")
         XCTAssertEqual(actionMeta.kind, .actionType)
         XCTAssertEqual(actionMeta.systemImage, "terminal")
 
-        let globalMeta = ShortcutStore.inferredCategoryMetadata(for: "All Applications")
+        let globalMeta = CategoryPresentation.inferredMetadata(for: "All Applications")
         XCTAssertEqual(globalMeta.kind, .application)
         XCTAssertEqual(globalMeta.systemImage, "globe")
 
-        let appShortcutsMeta = ShortcutStore.inferredCategoryMetadata(for: "App Shortcuts")
+        let appShortcutsMeta = CategoryPresentation.inferredMetadata(for: "App Shortcuts")
         XCTAssertEqual(appShortcutsMeta.kind, .systemGroup)
         XCTAssertEqual(appShortcutsMeta.systemImage, "menubar.arrow.up.rectangle")
 
-        let otherSystemMeta = ShortcutStore.inferredCategoryMetadata(for: "Other")
+        let otherSystemMeta = CategoryPresentation.inferredMetadata(for: "Other")
         XCTAssertEqual(otherSystemMeta.kind, .systemGroup)
         XCTAssertEqual(otherSystemMeta.systemImage, "gearshape")
 
-        let unknownAppMeta = ShortcutStore.inferredCategoryMetadata(for: "Uninstalled FooApp")
+        let unknownAppMeta = CategoryPresentation.inferredMetadata(for: "Uninstalled FooApp")
         XCTAssertEqual(unknownAppMeta.kind, .application)
         XCTAssertEqual(unknownAppMeta.systemImage, "tag")
     }

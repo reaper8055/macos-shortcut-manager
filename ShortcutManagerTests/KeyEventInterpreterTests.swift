@@ -365,9 +365,15 @@ final class KeyEventInterpreterTests: XCTestCase {
         ))
         XCTAssertGreaterThan(store.revision, initialRevision)
 
-        XCTAssertEqual(store.filteredEntries(scope: .custom).count, 2)
-        XCTAssertEqual(store.filteredEntries(scope: .custom, query: "Terminal", enabledOnly: true).count, 1)
-        XCTAssertEqual(store.filteredEntries(scope: .all, comboFilter: combo).count, 2)
+        XCTAssertEqual(store.filteredEntries(scope: .custom, criteria: ShortcutFilterCriteria()).count, 2)
+        XCTAssertEqual(store.filteredEntries(
+            scope: .custom,
+            criteria: ShortcutFilterCriteria(query: "Terminal", enabledFilter: .enabled)
+        ).count, 1)
+        XCTAssertEqual(store.filteredEntries(
+            scope: .all,
+            criteria: ShortcutFilterCriteria(comboFilter: combo)
+        ).count, 2)
     }
 
     @MainActor

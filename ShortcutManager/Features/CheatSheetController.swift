@@ -69,26 +69,20 @@ final class CheatSheetController {
         guard flagsMonitor == nil else { return }
         flagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             let flags = Self.normalizedModifierFlags(event.modifierFlags)
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.handleFlagsChanged(flags) }
-            }
+            Task { @MainActor in self?.handleFlagsChanged(flags) }
         }
         keyDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let keyCode = event.keyCode
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    if self?.isPreviewMode == true && keyCode == 53 {
-                        self?.dismiss()
-                    } else {
-                        self?.cancelOrDismiss()
-                    }
+            Task { @MainActor in
+                if self?.isPreviewMode == true && keyCode == 53 {
+                    self?.dismiss()
+                } else {
+                    self?.cancelOrDismiss()
                 }
             }
         }
         mouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.cancelOrDismiss() }
-            }
+            Task { @MainActor in self?.cancelOrDismiss() }
         }
         localFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             let flags = Self.normalizedModifierFlags(event.modifierFlags)

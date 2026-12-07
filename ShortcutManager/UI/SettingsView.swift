@@ -26,7 +26,7 @@ struct SettingsView: View {
         .frame(minWidth: 580, idealWidth: 580, maxWidth: 580, minHeight: 480, idealHeight: 520)
         .profileSheet(item: $presentedSheet)
         .onAppear {
-            AppDelegate.registerOpenMainWindowAction { openWindow(id: "main") }
+            AppDelegate.registerOpenMainWindowAction { openWindow(id: SceneID.main) }
         }
         .errorAlert($presentedError)
     }

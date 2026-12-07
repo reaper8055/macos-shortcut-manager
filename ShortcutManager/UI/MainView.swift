@@ -181,7 +181,7 @@ struct MainView: View {
             }
         }
         .onAppear {
-            AppDelegate.registerOpenMainWindowAction { openWindow(id: "main") }
+            AppDelegate.registerOpenMainWindowAction { openWindow(id: SceneID.main) }
             AppDelegate.registerOpenSettingsWindowAction { openSettings() }
             reconcileSelectionWithVisibleEntries()
         }

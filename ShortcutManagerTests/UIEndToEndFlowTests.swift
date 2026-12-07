@@ -284,13 +284,17 @@ final class UIEndToEndFlowTests: XCTestCase, UILayoutTestHarness {
         try store.addCustomHotkey(CustomHotkey(name: "C2", combo: conflictCombo1, action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")))
         ui.sidebar = .conflicts
         pumpRunLoop()
-        let oneGroupCount = store.filteredConflictGroups(query: ui.searchText, comboFilter: ui.comboFilter).count
+        let oneGroupCount = store.filteredConflictGroups(
+            criteria: ShortcutFilterCriteria(query: ui.searchText, comboFilter: ui.comboFilter)
+        ).count
         XCTAssertEqual(MainView.filterCountLabel(count: oneGroupCount, isConflicts: true), "1 conflict")
 
         try store.addCustomHotkey(CustomHotkey(name: "C3", combo: conflictCombo2, action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")))
         try store.addCustomHotkey(CustomHotkey(name: "C4", combo: conflictCombo2, action: HotkeyAction(kind: .launchApp, value: "com.apple.Finder")))
         pumpRunLoop()
-        let twoGroupCount = store.filteredConflictGroups(query: ui.searchText, comboFilter: ui.comboFilter).count
+        let twoGroupCount = store.filteredConflictGroups(
+            criteria: ShortcutFilterCriteria(query: ui.searchText, comboFilter: ui.comboFilter)
+        ).count
         XCTAssertEqual(MainView.filterCountLabel(count: twoGroupCount, isConflicts: true), "2 conflicts")
         assertAllPickersValid(in: window.contentView, since: start)
     }

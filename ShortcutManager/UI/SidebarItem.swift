@@ -8,20 +8,6 @@ enum SidebarItem: Hashable {
     case appMenusAll
     case appMenuDomain(String)
     case custom
-
-    static func icon(forSystemCategory category: String) -> String {
-        switch category {
-        case "Mission Control": "macwindow.on.rectangle"
-        case "Screenshots": "camera.viewfinder"
-        case "Spotlight": "magnifyingglass"
-        case "Keyboard": "keyboard"
-        case "Input Sources": "globe"
-        case "Accessibility": "accessibility"
-        case "Launchpad & Dock": "dock.rectangle"
-        case "App Shortcuts": "menubar.arrow.up.rectangle"
-        default: "gearshape"
-        }
-    }
 }
 
 extension SidebarItem {

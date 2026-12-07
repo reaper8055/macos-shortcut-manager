@@ -49,6 +49,7 @@ enum ShortcutStoreError: LocalizedError, Equatable, Sendable {
     case backupDeleteFailed(detail: String)
     case emptyBackupName
     case profileImportRolledBack(detail: String)
+    case operationInProgress
 
     var errorDescription: String? {
         switch self {
@@ -72,6 +73,8 @@ enum ShortcutStoreError: LocalizedError, Equatable, Sendable {
             "Backup name cannot be empty."
         case .profileImportRolledBack:
             "Profile import failed and was rolled back."
+        case .operationInProgress:
+            "A restore or import is in progress."
         }
     }
 
@@ -99,6 +102,8 @@ enum ShortcutStoreError: LocalizedError, Equatable, Sendable {
             "Enter a short description for the backup snapshot."
         case .profileImportRolledBack(let detail):
             detail.isEmpty ? "Your previous shortcuts were restored." : detail
+        case .operationInProgress:
+            "Wait for the current restore or import to finish, then try again."
         }
     }
 }
