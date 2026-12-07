@@ -5,9 +5,9 @@ import SwiftUI
 import XCTest
 @testable import ShortcutManager
 
-/// Inspector layout, sortable table, top banner slot, menu bar, a11y and detail polish (Phase 3).
+/// Inspector layout, sortable table, top banner slot, menu bar, a11y and detail polish.
 @MainActor
-final class Phase3UXTests: XCTestCase, UILayoutTestHarness {
+final class InspectorTableAndMenuBarTests: XCTestCase, UILayoutTestHarness {
     @MainActor
     @Observable
     fileprivate final class ResignHarness {
@@ -24,7 +24,7 @@ final class Phase3UXTests: XCTestCase, UILayoutTestHarness {
     private var tempDir: TemporaryDirectory!
 
     override func setUp() async throws {
-        tempDir = try TemporaryDirectory(prefix: "Phase3UX")
+        tempDir = try TemporaryDirectory(prefix: "InspectorTableAndMenuBar")
     }
 
     override func tearDown() async throws {

@@ -65,6 +65,8 @@ struct CustomHotkeyFormFields<Footer: View>: View {
     let recorderSession: RecorderSession?
     let externalDraftValuesByKind: Binding<[HotkeyAction.Kind: String]>?
     let onExpandEditor: (() -> Void)?
+    let onInstantToggleEnabled: ((Bool) -> Void)?
+    let onInstantCommitCombo: ((KeyCombo?) -> Void)?
     @ViewBuilder let footer: () -> Footer
     @State private var ownedDraftValuesByKind: [HotkeyAction.Kind: String] = [:]
     @State private var didClearComboInSession = false
@@ -85,6 +87,8 @@ struct CustomHotkeyFormFields<Footer: View>: View {
         recorderSession: RecorderSession? = nil,
         draftValuesByKind: Binding<[HotkeyAction.Kind: String]>? = nil,
         onExpandEditor: (() -> Void)? = nil,
+        onInstantToggleEnabled: ((Bool) -> Void)? = nil,
+        onInstantCommitCombo: ((KeyCombo?) -> Void)? = nil,
         @ViewBuilder footer: @escaping () -> Footer = { EmptyView() }
     ) {
         self._hotkey = hotkey
@@ -96,7 +100,36 @@ struct CustomHotkeyFormFields<Footer: View>: View {
         self.recorderSession = recorderSession
         self.externalDraftValuesByKind = draftValuesByKind
         self.onExpandEditor = onExpandEditor
+        self.onInstantToggleEnabled = onInstantToggleEnabled
+        self.onInstantCommitCombo = onInstantCommitCombo
         self.footer = footer
+    }
+
+    private var enabledBinding: Binding<Bool> {
+        Binding(
+            get: { hotkey.isEnabled },
+            set: { newValue in
+                guard newValue != hotkey.isEnabled else { return }
+                if let onInstantToggleEnabled {
+                    onInstantToggleEnabled(newValue)
+                } else {
+                    hotkey.isEnabled = newValue
+                }
+            }
+        )
+    }
+
+    private var comboBinding: Binding<KeyCombo?> {
+        Binding(
+            get: { hotkey.combo },
+            set: { newValue in
+                if let onInstantCommitCombo {
+                    onInstantCommitCombo(newValue)
+                } else {
+                    hotkey.combo = newValue
+                }
+            }
+        )
     }
 
     private var actionKindBinding: Binding<HotkeyAction.Kind> {
@@ -178,7 +211,9 @@ struct CustomHotkeyFormFields<Footer: View>: View {
             Section {
                 nameRow(nameError: nameError)
 
-                Toggle("Enabled", isOn: $hotkey.isEnabled)
+                Toggle("Enabled", isOn: enabledBinding)
+                    .accessibilityLabel("Enabled")
+                    .accessibilityIdentifier("detail.enabledToggle")
 
                 keyCombinationRow(showEmptyComboWarning: showEmptyComboWarning)
             }
@@ -318,7 +353,7 @@ struct CustomHotkeyFormFields<Footer: View>: View {
 
                         GroupedToggleRow(
                             title: "Enabled",
-                            isOn: $hotkey.isEnabled,
+                            isOn: enabledBinding,
                             showDivider: true
                         )
 
@@ -420,7 +455,7 @@ struct CustomHotkeyFormFields<Footer: View>: View {
                 Text("Key Combination")
                 Spacer(minLength: 12)
                 ShortcutRecorderView(
-                    combo: $hotkey.combo,
+                    combo: comboBinding,
                     conflictScope: nil,
                     excludingEntryID: excludingEntryID,
                     requireModifier: true,

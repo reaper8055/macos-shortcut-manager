@@ -9,12 +9,15 @@ struct StatusPill: View {
         case review
         /// A custom hotkey that is switched off.
         case disabled
+        /// A detail editor holding unsaved draft changes.
+        case edited
 
         var title: String {
             switch self {
             case .modified: "Modified"
             case .review: "Review"
             case .disabled: "Disabled"
+            case .edited: "Edited"
             }
         }
 
@@ -23,20 +26,21 @@ struct StatusPill: View {
             case .modified: "Modified from default"
             case .review: "Imported disabled for review"
             case .disabled: "Disabled"
+            case .edited: "Unsaved edits"
             }
         }
 
         var font: Font {
             switch self {
             case .modified, .disabled: .caption2
-            case .review: .caption2.weight(.medium)
+            case .review, .edited: .caption2.weight(.medium)
             }
         }
 
         var foreground: AnyShapeStyle {
             switch self {
             case .modified: AnyShapeStyle(.primary)
-            case .review: AnyShapeStyle(Color.orange)
+            case .review, .edited: AnyShapeStyle(Color.orange)
             case .disabled: AnyShapeStyle(.secondary)
             }
         }
@@ -44,7 +48,7 @@ struct StatusPill: View {
         var background: Color {
             switch self {
             case .modified: Color.accentColor.opacity(DesignTokens.Opacity.pillFill)
-            case .review: Color.orange.opacity(DesignTokens.Opacity.pillFill)
+            case .review, .edited: Color.orange.opacity(DesignTokens.Opacity.pillFill)
             case .disabled: Color.secondary.opacity(DesignTokens.Opacity.pillFill)
             }
         }

@@ -36,7 +36,8 @@ extension ShortcutStore {
         }
     }
 
-    func restore(_ backup: Backup) async throws {
+    func restore(_ backup: Backup, undoManager: UndoManager? = nil) async throws {
+        let undoRef = UndoManagerRef(undoManager ?? self.undoManager)
         try await performBackupOperation(exclusive: true) {
             // Validate target snapshot BEFORE creating pre-restore safety snapshot so damaged backups never leave orphans.
             _ = try self.backupManager.loadPayload(backup)
@@ -46,6 +47,8 @@ extension ShortcutStore {
                 allowCorruptCustomStorage: self.customStorageCorrupted
             )
             try self.backupManager.restore(backup)
+            undoRef.value?.removeAllActions()
+            self.undoManager?.removeAllActions()
             self.backgroundError = nil
             self.lastImportSummary = nil
             self.lastImportWarnings = []

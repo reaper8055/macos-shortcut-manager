@@ -15,6 +15,7 @@ struct AppMenuShortcutDetailView: View {
 
     @Environment(ShortcutStore.self) private var store
     @Environment(UIState.self) private var ui
+    @Environment(\.undoManager) private var undoManager
     let entry: ShortcutEntry
 
     @State private var menuTitle: String
@@ -37,6 +38,10 @@ struct AppMenuShortcutDetailView: View {
         _useFullPath = State(initialValue: snapshot.useFullPath)
         _combo = State(initialValue: snapshot.combo)
         _lastSynced = State(initialValue: snapshot)
+    }
+
+    private var effectiveUndoManager: UndoManager? {
+        store.undoManager ?? undoManager
     }
 
     private var domainAndTitle: (domain: String, title: String)? {
@@ -85,7 +90,9 @@ struct AppMenuShortcutDetailView: View {
                             kindLabel: "App Menu Shortcut",
                             systemImage: "menubar.rectangle",
                             title: entry.title,
-                            subtitle: entry.category
+                            subtitle: entry.category,
+                            badge: isDirty ? .edited : nil,
+                            badgeIdentifier: "detail.editedPill"
                         ) {
                             Button(role: .destructive) {
                                 confirmDelete = true
@@ -122,12 +129,27 @@ struct AppMenuShortcutDetailView: View {
                         onPickFromRunningApp: { showMenuPicker = true }
                     ) {
                         ViewThatFits(in: .horizontal) {
-                            HStack {
+                            HStack(spacing: 8) {
                                 saveChangesButton(info: info)
+                                if isDirty {
+                                    revertButton
+                                }
+                                relaunchButton(info: info)
+                            }
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 8) {
+                                    saveChangesButton(info: info)
+                                    if isDirty {
+                                        revertButton
+                                    }
+                                }
                                 relaunchButton(info: info)
                             }
                             VStack(alignment: .leading, spacing: 8) {
                                 saveChangesButton(info: info)
+                                if isDirty {
+                                    revertButton
+                                }
                                 relaunchButton(info: info)
                             }
                         }
@@ -151,9 +173,16 @@ struct AppMenuShortcutDetailView: View {
                     guard !isBusy else { return }
                     relaunchRequest = nil
                     isDeleting = true
+                    let targetUndo = effectiveUndoManager
                     Task {
                         defer { isDeleting = false }
-                        if let error = await Self.performDelete(domain: info.domain, menuTitle: info.title, store: store, ui: ui) {
+                        if let error = await Self.performDelete(
+                            domain: info.domain,
+                            menuTitle: info.title,
+                            store: store,
+                            ui: ui,
+                            undoManager: targetUndo
+                        ) {
                             presentedError = error
                         }
                     }
@@ -207,6 +236,15 @@ struct AppMenuShortcutDetailView: View {
         .disabled(!isDirty || !isComboEncodable || parsedMenuTitle.isEmpty || menuTitleValidationError != nil || isBusy)
     }
 
+    private var revertButton: some View {
+        Button("Revert") {
+            sync(from: liveEntry ?? entry)
+        }
+        .fixedSize()
+        .disabled(isBusy)
+        .accessibilityIdentifier("detail.revert")
+    }
+
     @ViewBuilder
     private func relaunchButton(info: (domain: String, title: String)) -> some View {
         if info.domain != PreferenceDomains.global
@@ -230,6 +268,7 @@ struct AppMenuShortcutDetailView: View {
         guard !storedTitle.isEmpty else { return }
         isSaving = true
         let previousEntryID = entry.id
+        let targetUndo = effectiveUndoManager
         Task {
             defer { isSaving = false }
             do {
@@ -237,7 +276,8 @@ struct AppMenuShortcutDetailView: View {
                     domain: info.domain,
                     menuTitle: storedTitle,
                     combo: combo,
-                    replacing: info.title
+                    replacing: info.title,
+                    undoManager: targetUndo
                 )
                 let (savedMenuTitle, savedUseFullPath) = AppMenuShortcutsProvider.editablePath(storedTitle)
                 let savedSnapshot = SyncedSnapshot(
@@ -262,10 +302,11 @@ struct AppMenuShortcutDetailView: View {
         domain: String,
         menuTitle: String,
         store: ShortcutStore,
-        ui: UIState
+        ui: UIState,
+        undoManager: UndoManager? = nil
     ) async -> PresentableError? {
         do {
-            try await store.removeAppMenuShortcut(domain: domain, menuTitle: menuTitle)
+            try await store.removeAppMenuShortcut(domain: domain, menuTitle: menuTitle, undoManager: undoManager)
             ui.hasUnsavedDetailEdits = false
             return nil
         } catch {

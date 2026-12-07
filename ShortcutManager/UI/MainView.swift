@@ -12,6 +12,7 @@ struct MainView: View {
     @Environment(UIState.self) private var ui
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.undoManager) private var undoManager
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var filterCache = FilteredEntriesCache()
     @State private var presentedError: PresentableError?
@@ -23,6 +24,10 @@ struct MainView: View {
 
     private var activeFilterRecorderSession: RecorderSession {
         filterRecorderSession ?? ownedFilterRecorderSession
+    }
+
+    private var effectiveUndoManager: UndoManager? {
+        store.undoManager ?? undoManager
     }
 
     private var filteredEntries: [ShortcutEntry] {
@@ -147,9 +152,17 @@ struct MainView: View {
             }
         }
         .onAppear {
+            if let undoManager {
+                store.undoManager = undoManager
+            }
             AppDelegate.registerOpenMainWindowAction { openWindow(id: SceneID.main) }
             AppDelegate.registerOpenSettingsWindowAction { openSettings() }
             reconcileSelectionWithVisibleEntries()
+        }
+        .onChange(of: undoManager) { _, newUndoManager in
+            if let newUndoManager {
+                store.undoManager = newUndoManager
+            }
         }
         .onChange(of: reconcileKey) { _, _ in
             reconcileSelectionWithVisibleEntries()
@@ -192,7 +205,11 @@ struct MainView: View {
                 do {
                     var updated = hotkey
                     updated.isEnabled = true
-                    try store.updateCustomHotkey(updated)
+                    try store.updateCustomHotkey(
+                        updated,
+                        undoManager: effectiveUndoManager,
+                        actionName: "Enable Hotkey"
+                    )
                     store.markImportedHotkeyReviewed(hotkey.id)
                 } catch {
                     presentedError = PresentableError(error)
@@ -428,13 +445,13 @@ struct MainView: View {
             if case .system(let systemID) = entry.source, entry.isCustomized, !entry.isReadOnly {
                 Button("Reset to macOS Default") {
                     do {
-                        try store.resetSystemShortcut(id: systemID)
+                        try store.resetSystemShortcut(id: systemID, undoManager: effectiveUndoManager)
                     } catch {
                         presentedError = PresentableError(error)
                     }
                 }
             }
-            if let appURL = applicationURL(for: entry) {
+            if let appURL = store.applicationURL(for: entry) {
                 Button("Reveal Application in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([appURL])
                 }
@@ -453,24 +470,6 @@ struct MainView: View {
         case .custom, .appMenu: true
         case .system: false
         }
-    }
-
-    /// Bundle location of the application an entry belongs to / launches, when it is installed.
-    private func applicationURL(for entry: ShortcutEntry) -> URL? {
-        let bundleID: String
-        switch entry.source {
-        case .appMenu(let domain, _):
-            guard domain != PreferenceDomains.global else { return nil }
-            bundleID = domain
-        case .custom(let uuid):
-            guard let hotkey = store.customHotkey(id: uuid), hotkey.action.kind == .launchApp else { return nil }
-            bundleID = hotkey.action.value.trimmingCharacters(in: .whitespacesAndNewlines)
-        case .system:
-            return nil
-        }
-        guard !bundleID.isEmpty else { return nil }
-        return store.installedApps.first(where: { $0.bundleID == bundleID })?.url
-            ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
     }
 
     /// ⌫ on the table: asks to delete the selected app-menu / custom entry.
@@ -500,9 +499,15 @@ struct MainView: View {
         // The detail helpers clear the unsaved-edits flag; only the selected entry owns that draft.
         let preservedDirtyFlag = ui.hasUnsavedDetailEdits
         let ownsDraft = ui.selectedEntryID == entry.id
+        let targetUndo = effectiveUndoManager
         switch entry.source {
         case .custom(let uuid):
-            presentedError = CustomHotkeyDetailView.performDelete(id: uuid, store: store, ui: ui)
+            presentedError = CustomHotkeyDetailView.performDelete(
+                id: uuid,
+                store: store,
+                ui: ui,
+                undoManager: targetUndo
+            )
             if !ownsDraft { ui.hasUnsavedDetailEdits = preservedDirtyFlag }
         case .appMenu(let domain, let menuTitle):
             Task {
@@ -510,7 +515,8 @@ struct MainView: View {
                     domain: domain,
                     menuTitle: menuTitle,
                     store: store,
-                    ui: ui
+                    ui: ui,
+                    undoManager: targetUndo
                 )
                 if !ownsDraft { ui.hasUnsavedDetailEdits = preservedDirtyFlag }
                 presentedError = error
@@ -632,7 +638,7 @@ struct MainView: View {
         do {
             switch entry.source {
             case .system(let id):
-                try store.setSystemEnabled(id: id, enabled: value)
+                try store.setSystemEnabled(id: id, enabled: value, undoManager: effectiveUndoManager)
             case .custom(let uuid):
                 if value,
                    store.unreviewedImportedHotkeyIDs.contains(uuid),
@@ -642,7 +648,11 @@ struct MainView: View {
                 }
                 if var hotkey = store.customHotkey(id: uuid) {
                     hotkey.isEnabled = value
-                    try store.updateCustomHotkey(hotkey)
+                    try store.updateCustomHotkey(
+                        hotkey,
+                        undoManager: effectiveUndoManager,
+                        actionName: value ? "Enable Hotkey" : "Disable Hotkey"
+                    )
                 }
             case .appMenu:
                 break

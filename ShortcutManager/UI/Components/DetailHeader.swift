@@ -7,6 +7,8 @@ struct DetailHeader<Trailing: View>: View {
     let systemImage: String
     let title: String
     let subtitle: String
+    let badge: StatusPill.Kind?
+    let badgeIdentifier: String?
     @ViewBuilder let trailing: () -> Trailing
 
     init(
@@ -14,21 +16,30 @@ struct DetailHeader<Trailing: View>: View {
         systemImage: String,
         title: String,
         subtitle: String,
+        badge: StatusPill.Kind? = nil,
+        badgeIdentifier: String? = nil,
         @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
     ) {
         self.kindLabel = kindLabel
         self.systemImage = systemImage
         self.title = title
         self.subtitle = subtitle
+        self.badge = badge
+        self.badgeIdentifier = badgeIdentifier
         self.trailing = trailing
     }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Label(kindLabel, systemImage: systemImage)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Label(kindLabel, systemImage: systemImage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let badge {
+                        badgeView(badge)
+                    }
+                }
                 Text(title)
                     .font(.title2.bold())
                     .fixedSize(horizontal: false, vertical: true)
@@ -39,6 +50,16 @@ struct DetailHeader<Trailing: View>: View {
             }
             Spacer(minLength: 8)
             trailing()
+        }
+    }
+
+    @ViewBuilder
+    private func badgeView(_ kind: StatusPill.Kind) -> some View {
+        if let badgeIdentifier {
+            StatusPill(kind: kind)
+                .accessibilityIdentifier(badgeIdentifier)
+        } else {
+            StatusPill(kind: kind)
         }
     }
 }

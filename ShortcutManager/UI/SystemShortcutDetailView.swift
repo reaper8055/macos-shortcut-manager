@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SystemShortcutDetailView: View {
     @Environment(ShortcutStore.self) private var store
+    @Environment(\.undoManager) private var undoManager
     let entry: ShortcutEntry
     var recorderSession: RecorderSession? = nil
 
@@ -12,6 +13,10 @@ struct SystemShortcutDetailView: View {
 
     private var activeRecorderSession: RecorderSession {
         recorderSession ?? ownedRecorderSession
+    }
+
+    private var effectiveUndoManager: UndoManager? {
+        store.undoManager ?? undoManager
     }
 
     init(entry: ShortcutEntry, recorderSession: RecorderSession? = nil) {
@@ -58,7 +63,11 @@ struct SystemShortcutDetailView: View {
                                 guard newValue != isEnabled else { return }
                                 isEnabled = newValue
                                 do {
-                                    try store.setSystemEnabled(id: id, enabled: newValue)
+                                    try store.setSystemEnabled(
+                                        id: id,
+                                        enabled: newValue,
+                                        undoManager: effectiveUndoManager
+                                    )
                                 } catch {
                                     syncFromEntry()
                                     presentedError = PresentableError(error)
@@ -81,7 +90,12 @@ struct SystemShortcutDetailView: View {
                                     session: activeRecorderSession
                                 ) { newCombo in
                                     do {
-                                        try store.setSystemShortcut(id: id, combo: newCombo, enabled: isEnabled)
+                                        try store.setSystemShortcut(
+                                            id: id,
+                                            combo: newCombo,
+                                            enabled: isEnabled,
+                                            undoManager: effectiveUndoManager
+                                        )
                                     } catch {
                                         syncFromEntry()
                                         presentedError = PresentableError(error)
@@ -113,7 +127,7 @@ struct SystemShortcutDetailView: View {
                         Section {
                             Button("Reset to macOS Default") {
                                 do {
-                                    try store.resetSystemShortcut(id: id)
+                                    try store.resetSystemShortcut(id: id, undoManager: effectiveUndoManager)
                                 } catch {
                                     syncFromEntry()
                                     presentedError = PresentableError(error)

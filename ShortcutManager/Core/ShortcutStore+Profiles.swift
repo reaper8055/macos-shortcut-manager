@@ -53,11 +53,18 @@ extension ShortcutStore {
     func applyImport(
         _ profile: ShortcutProfile,
         policy: ScriptImportPolicy = .default,
-        sourceName: String? = nil
+        sourceName: String? = nil,
+        undoManager: UndoManager? = nil
     ) async throws {
+        let undoRef = UndoManagerRef(undoManager ?? self.undoManager)
         try await enqueueStoreOperation {
             try await self.withOperationFlags(exclusive: true) {
-                try await self.performApplyImport(profile, policy: policy, sourceName: sourceName)
+                try await self.performApplyImport(
+                    profile,
+                    policy: policy,
+                    sourceName: sourceName,
+                    undoRef: undoRef
+                )
             }
         }
     }
@@ -65,7 +72,8 @@ extension ShortcutStore {
     private func performApplyImport(
         _ profile: ShortcutProfile,
         policy: ScriptImportPolicy,
-        sourceName: String?
+        sourceName: String?,
+        undoRef: UndoManagerRef
     ) async throws {
         guard !isShutDown else {
             throw ShortcutStoreError.shutDown
@@ -133,6 +141,8 @@ extension ShortcutStore {
             throw ShortcutStoreError.profileImportRolledBack(detail: error.localizedDescription)
         }
 
+        undoRef.value?.removeAllActions()
+        undoManager?.removeAllActions()
         recordImportedGuardedHotkeys(plan.disabledByGuardIDs)
         lastImportWarnings = plan.skippedMessages
         if !plan.disabledByGuardIDs.isEmpty || !plan.skippedMessages.isEmpty {

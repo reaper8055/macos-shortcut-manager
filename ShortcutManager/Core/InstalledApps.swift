@@ -23,6 +23,7 @@ enum InstalledApps {
     private struct BundleMetadata: Sendable {
         let isInstalled: Bool
         let displayName: String
+        let url: URL?
     }
 
     /// Lock-protected bundle-ID → metadata cache so SwiftUI view bodies never hit
@@ -38,10 +39,11 @@ enum InstalledApps {
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
             resolved = BundleMetadata(
                 isInstalled: true,
-                displayName: stripAppSuffix(FileManager.default.displayName(atPath: url.path))
+                displayName: stripAppSuffix(FileManager.default.displayName(atPath: url.path)),
+                url: url
             )
         } else {
-            resolved = BundleMetadata(isInstalled: false, displayName: bundleID)
+            resolved = BundleMetadata(isInstalled: false, displayName: bundleID, url: nil)
         }
         metadataCache.withLock { $0[bundleID] = resolved }
         return resolved
@@ -57,6 +59,13 @@ enum InstalledApps {
         let trimmed = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         return metadata(for: trimmed).isInstalled
+    }
+
+    /// Cached LaunchServices application bundle URL for `bundleID`, if installed.
+    static func applicationURL(for bundleID: String) -> URL? {
+        let trimmed = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return metadata(for: trimmed).url
     }
 
     /// Scans the standard application folders (one level deep, plus Utilities). Safe to call off the main thread.

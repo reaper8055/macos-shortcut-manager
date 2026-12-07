@@ -4,7 +4,9 @@ import SwiftUI
 struct CustomHotkeyDetailView: View {
     @Environment(ShortcutStore.self) private var store
     @Environment(UIState.self) private var ui
+    @Environment(\.undoManager) private var undoManager
     let hotkey: CustomHotkey
+    var recorderSession: RecorderSession? = nil
 
     @State private var draft: CustomHotkey
     @State private var lastSynced: CustomHotkey
@@ -15,14 +17,20 @@ struct CustomHotkeyDetailView: View {
     @State private var activeTestToken: UUID?
     @State private var confirmDelete = false
     @State private var confirmTestUnreviewed = false
+    @State private var confirmEnableUnreviewed = false
     @State private var presentedError: PresentableError?
     @State private var isEditorExpanded = false
     @State private var draftValuesByKind: [HotkeyAction.Kind: String] = [:]
 
-    init(hotkey: CustomHotkey) {
+    init(hotkey: CustomHotkey, recorderSession: RecorderSession? = nil) {
         self.hotkey = hotkey
+        self.recorderSession = recorderSession
         _draft = State(initialValue: hotkey)
         _lastSynced = State(initialValue: hotkey)
+    }
+
+    private var effectiveUndoManager: UndoManager? {
+        store.undoManager ?? undoManager
     }
 
     private var hotkeyID: UUID { hotkey.id }
@@ -52,7 +60,9 @@ struct CustomHotkeyDetailView: View {
                             kindLabel: "Custom Hotkey",
                             systemImage: "bolt.fill",
                             title: current.displayName,
-                            subtitle: detailActionSummary(for: current.action)
+                            subtitle: detailActionSummary(for: current.action),
+                            badge: isDirty ? .edited : nil,
+                            badgeIdentifier: "detail.editedPill"
                         ) {
                             Button(role: .destructive) {
                                 confirmDelete = true
@@ -109,8 +119,11 @@ struct CustomHotkeyDetailView: View {
                             hotkey: $draft,
                             excludingEntryID: ShortcutEntry.id(forCustom: hotkeyID),
                             shortcutsList: shortcutsList,
+                            recorderSession: recorderSession,
                             draftValuesByKind: $draftValuesByKind,
-                            onExpandEditor: draft.action.kind.isScript ? { isEditorExpanded = true } : nil
+                            onExpandEditor: draft.action.kind.isScript ? { isEditorExpanded = true } : nil,
+                            onInstantToggleEnabled: handleInstantToggleEnabled,
+                            onInstantCommitCombo: handleInstantCommitCombo
                         ) {
                             detailFooterActions
                         }
@@ -123,7 +136,24 @@ struct CustomHotkeyDetailView: View {
                     message: "Are you sure you want to delete “\(current.displayName)”?"
                 ) {
                     cancelTestTask()
-                    presentedError = Self.performDelete(id: hotkeyID, store: store, ui: ui)
+                    presentedError = Self.performDelete(
+                        id: hotkeyID,
+                        store: store,
+                        ui: ui,
+                        undoManager: effectiveUndoManager
+                    )
+                }
+                .confirmationDialog(
+                    "Enable Imported Action?",
+                    isPresented: $confirmEnableUnreviewed,
+                    titleVisibility: .visible
+                ) {
+                    Button("Enable Hotkey") {
+                        commitInstantEnabled(true, markReviewed: true)
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("“\(current.displayName)” was imported disabled by Script Guard (\(current.action.kind.label)).\n\n\(current.action.summary)\n\nEnable this hotkey now?")
                 }
                 .confirmationDialog(
                     "Run Imported Action?",
@@ -155,6 +185,7 @@ struct CustomHotkeyDetailView: View {
             }
             confirmDelete = false
             confirmTestUnreviewed = false
+            confirmEnableUnreviewed = false
             isEditorExpanded = false
             sync(from: current ?? hotkey)
         }
@@ -173,7 +204,7 @@ struct CustomHotkeyDetailView: View {
             sync()
         }
         .errorAlert($presentedError)
-        .onChange(of: current) { oldValue, newValue in
+        .onChange(of: current) { _, newValue in
             guard let newValue else { return }
             if !isDirty {
                 draft = newValue
@@ -183,17 +214,19 @@ struct CustomHotkeyDetailView: View {
                 ui.hasUnsavedDetailEdits = false
             } else if newValue == lastSynced {
                 hasExternalUpdate = false
-            } else if let oldValue {
-                var withoutEnabledOld = oldValue
-                withoutEnabledOld.isEnabled = newValue.isEnabled
-                if withoutEnabledOld == newValue {
+            } else {
+                var alignedLastSynced = lastSynced
+                alignedLastSynced.isEnabled = newValue.isEnabled
+                alignedLastSynced.combo = newValue.combo
+                if alignedLastSynced == newValue {
                     draft.isEnabled = newValue.isEnabled
+                    draft.combo = newValue.combo
                     lastSynced.isEnabled = newValue.isEnabled
+                    lastSynced.combo = newValue.combo
+                    hasExternalUpdate = false
                 } else {
                     hasExternalUpdate = true
                 }
-            } else {
-                hasExternalUpdate = true
             }
         }
         .task {
@@ -204,12 +237,27 @@ struct CustomHotkeyDetailView: View {
     private var detailFooterActions: some View {
         VStack(alignment: .leading, spacing: 8) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
+                HStack(spacing: 8) {
                     saveChangesButton
+                    if isDirty {
+                        revertButton
+                    }
+                    testActionButton
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        saveChangesButton
+                        if isDirty {
+                            revertButton
+                        }
+                    }
                     testActionButton
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     saveChangesButton
+                    if isDirty {
+                        revertButton
+                    }
                     testActionButton
                 }
             }
@@ -236,9 +284,11 @@ struct CustomHotkeyDetailView: View {
     private var saveChangesButton: some View {
         Button("Save Changes") {
             do {
-                try store.updateCustomHotkey(draft)
+                try store.updateCustomHotkey(draft, undoManager: effectiveUndoManager)
                 store.markImportedHotkeyReviewed(hotkeyID)
-                lastSynced = draft
+                let committed = store.customHotkey(id: hotkeyID) ?? draft
+                draft = committed
+                lastSynced = committed
                 hasExternalUpdate = false
                 ui.hasUnsavedDetailEdits = false
             } catch {
@@ -248,6 +298,67 @@ struct CustomHotkeyDetailView: View {
         .buttonStyle(.borderedProminent)
         .fixedSize()
         .disabled(!isDirty || !CustomHotkeyFormValidation.canSave(draft))
+    }
+
+    private var revertButton: some View {
+        Button("Revert") {
+            sync()
+        }
+        .fixedSize()
+        .accessibilityIdentifier("detail.revert")
+    }
+
+    private func handleInstantToggleEnabled(_ newValue: Bool) {
+        guard newValue != lastSynced.isEnabled else {
+            draft.isEnabled = lastSynced.isEnabled
+            return
+        }
+        if newValue && isUnreviewedImport {
+            confirmEnableUnreviewed = true
+            return
+        }
+        commitInstantEnabled(newValue, markReviewed: false)
+    }
+
+    private func commitInstantEnabled(_ newValue: Bool, markReviewed: Bool) {
+        var next = lastSynced
+        next.isEnabled = newValue
+        do {
+            try store.updateCustomHotkey(
+                next,
+                undoManager: effectiveUndoManager,
+                actionName: newValue ? "Enable Hotkey" : "Disable Hotkey"
+            )
+            if markReviewed {
+                store.markImportedHotkeyReviewed(hotkeyID)
+            }
+            draft.isEnabled = newValue
+            lastSynced.isEnabled = newValue
+        } catch {
+            draft.isEnabled = lastSynced.isEnabled
+            presentedError = PresentableError(error)
+        }
+    }
+
+    private func handleInstantCommitCombo(_ newCombo: KeyCombo?) {
+        guard newCombo != lastSynced.combo else {
+            draft.combo = lastSynced.combo
+            return
+        }
+        var next = lastSynced
+        next.combo = newCombo
+        do {
+            try store.updateCustomHotkey(
+                next,
+                undoManager: effectiveUndoManager,
+                actionName: newCombo == nil ? "Clear Shortcut" : "Change Shortcut"
+            )
+            draft.combo = newCombo
+            lastSynced.combo = newCombo
+        } catch {
+            draft.combo = lastSynced.combo
+            presentedError = PresentableError(error)
+        }
     }
 
     private var testActionButton: some View {
@@ -280,9 +391,14 @@ struct CustomHotkeyDetailView: View {
         }
     }
 
-    static func performDelete(id: UUID, store: ShortcutStore, ui: UIState) -> PresentableError? {
+    static func performDelete(
+        id: UUID,
+        store: ShortcutStore,
+        ui: UIState,
+        undoManager: UndoManager? = nil
+    ) -> PresentableError? {
         do {
-            try store.deleteCustomHotkey(id: id)
+            try store.deleteCustomHotkey(id: id, undoManager: undoManager)
             ui.hasUnsavedDetailEdits = false
             if store.lastActionFeedback?.hotkeyID == id {
                 store.lastActionFeedback = nil

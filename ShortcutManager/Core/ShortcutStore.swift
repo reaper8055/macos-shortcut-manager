@@ -72,6 +72,16 @@ final class ShortcutStore {
         if isRecording { isRecording = false }
     }
 
+    /// Main-actor-isolated weak holder so `@MainActor @Sendable` store operations can reference an `UndoManager`.
+    @MainActor
+    final class UndoManagerRef {
+        weak var value: UndoManager?
+        init(_ value: UndoManager?) { self.value = value }
+    }
+
+    /// Window undo manager wired from `MainView`; individual mutations may override via their `undoManager:` parameter.
+    @ObservationIgnored weak var undoManager: UndoManager?
+
     // MARK: Dependencies
 
     let backend: PreferencesBackend
@@ -211,6 +221,29 @@ final class ShortcutStore {
 
     func conflicts(for combo: KeyCombo, scope: String?, excluding id: String?) -> [ShortcutEntry] {
         ConflictDetector.conflicts(for: combo, scope: scope, excluding: id, in: allEntries)
+    }
+
+    /// Bundle URL of the installed application an entry belongs to or launches, if any.
+    func applicationURL(for entry: ShortcutEntry) -> URL? {
+        let bundleID: String
+        switch entry.source {
+        case .appMenu(let domain, _):
+            guard domain != PreferenceDomains.global else { return nil }
+            bundleID = domain
+        case .custom(let uuid):
+            guard let hotkey = customHotkey(id: uuid), hotkey.action.kind == .launchApp else { return nil }
+            bundleID = hotkey.action.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .system:
+            return nil
+        }
+        guard !bundleID.isEmpty else { return nil }
+        return installedApps.first(where: { $0.bundleID == bundleID })?.url
+            ?? InstalledApps.applicationURL(for: bundleID)
+    }
+
+    /// Awaits any currently queued asynchronous store operation (such as app-menu undo/redo snapshots).
+    func waitForPendingOperations() async {
+        await storeOperationTask?.value
     }
 
     /// Tears down active tasks, unregisters Carbon hotkeys, and invokes optional teardown hooks.
@@ -478,35 +511,181 @@ final class ShortcutStore {
         return task
     }
 
+    // MARK: Undo helpers
+
+    private func recordUndo(
+        on undoManager: UndoManager?,
+        actionName: String,
+        handler: @escaping @MainActor @Sendable (ShortcutStore) -> Void
+    ) {
+        guard let undoManager else { return }
+        let needsManualGroup = !undoManager.groupsByEvent && undoManager.groupingLevel == 0
+        if needsManualGroup {
+            undoManager.beginUndoGrouping()
+        }
+        undoManager.registerUndo(withTarget: self) { target in
+            MainActor.assumeIsolated {
+                handler(target)
+            }
+        }
+        if !undoManager.isUndoing && !undoManager.isRedoing {
+            undoManager.setActionName(actionName)
+        }
+        if needsManualGroup {
+            undoManager.endUndoGrouping()
+        }
+    }
+
+    private func systemShortcutSnapshot(id: Int) -> (combo: KeyCombo?, enabled: Bool, wasCustomized: Bool) {
+        if let existing = entry(id: ShortcutEntry.id(forSystem: id)) {
+            return (existing.combo, existing.isEnabled, existing.isCustomized)
+        }
+        let info = SymbolicHotKeysCatalog.byID[id]
+        return (info?.defaultCombo, info?.defaultEnabled ?? false, false)
+    }
+
+    private func restoreSystemShortcutState(
+        id: Int,
+        combo: KeyCombo?,
+        enabled: Bool,
+        wasCustomized: Bool,
+        undoManager: UndoManager?
+    ) {
+        do {
+            if !wasCustomized {
+                try resetSystemShortcut(id: id, undoManager: undoManager)
+            } else {
+                try setSystemShortcut(id: id, combo: combo, enabled: enabled, undoManager: undoManager)
+            }
+        } catch {
+            if !isShutDown {
+                backgroundError = PresentableError(error, title: "Undo Failed")
+            }
+        }
+    }
+
+    private func registerAppMenuUndo(
+        domain: String,
+        from currentItems: [String: String],
+        to targetItems: [String: String],
+        actionName: String,
+        undoManager: UndoManager?
+    ) {
+        guard let undoManager else { return }
+        let undoRef = UndoManagerRef(undoManager)
+        recordUndo(on: undoManager, actionName: actionName) { target in
+            // Re-register the inverse synchronously while `isUndoing` / `isRedoing` is true so Foundation
+            // places it on the Redo / Undo stack before the async store snapshot task runs.
+            target.registerAppMenuUndo(
+                domain: domain,
+                from: targetItems,
+                to: currentItems,
+                actionName: actionName,
+                undoManager: undoRef.value
+            )
+            target.enqueueAppMenuDomainSnapshot(domain: domain, items: targetItems)
+        }
+    }
+
+    private func enqueueAppMenuDomainSnapshot(domain: String, items: [String: String]) {
+        let previous = storeOperationTask
+        storeOperationTask = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self else { return }
+            await self.applyAppMenuDomainSnapshot(domain: domain, items: items)
+        }
+    }
+
+    private func applyAppMenuDomainSnapshot(domain: String, items: [String: String]) async {
+        guard !isShutDown else { return }
+        do {
+            try prepareForWrite()
+            try appMenus.replace(domain: domain, with: items.isEmpty ? nil : items)
+            await performReloadAppMenus()
+        } catch {
+            if !isShutDown {
+                backgroundError = PresentableError(error, title: "Undo Failed")
+            }
+        }
+    }
+
     // MARK: System shortcuts
 
-    func setSystemShortcut(id: Int, combo: KeyCombo?, enabled: Bool) throws {
+    func setSystemShortcut(id: Int, combo: KeyCombo?, enabled: Bool, undoManager: UndoManager? = nil) throws {
+        let prior = systemShortcutSnapshot(id: id)
         try performWrite {
             try symbolic.setShortcut(id: id, combo: combo, enabled: enabled, layout: KeyboardLayout.shared)
         }
         applySystemChanges()
+        let targetUndo = undoManager ?? self.undoManager
+        let undoRef = UndoManagerRef(targetUndo)
+        let actionName = combo == nil ? "Clear Shortcut" : "Change Shortcut"
+        recordUndo(on: targetUndo, actionName: actionName) { target in
+            target.restoreSystemShortcutState(
+                id: id,
+                combo: prior.combo,
+                enabled: prior.enabled,
+                wasCustomized: prior.wasCustomized,
+                undoManager: undoRef.value
+            )
+        }
     }
 
-    func setSystemEnabled(id: Int, enabled: Bool) throws {
+    func setSystemEnabled(id: Int, enabled: Bool, undoManager: UndoManager? = nil) throws {
+        let prior = systemShortcutSnapshot(id: id)
         try performWrite {
             try symbolic.setEnabled(id: id, enabled: enabled)
         }
         applySystemChanges()
+        let targetUndo = undoManager ?? self.undoManager
+        let undoRef = UndoManagerRef(targetUndo)
+        let actionName = enabled ? "Enable Shortcut" : "Disable Shortcut"
+        recordUndo(on: targetUndo, actionName: actionName) { target in
+            target.restoreSystemShortcutState(
+                id: id,
+                combo: prior.combo,
+                enabled: prior.enabled,
+                wasCustomized: prior.wasCustomized,
+                undoManager: undoRef.value
+            )
+        }
     }
 
-    func resetSystemShortcut(id: Int) throws {
+    func resetSystemShortcut(id: Int, undoManager: UndoManager? = nil) throws {
+        let prior = systemShortcutSnapshot(id: id)
         try performWrite {
             try symbolic.resetToDefault(id: id)
         }
         applySystemChanges()
+        guard prior.wasCustomized else { return }
+        let targetUndo = undoManager ?? self.undoManager
+        let undoRef = UndoManagerRef(targetUndo)
+        recordUndo(on: targetUndo, actionName: "Reset Shortcut") { target in
+            target.restoreSystemShortcutState(
+                id: id,
+                combo: prior.combo,
+                enabled: prior.enabled,
+                wasCustomized: true,
+                undoManager: undoRef.value
+            )
+        }
     }
 
     // MARK: App menu shortcuts
 
     /// Adds or updates an app menu shortcut. If `oldTitle` differs, the old entry is removed.
-    func setAppMenuShortcut(domain: String, menuTitle: String, combo: KeyCombo, replacing oldTitle: String? = nil) async throws {
+    func setAppMenuShortcut(
+        domain: String,
+        menuTitle: String,
+        combo: KeyCombo,
+        replacing oldTitle: String? = nil,
+        undoManager: UndoManager? = nil
+    ) async throws {
+        let undoRef = UndoManagerRef(undoManager ?? self.undoManager)
         try await enqueueStoreOperation {
             let trimmedTitle = menuTitle.trimmingCharacters(in: .whitespaces)
+            let beforeItems = self.appMenus.shortcuts(in: domain)
+            let isEditingExisting = oldTitle != nil || beforeItems[trimmedTitle] != nil
             try self.prepareForWrite()
             do {
                 try self.appMenus.set(menuTitle: trimmedTitle, combo: combo, domain: domain, layout: KeyboardLayout.shared)
@@ -517,12 +696,25 @@ final class ShortcutStore {
                 await self.performReloadAppMenus()
                 throw error
             }
+            let afterItems = self.appMenus.shortcuts(in: domain)
             await self.performReloadAppMenus()
+            if beforeItems != afterItems {
+                let actionName = isEditingExisting ? "Edit App Menu Shortcut" : "Add App Menu Shortcut"
+                self.registerAppMenuUndo(
+                    domain: domain,
+                    from: afterItems,
+                    to: beforeItems,
+                    actionName: actionName,
+                    undoManager: undoRef.value
+                )
+            }
         }
     }
 
-    func removeAppMenuShortcut(domain: String, menuTitle: String) async throws {
+    func removeAppMenuShortcut(domain: String, menuTitle: String, undoManager: UndoManager? = nil) async throws {
+        let undoRef = UndoManagerRef(undoManager ?? self.undoManager)
         try await enqueueStoreOperation {
+            let beforeItems = self.appMenus.shortcuts(in: domain)
             try self.prepareForWrite()
             do {
                 try self.appMenus.remove(menuTitle: menuTitle, domain: domain)
@@ -530,7 +722,17 @@ final class ShortcutStore {
                 await self.performReloadAppMenus()
                 throw error
             }
+            let afterItems = self.appMenus.shortcuts(in: domain)
             await self.performReloadAppMenus()
+            if beforeItems != afterItems {
+                self.registerAppMenuUndo(
+                    domain: domain,
+                    from: afterItems,
+                    to: beforeItems,
+                    actionName: "Delete App Menu Shortcut",
+                    undoManager: undoRef.value
+                )
+            }
         }
     }
 
@@ -548,27 +750,42 @@ final class ShortcutStore {
         ProfileImportPlanner.normalizedCustomHotkey(hotkey)
     }
 
-    func addCustomHotkey(_ hotkey: CustomHotkey) throws {
+    func addCustomHotkey(_ hotkey: CustomHotkey, undoManager: UndoManager? = nil) throws {
         guard !isShutDown else {
             throw ShortcutStoreError.shutDown
         }
         try ensureNoExclusiveOperation()
         try ensureCustomStorageWritable()
         try validateCustomHotkey(hotkey)
+        let normalized = normalizedCustomHotkey(hotkey)
         try mutateCustomHotkeys { current in
             var next = current
-            next.append(normalizedCustomHotkey(hotkey))
+            next.append(normalized)
             return next
+        }
+        let targetUndo = undoManager ?? self.undoManager
+        let undoRef = UndoManagerRef(targetUndo)
+        let addedID = normalized.id
+        recordUndo(on: targetUndo, actionName: "Add Custom Hotkey") { target in
+            do {
+                try target.deleteCustomHotkey(id: addedID, undoManager: undoRef.value)
+            } catch {
+                if !target.isShutDown {
+                    target.backgroundError = PresentableError(error, title: "Undo Failed")
+                }
+            }
         }
     }
 
-    func updateCustomHotkey(_ hotkey: CustomHotkey) throws {
+    func updateCustomHotkey(_ hotkey: CustomHotkey, undoManager: UndoManager? = nil, actionName: String? = nil) throws {
         guard !isShutDown else {
             throw ShortcutStoreError.shutDown
         }
         try ensureNoExclusiveOperation()
         try ensureCustomStorageWritable()
         try validateCustomHotkey(hotkey)
+        let previous = customHotkey(id: hotkey.id)
+        let wasUnreviewed = unreviewedImportedHotkeyIDs.contains(hotkey.id)
         try mutateCustomHotkeys { current in
             guard let i = current.firstIndex(where: { $0.id == hotkey.id }) else {
                 throw ShortcutStoreError.customHotkeyNotFound(hotkey.id)
@@ -577,14 +794,89 @@ final class ShortcutStore {
             next[i] = normalizedCustomHotkey(hotkey)
             return next
         }
+        guard let previous else { return }
+        let targetUndo = undoManager ?? self.undoManager
+        let undoRef = UndoManagerRef(targetUndo)
+        let resolvedActionName = actionName ?? "Edit Custom Hotkey"
+        recordUndo(on: targetUndo, actionName: resolvedActionName) { target in
+            do {
+                try target.updateCustomHotkey(previous, undoManager: undoRef.value, actionName: resolvedActionName)
+                if wasUnreviewed {
+                    target.recordImportedGuardedHotkeys([previous.id])
+                }
+            } catch {
+                if !target.isShutDown {
+                    target.backgroundError = PresentableError(error, title: "Undo Failed")
+                }
+            }
+        }
     }
 
-    func deleteCustomHotkey(id: UUID) throws {
+    func deleteCustomHotkey(id: UUID, undoManager: UndoManager? = nil) throws {
+        let deletedIndex = customHotkeys.firstIndex(where: { $0.id == id })
+        let deleted = deletedIndex.map { customHotkeys[$0] }
+        let wasUnreviewed = unreviewedImportedHotkeyIDs.contains(id)
         try mutateCustomHotkeys { current in
             current.filter { $0.id != id }
         }
         importReview.forget(id)
         clearSummaryIfResolved()
+        guard let deleted else { return }
+        let targetUndo = undoManager ?? self.undoManager
+        let undoRef = UndoManagerRef(targetUndo)
+        recordUndo(on: targetUndo, actionName: "Delete Custom Hotkey") { target in
+            do {
+                try target.restoreDeletedCustomHotkey(
+                    deleted,
+                    at: deletedIndex,
+                    wasUnreviewed: wasUnreviewed,
+                    undoManager: undoRef.value
+                )
+            } catch {
+                if !target.isShutDown {
+                    target.backgroundError = PresentableError(error, title: "Undo Failed")
+                }
+            }
+        }
+    }
+
+    private func restoreDeletedCustomHotkey(
+        _ hotkey: CustomHotkey,
+        at index: Int?,
+        wasUnreviewed: Bool,
+        undoManager: UndoManager?
+    ) throws {
+        guard !isShutDown else {
+            throw ShortcutStoreError.shutDown
+        }
+        try ensureNoExclusiveOperation()
+        try ensureCustomStorageWritable()
+        try validateCustomHotkey(hotkey)
+        let normalized = normalizedCustomHotkey(hotkey)
+        try mutateCustomHotkeys { current in
+            var next = current.filter { $0.id != normalized.id }
+            if let index, index >= 0, index <= next.count {
+                next.insert(normalized, at: index)
+            } else {
+                next.append(normalized)
+            }
+            return next
+        }
+        if wasUnreviewed {
+            recordImportedGuardedHotkeys([normalized.id])
+        }
+        let targetUndo = undoManager ?? self.undoManager
+        let undoRef = UndoManagerRef(targetUndo)
+        let restoredID = normalized.id
+        recordUndo(on: targetUndo, actionName: "Add Custom Hotkey") { target in
+            do {
+                try target.deleteCustomHotkey(id: restoredID, undoManager: undoRef.value)
+            } catch {
+                if !target.isShutDown {
+                    target.backgroundError = PresentableError(error, title: "Undo Failed")
+                }
+            }
+        }
     }
 
     func upsertCustomHotkeys(_ items: [CustomHotkey]) throws {

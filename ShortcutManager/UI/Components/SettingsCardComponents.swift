@@ -67,6 +67,10 @@ struct NativeSwitch: NSViewRepresentable {
             let nextValue = sender.state == .on
             if parent.isOn != nextValue {
                 parent.isOn = nextValue
+                let syncedState: NSControl.StateValue = parent.isOn ? .on : .off
+                if sender.state != syncedState {
+                    sender.state = syncedState
+                }
             }
         }
     }
