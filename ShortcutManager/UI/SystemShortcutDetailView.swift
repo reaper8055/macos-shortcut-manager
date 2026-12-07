@@ -28,19 +28,12 @@ struct SystemShortcutDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Label("System Shortcut", systemImage: "apple.logo")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(entry.title)
-                        .font(.title2.bold())
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(entry.category)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
+            DetailHeader(
+                kindLabel: "System Shortcut",
+                systemImage: "apple.logo",
+                title: entry.title,
+                subtitle: entry.category
+            ) {
                 if let systemID {
                     Text("ID #\(systemID)")
                         .font(.caption.monospaced())

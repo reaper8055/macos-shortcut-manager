@@ -156,11 +156,11 @@ struct GeneralSettingsTab: View {
                                 .padding(.vertical, 10)
                                 .padding(.horizontal, 8)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.04))
+                                    RoundedRectangle(token: DesignTokens.Radius.card)
+                                        .fill(isSelected ? Color.accentColor.opacity(DesignTokens.Opacity.activeFill) : DesignTokens.Surface.card)
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    RoundedRectangle(token: DesignTokens.Radius.card)
                                         .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
                                 )
                             }

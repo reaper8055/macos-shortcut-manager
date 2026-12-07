@@ -25,15 +25,13 @@ enum AppEnvironment {
 enum PresentedSheet: Identifiable, Hashable {
     case newCustomHotkey
     case newAppMenuShortcut(domain: String?)
-    case importProfile(URL)
-    case exportProfile
+    case profile(ProfileSheet)
 
     var id: String {
         switch self {
         case .newCustomHotkey: "newCustom"
         case .newAppMenuShortcut(let d): "newMenu.\(d ?? "")"
-        case .importProfile(let url): "import.\(url.path)"
-        case .exportProfile: "export"
+        case .profile(let sheet): "profile.\(sheet.id)"
         }
     }
 }
@@ -87,6 +85,8 @@ final class UIState {
         modifiedOnly = false
     }
 
+    /// Resets any facet the target sidebar scope does not expose, so a hidden control can never
+    /// keep silently filtering the list (e.g. `State: Disabled` surviving a switch to Conflicts).
     private func sanitizeFilters(for targetSidebar: SidebarItem?) {
         switch targetSidebar {
         case .all, .conflicts, nil:
@@ -99,6 +99,31 @@ final class UIState {
             categoryFilter = nil
         case .all, .conflicts, .systemAll, .appMenusAll, .custom, nil:
             break
+        }
+        if let targetSidebar {
+            if !targetSidebar.showsStateFilter {
+                enabledFilter = .all
+            }
+            if !targetSidebar.showsModifiedFilter {
+                modifiedOnly = false
+            }
+        }
+    }
+
+    /// Opens the New Custom Hotkey sheet unless another sheet is already presented.
+    func presentNewCustomHotkey() {
+        guard presentedSheet == nil else { return }
+        presentedSheet = .newCustomHotkey
+    }
+
+    /// Opens the New App Menu Shortcut sheet (pre-targeting the selected app sidebar domain) unless
+    /// another sheet is already presented.
+    func presentNewAppMenuShortcut() {
+        guard presentedSheet == nil else { return }
+        if case .appMenuDomain(let domain) = sidebar {
+            presentedSheet = .newAppMenuShortcut(domain: domain)
+        } else {
+            presentedSheet = .newAppMenuShortcut(domain: nil)
         }
     }
 
@@ -195,7 +220,6 @@ struct ShortcutManagerApp: App {
     var body: some Scene {
         Window("Shortcut Manager", id: "main") {
             MainView()
-                .frame(minWidth: 1080, minHeight: 560)
                 .environment(store)
                 .environment(ui)
         }
@@ -251,18 +275,12 @@ private struct ShortcutCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Custom Hotkey…") {
                 ensureMainWindow()
-                guard ui.presentedSheet == nil else { return }
-                ui.presentedSheet = .newCustomHotkey
+                ui.presentNewCustomHotkey()
             }
             .keyboardShortcut("n")
             Button("New App Menu Shortcut…") {
                 ensureMainWindow()
-                guard ui.presentedSheet == nil else { return }
-                if case .appMenuDomain(let domain) = ui.sidebar {
-                    ui.presentedSheet = .newAppMenuShortcut(domain: domain)
-                } else {
-                    ui.presentedSheet = .newAppMenuShortcut(domain: nil)
-                }
+                ui.presentNewAppMenuShortcut()
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
         }
@@ -277,7 +295,7 @@ private struct ShortcutCommands: Commands {
             Button("Export Profile…") {
                 ensureMainWindow()
                 guard ui.presentedSheet == nil else { return }
-                ui.presentedSheet = .exportProfile
+                ui.presentedSheet = .profile(.exportProfile)
             }
             .keyboardShortcut("e", modifiers: [.command, .shift])
         }

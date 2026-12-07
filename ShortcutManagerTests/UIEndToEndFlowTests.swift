@@ -1444,13 +1444,12 @@ final class UIEndToEndFlowTests: XCTestCase, UILayoutTestHarness {
         let store = makeStore()
         await store.reloadAll()
 
-        // 1. CustomHotkeyFormFields.switchActionKind preserves per-kind drafts across kind switches & expanded mode
+        // 1. HotkeyAction.switchKind preserves per-kind drafts across kind switches & expanded mode
         var draftAction = HotkeyAction(kind: .shellScript, value: "echo initial")
         var cache: [HotkeyAction.Kind: String] = [:]
 
-        CustomHotkeyFormFields<EmptyView>.switchActionKind(
+        draftAction.switchKind(
             to: .appleScript,
-            action: &draftAction,
             draftValuesByKind: &cache,
             installedApps: store.installedApps,
             shortcutsList: ["Morning Routine"]
@@ -1459,9 +1458,8 @@ final class UIEndToEndFlowTests: XCTestCase, UILayoutTestHarness {
         XCTAssertEqual(draftAction.value, "")
         draftAction.value = "display notification \"ok\""
 
-        CustomHotkeyFormFields<EmptyView>.switchActionKind(
+        draftAction.switchKind(
             to: .openURL,
-            action: &draftAction,
             draftValuesByKind: &cache,
             installedApps: store.installedApps,
             shortcutsList: ["Morning Routine"]
@@ -1470,9 +1468,8 @@ final class UIEndToEndFlowTests: XCTestCase, UILayoutTestHarness {
         XCTAssertEqual(draftAction.value, "")
         draftAction.value = "https://example.com"
 
-        CustomHotkeyFormFields<EmptyView>.switchActionKind(
+        draftAction.switchKind(
             to: .shellScript,
-            action: &draftAction,
             draftValuesByKind: &cache,
             installedApps: store.installedApps,
             shortcutsList: ["Morning Routine"]
@@ -1609,5 +1606,66 @@ final class UIEndToEndFlowTests: XCTestCase, UILayoutTestHarness {
         XCTAssertEqual(entriesTableView(in: window.contentView)?.numberOfRows, 1)
 
         assertAllPickersValid(in: window.contentView, since: start)
+    }
+
+    func testSidebarSwitchResetsFacetsHiddenByTargetScope() async throws {
+        let ui = UIState()
+
+        // Conflicts hides the State facet: a stale State filter must not keep filtering silently.
+        ui.enabledFilter = .disabled
+        ui.requestSelectSidebar(.conflicts)
+        XCTAssertEqual(ui.sidebar, .conflicts)
+        XCTAssertEqual(ui.enabledFilter, .all)
+
+        // Conflicts still exposes Modified, so that facet is preserved.
+        ui.modifiedOnly = true
+        ui.requestSelectSidebar(.all)
+        ui.requestSelectSidebar(.conflicts)
+        XCTAssertTrue(ui.modifiedOnly)
+
+        // Custom hides the Modified facet.
+        ui.requestSelectSidebar(.custom)
+        XCTAssertFalse(ui.modifiedOnly)
+        ui.modifiedOnly = true
+        ui.requestSelectSidebar(.appMenusAll)
+        XCTAssertFalse(ui.modifiedOnly)
+        ui.modifiedOnly = true
+        ui.requestSelectSidebar(.appMenuDomain("com.apple.Safari"))
+        XCTAssertFalse(ui.modifiedOnly)
+
+        // System categories expose both State and Modified: both are preserved.
+        ui.requestSelectSidebar(.all)
+        ui.enabledFilter = .enabled
+        ui.modifiedOnly = true
+        ui.requestSelectSidebar(.systemCategory("Mission Control"))
+        XCTAssertEqual(ui.enabledFilter, .enabled)
+        XCTAssertTrue(ui.modifiedOnly)
+    }
+
+    func testCustomHotkeyNewDraftAndDisplayNameDefaults() {
+        let draft = CustomHotkey.newDraft
+        XCTAssertEqual(draft.name, "")
+        XCTAssertNil(draft.combo)
+        XCTAssertEqual(draft.action.kind, .launchApp)
+        XCTAssertEqual(draft.action.value, "com.apple.Terminal")
+        XCTAssertEqual(draft.displayName, "Untitled Hotkey")
+        XCTAssertNotEqual(draft.id, CustomHotkey.newDraft.id)
+
+        var named = draft
+        named.name = "Open Terminal"
+        XCTAssertEqual(named.displayName, "Open Terminal")
+    }
+
+    func testPresentNewSheetsRespectExistingSheetAndSidebarDomain() {
+        let ui = UIState()
+        ui.presentNewCustomHotkey()
+        XCTAssertEqual(ui.presentedSheet, .newCustomHotkey)
+        ui.presentNewAppMenuShortcut()
+        XCTAssertEqual(ui.presentedSheet, .newCustomHotkey, "A presented sheet must not be replaced")
+
+        ui.presentedSheet = nil
+        ui.sidebar = .appMenuDomain("com.apple.Safari")
+        ui.presentNewAppMenuShortcut()
+        XCTAssertEqual(ui.presentedSheet, .newAppMenuShortcut(domain: "com.apple.Safari"))
     }
 }

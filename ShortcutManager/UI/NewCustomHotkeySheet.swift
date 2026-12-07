@@ -5,11 +5,7 @@ struct NewCustomHotkeySheet: View {
     @Environment(UIState.self) private var ui
     @Environment(\.dismiss) private var dismiss
 
-    @State private var draft = CustomHotkey(
-        name: "",
-        combo: nil,
-        action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")
-    )
+    @State private var draft = CustomHotkey.newDraft
     @State private var shortcutsList: [String] = []
     @State private var draftValuesByKind: [HotkeyAction.Kind: String] = [:]
     @State private var errorMessage: String?
@@ -18,11 +14,7 @@ struct NewCustomHotkeySheet: View {
     @State private var isEditorExpanded = false
 
     init(
-        initialDraft: CustomHotkey = CustomHotkey(
-            name: "",
-            combo: nil,
-            action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")
-        ),
+        initialDraft: CustomHotkey = .newDraft,
         initialErrorMessage: String? = nil,
         initialEditorExpanded: Bool = false
     ) {
@@ -42,37 +34,11 @@ struct NewCustomHotkeySheet: View {
         return "compact"
     }
 
-    private var sheetMinSize: NSSize {
+    private var sheetPreset: SheetSizePreset {
         if draft.action.kind.isScript {
-            return isEditorExpanded
-                ? NSSize(width: 640, height: 560)
-                : NSSize(width: 600, height: 580)
+            return isEditorExpanded ? .customHotkeyExpanded : .customHotkeyScript
         }
-        return NSSize(width: 520, height: 380)
-    }
-
-    private var sheetIdealSize: NSSize {
-        if draft.action.kind.isScript {
-            return isEditorExpanded
-                ? NSSize(width: 740, height: 660)
-                : NSSize(width: 660, height: 620)
-        }
-        return NSSize(width: 560, height: 420)
-    }
-
-    private var expandedActionKindBinding: Binding<HotkeyAction.Kind> {
-        Binding(
-            get: { draft.action.kind },
-            set: { newKind in
-                CustomHotkeyFormFields<EmptyView>.switchActionKind(
-                    to: newKind,
-                    action: &draft.action,
-                    draftValuesByKind: &draftValuesByKind,
-                    installedApps: store.installedApps,
-                    shortcutsList: shortcutsList
-                )
-            }
-        )
+        return .customHotkeyCompact
     }
 
     var body: some View {
@@ -84,7 +50,15 @@ struct NewCustomHotkeySheet: View {
             Divider()
 
             if isEditorExpanded && draft.action.kind.isScript {
-                expandedEditorContent
+                ExpandedScriptEditorPane(
+                    action: $draft.action,
+                    draftValuesByKind: $draftValuesByKind,
+                    installedApps: store.installedApps,
+                    shortcutsList: shortcutsList,
+                    minEditorHeight: 260,
+                    onCollapse: { isEditorExpanded = false },
+                    onFocusChange: { isScriptEditorFocused = $0 }
+                )
             } else {
                 CustomHotkeyFormFields(
                     hotkey: $draft,
@@ -117,21 +91,7 @@ struct NewCustomHotkeySheet: View {
             )
             .padding(20)
         }
-        .frame(
-            minWidth: sheetMinSize.width,
-            idealWidth: sheetIdealSize.width,
-            maxWidth: .infinity,
-            minHeight: sheetMinSize.height,
-            idealHeight: sheetIdealSize.height,
-            maxHeight: .infinity
-        )
-        .background(
-            SheetWindowConfigurator(
-                minSize: sheetMinSize,
-                idealSize: sheetIdealSize,
-                layoutKey: sheetLayoutKey
-            )
-        )
+        .resizableSheet(sheetPreset, layoutKey: sheetLayoutKey)
         .interactiveDismissDisabled(isCreating)
         .onChange(of: draft.action.kind) { _, newKind in
             if !newKind.isScript {
@@ -144,50 +104,6 @@ struct NewCustomHotkeySheet: View {
         .task {
             shortcutsList = await ActionRunner.listShortcuts()
         }
-    }
-
-    private var expandedEditorContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                Picker("Action Type", selection: expandedActionKindBinding) {
-                    ForEach(HotkeyAction.Kind.allCases) { kind in
-                        Label(kind.label, systemImage: kind.systemImage).tag(kind)
-                    }
-                }
-                .labelsHidden()
-                .accessibilityLabel("Action Type")
-                .fixedSize()
-
-                Text(draft.action.kind == .shellScript ? "Shell Script (/bin/zsh)" : "AppleScript")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.secondary)
-
-                Spacer(minLength: 8)
-
-                Button {
-                    isEditorExpanded = false
-                } label: {
-                    Label("Collapse Editor", systemImage: "arrow.down.right.and.arrow.up.left")
-                }
-                .controlSize(.small)
-                .fixedSize()
-            }
-
-            MonospacedScriptEditor(
-                text: $draft.action.value,
-                minHeight: 260,
-                expandsVertically: true,
-                accessibilityLabel: draft.action.kind == .shellScript ? "Shell script" : "AppleScript",
-                onFocusChange: { isScriptEditorFocused = $0 }
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            if let actionError = CustomHotkeyFormValidation.actionValidationError(for: draft.action) {
-                FormInlineCallout(severity: .error, message: actionError)
-            }
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func createHotkey() {

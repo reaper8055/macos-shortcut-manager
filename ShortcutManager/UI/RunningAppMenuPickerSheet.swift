@@ -128,7 +128,7 @@ struct RunningAppMenuPickerSheet: View {
             )
             .padding(20)
         }
-        .frame(width: 520, height: 420)
+        .resizableSheet(.menuPicker)
         .onChange(of: search) { _, _ in
             syncSelectionToFiltered()
         }

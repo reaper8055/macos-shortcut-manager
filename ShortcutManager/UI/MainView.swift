@@ -46,8 +46,6 @@ struct MainView: View {
         let totalCount = isConflicts
             ? store.conflictGroups.count
             : store.baseEntriesCount(for: sidebar.entryScope)
-        let visibleEntryIDs = Set((isConflicts ? conflictGroups.flatMap(\.entries) : entries).map(\.id))
-        let existingEntryIDs = Set(store.allEntries.map(\.id))
 
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView()
@@ -146,20 +144,14 @@ struct MainView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
-                    guard ui.presentedSheet == nil else { return }
-                    ui.presentedSheet = .newCustomHotkey
+                    ui.presentNewCustomHotkey()
                 } label: {
                     Label("New Custom Hotkey", systemImage: "plus")
                 }
                 .help("Create a custom global hotkey (⌘N)")
 
                 Button {
-                    guard ui.presentedSheet == nil else { return }
-                    if case .appMenuDomain(let d) = ui.sidebar {
-                        ui.presentedSheet = .newAppMenuShortcut(domain: d)
-                    } else {
-                        ui.presentedSheet = .newAppMenuShortcut(domain: nil)
-                    }
+                    ui.presentNewAppMenuShortcut()
                 } label: {
                     Label("New App Shortcut", systemImage: "menubar.rectangle")
                 }
@@ -183,35 +175,18 @@ struct MainView: View {
                 NewAppMenuShortcutSheet(initialDomain: domain)
                     .environment(store)
                     .environment(ui)
-            case .exportProfile:
-                ExportProfileSheet()
-                    .environment(store)
-            case .importProfile(let url):
-                ImportProfileSheet(fileURL: url)
+            case .profile(let profileSheet):
+                ProfileSheetContent(sheet: profileSheet)
                     .environment(store)
             }
         }
         .onAppear {
             AppDelegate.registerOpenMainWindowAction { openWindow(id: "main") }
             AppDelegate.registerOpenSettingsWindowAction { openSettings() }
-            ui.reconcileSelection(visibleEntryIDs: visibleEntryIDs, existingEntryIDs: existingEntryIDs)
+            reconcileSelectionWithVisibleEntries()
         }
         .onChange(of: reconcileKey) { _, _ in
-            let currentIsConflicts = ui.sidebar == .conflicts
-            let currentVisibleIDs: Set<String>
-            if currentIsConflicts {
-                currentVisibleIDs = Set(
-                    store.filteredConflictGroups(criteria: ui.filterCriteria)
-                        .flatMap(\.entries)
-                        .map(\.id)
-                )
-            } else {
-                currentVisibleIDs = Set(filteredEntries.map(\.id))
-            }
-            ui.reconcileSelection(
-                visibleEntryIDs: currentVisibleIDs,
-                existingEntryIDs: Set(store.allEntries.map(\.id))
-            )
+            reconcileSelectionWithVisibleEntries()
         }
         .confirmationDialog(
             "Discard Unsaved Changes?",
@@ -268,6 +243,27 @@ struct MainView: View {
         .frame(minWidth: 1080, minHeight: 560)
     }
 
+    // MARK: Selection
+
+    /// Drops (or protects, when it has unsaved edits) the selected entry if the current sidebar
+    /// scope / filters no longer show it.
+    private func reconcileSelectionWithVisibleEntries() {
+        let visibleIDs: Set<String>
+        if ui.sidebar == .conflicts {
+            visibleIDs = Set(
+                store.filteredConflictGroups(criteria: ui.filterCriteria)
+                    .flatMap(\.entries)
+                    .map(\.id)
+            )
+        } else {
+            visibleIDs = Set(filteredEntries.map(\.id))
+        }
+        ui.reconcileSelection(
+            visibleEntryIDs: visibleIDs,
+            existingEntryIDs: Set(store.allEntries.map(\.id))
+        )
+    }
+
     // MARK: Subviews
 
     private func importWarningsSummary(_ warnings: [String]) -> String {
@@ -319,14 +315,14 @@ struct MainView: View {
                             .lineLimit(1)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                            .background(.quaternary, in: RoundedRectangle(token: DesignTokens.Radius.micro))
                     } else {
                         Text("—")
                             .foregroundStyle(.tertiary)
                             .accessibilityLabel("No shortcut assigned")
                     }
                 }
-                .opacity(isDimmed ? 0.65 : 1)
+                .opacity(isDimmed ? DesignTokens.Opacity.dimmedRow : 1)
                 .accessibilityElement(children: .combine)
             }
             .width(min: 120, ideal: 150, max: 185)
@@ -339,33 +335,13 @@ struct MainView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .layoutPriority(1)
-                        .opacity(isDimmed ? 0.65 : 1)
+                        .opacity(isDimmed ? DesignTokens.Opacity.dimmedRow : 1)
                     if entry.isCustomized, case .system = entry.source {
-                        Text("Modified")
-                            .font(.caption2)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.accentColor.opacity(0.15), in: Capsule())
-                            .fixedSize()
-                            .accessibilityLabel("Modified from default")
+                        StatusPill(kind: .modified)
                     } else if isUnreviewed {
-                        Text("Review")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.orange)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.orange.opacity(0.15), in: Capsule())
-                            .fixedSize()
-                            .accessibilityLabel("Imported disabled for review")
+                        StatusPill(kind: .review)
                     } else if isDimmed {
-                        Text("Disabled")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.secondary.opacity(0.15), in: Capsule())
-                            .fixedSize()
-                            .accessibilityLabel("Disabled")
+                        StatusPill(kind: .disabled)
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -377,7 +353,7 @@ struct MainView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .opacity(isDisabledCustomRow(entry) ? 0.65 : 1)
+                    .opacity(isDisabledCustomRow(entry) ? DesignTokens.Opacity.dimmedRow : 1)
             }
             .width(min: 62, ideal: 72, max: 90)
 
@@ -386,7 +362,7 @@ struct MainView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .opacity(isDisabledCustomRow(entry) ? 0.65 : 1)
+                    .opacity(isDisabledCustomRow(entry) ? DesignTokens.Opacity.dimmedRow : 1)
             }
             .width(min: 95, ideal: 120, max: 170)
 
@@ -398,9 +374,8 @@ struct MainView: View {
                 ))
                 .labelsHidden()
                 .accessibilityLabel("Enable \(entry.title)")
-                .accessibilityHint(isAppMenu ? "App menu shortcuts are always enabled while defined" : "")
                 .disabled(isToggleDisabled(for: entry))
-                .help(isAppMenu ? "App menu shortcuts are always enabled while defined" : "")
+                .appMenuAlwaysEnabledNote(isAppMenu)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
             .width(44)
@@ -537,6 +512,20 @@ struct MainView: View {
             }
         } catch {
             presentedError = PresentableError(error)
+        }
+    }
+}
+
+private extension View {
+    /// Explains why App Menu rows cannot be toggled; other rows get no help / hint at all.
+    @ViewBuilder
+    func appMenuAlwaysEnabledNote(_ isAppMenu: Bool) -> some View {
+        if isAppMenu {
+            self
+                .accessibilityHint("App menu shortcuts are always enabled while defined")
+                .help("App menu shortcuts are always enabled while defined")
+        } else {
+            self
         }
     }
 }

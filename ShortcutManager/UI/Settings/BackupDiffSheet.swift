@@ -138,7 +138,7 @@ struct BackupDiffSheet: View {
             footerBar
         }
         .padding(20)
-        .frame(minWidth: 640, idealWidth: 760, minHeight: 460, idealHeight: 540)
+        .resizableSheet(.backupDiff)
         .task(id: computationKey) {
             computeDiff()
         }
@@ -236,12 +236,12 @@ struct BackupDiffSheet: View {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
                 .background(
-                    (isActive ? color.opacity(0.15) : Color.secondary.opacity(0.08)),
+                    (isActive ? color.opacity(DesignTokens.Opacity.pillFill) : Color.secondary.opacity(DesignTokens.Opacity.infoTint)),
                     in: Capsule()
                 )
                 .overlay(
                     Capsule()
-                        .strokeBorder(isActive ? color.opacity(0.45) : Color.clear, lineWidth: 1)
+                        .strokeBorder(isActive ? color.opacity(DesignTokens.Opacity.activeBorder) : Color.clear, lineWidth: 1)
                 )
         }
         .buttonStyle(.plain)
@@ -363,7 +363,7 @@ struct BackupDiffSheet: View {
             }
             .frame(maxHeight: 88)
             .padding(6)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(token: DesignTokens.Radius.chip))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

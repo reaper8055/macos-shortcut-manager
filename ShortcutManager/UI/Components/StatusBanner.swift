@@ -36,7 +36,7 @@ struct StatusBanner: View {
     let message: String
     var recovery: String? = nil
     var systemImage: String? = nil
-    var cornerRadius: CGFloat = 6
+    var cornerRadius: CGFloat = DesignTokens.Radius.chip
     var tintText: Bool = false
     var actionTitle: String? = nil
     var action: (() -> Void)? = nil
@@ -85,6 +85,9 @@ struct StatusBanner: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(severity.color.opacity(0.12), in: RoundedRectangle(cornerRadius: cornerRadius))
+        .background(
+            DesignTokens.Surface.tint(severity.color),
+            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        )
     }
 }

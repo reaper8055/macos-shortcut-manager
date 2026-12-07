@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 /// An installed application bundle.
 struct AppInfo: Identifiable, Hashable, Sendable {
@@ -18,8 +19,50 @@ enum InstalledApps {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
     ]
 
+    /// Resolved LaunchServices metadata for one bundle identifier.
+    private struct BundleMetadata: Sendable {
+        let isInstalled: Bool
+        let displayName: String
+    }
+
+    /// Lock-protected bundle-ID → metadata cache so SwiftUI view bodies never hit
+    /// `NSWorkspace.urlForApplication` / `FileManager.displayName` on every render.
+    /// Cleared on every `scan` (store reload) so installs and removals are picked up.
+    private static let metadataCache = OSAllocatedUnfairLock(initialState: [String: BundleMetadata]())
+
+    private static func metadata(for bundleID: String) -> BundleMetadata {
+        if let cached = metadataCache.withLock({ $0[bundleID] }) {
+            return cached
+        }
+        let resolved: BundleMetadata
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            resolved = BundleMetadata(
+                isInstalled: true,
+                displayName: stripAppSuffix(FileManager.default.displayName(atPath: url.path))
+            )
+        } else {
+            resolved = BundleMetadata(isInstalled: false, displayName: bundleID)
+        }
+        metadataCache.withLock { $0[bundleID] = resolved }
+        return resolved
+    }
+
+    /// Drops all cached bundle metadata.
+    static func invalidateMetadataCache() {
+        metadataCache.withLock { $0.removeAll() }
+    }
+
+    /// Whether LaunchServices can resolve an application for `bundleID` (cached).
+    static func isInstalled(bundleID: String) -> Bool {
+        let trimmed = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        return metadata(for: trimmed).isInstalled
+    }
+
     /// Scans the standard application folders (one level deep, plus Utilities). Safe to call off the main thread.
     static func scan(in roots: [URL] = searchRoots) -> [AppInfo] {
+        invalidateMetadataCache()
+        defer { invalidateMetadataCache() }
         var result: [String: AppInfo] = [:]
         let fm = FileManager.default
         for root in roots {
@@ -67,10 +110,7 @@ enum InstalledApps {
 
     static func displayName(for bundleID: String) -> String {
         if bundleID == PreferenceDomains.global { return "All Applications" }
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            return stripAppSuffix(FileManager.default.displayName(atPath: url.path))
-        }
-        return bundleID
+        return metadata(for: bundleID).displayName
     }
 }
 

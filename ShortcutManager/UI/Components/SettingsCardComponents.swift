@@ -1,6 +1,19 @@
 import AppKit
 import SwiftUI
 
+// Why these hand-rolled grouped cards (and `NativeSwitch`) instead of `Form.formStyle(.grouped)`:
+//
+// 1. 20pt cohesion across all 5 Settings tabs. `SettingsScrollContainer` / `GroupedSectionCard` give
+//    every tab (General, Cheat Sheet, Backups, Permissions, Profiles) the same full-width 20pt outer
+//    margin and 10pt card radius; `.grouped` forms inset differently and would not match
+//    `BackupsSettingsTab`'s live `List`.
+// 2. `fillsHeight` script-editor stretch. `GroupedSectionCard(fillsHeight:)` /
+//    `GroupedCardRow(fillsHeight:)` let the script editor in `CustomHotkeyFormFields` grow with the
+//    resizable sheet; `Form(.grouped)` rows are intrinsic-height and cannot absorb the extra space.
+// 3. Real `NSSwitch` / `AXSwitch`. `NativeSwitch` wraps AppKit's `NSSwitch` so the controls keep the
+//    macOS look and surface as `XCUIElementTypeSwitch` to UI tests; SwiftUI's `Toggle` in a grouped
+//    form does not reliably expose that role.
+
 /// Native AppKit `NSSwitch` wrapper so grouped card toggles preserve macOS switch look and `AXSwitch` semantics.
 @MainActor
 struct NativeSwitch: NSViewRepresentable {
@@ -98,12 +111,12 @@ struct GroupedSectionCard<Content: View>: View {
                 alignment: .topLeading
             )
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.primary.opacity(0.04))
+                RoundedRectangle(token: DesignTokens.Radius.card)
+                    .fill(DesignTokens.Surface.card)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
+                RoundedRectangle(token: DesignTokens.Radius.card)
+                    .strokeBorder(DesignTokens.Border.card, lineWidth: 1)
             )
 
             if let footer {
@@ -142,7 +155,7 @@ struct GroupedCardRow<Content: View>: View {
 
             if showDivider {
                 Divider()
-                    .opacity(0.55)
+                    .opacity(DesignTokens.Opacity.softDivider)
                     .padding(.horizontal, 14)
             }
         }

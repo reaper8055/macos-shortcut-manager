@@ -37,9 +37,9 @@ struct FormInlineCallout: View {
 
         var backgroundColor: Color {
             switch self {
-            case .info: Color.secondary.opacity(0.08)
-            case .warning: Color.orange.opacity(0.10)
-            case .error: Color.red.opacity(0.10)
+            case .info: DesignTokens.Surface.tint(.secondary, opacity: DesignTokens.Opacity.infoTint)
+            case .warning: DesignTokens.Surface.tint(.orange, opacity: DesignTokens.Opacity.calloutTint)
+            case .error: DesignTokens.Surface.tint(.red, opacity: DesignTokens.Opacity.calloutTint)
             }
         }
 
@@ -65,6 +65,6 @@ struct FormInlineCallout: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(severity.backgroundColor, in: RoundedRectangle(cornerRadius: 6))
+        .background(severity.backgroundColor, in: RoundedRectangle(token: DesignTokens.Radius.chip))
     }
 }

@@ -35,7 +35,7 @@ struct CustomHotkeyDetailView: View {
         if action.kind == .launchApp {
             let bundleID = action.value.trimmingCharacters(in: .whitespacesAndNewlines)
             let isInstalled = store.installedApps.contains(where: { $0.bundleID == bundleID })
-                || NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil
+                || InstalledApps.isInstalled(bundleID: bundleID)
             if !bundleID.isEmpty && !isInstalled {
                 return "\(base) (Not Installed)"
             }
@@ -48,20 +48,12 @@ struct CustomHotkeyDetailView: View {
             if let current {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 12) {
-                        HStack(alignment: .top, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Label("Custom Global Hotkey", systemImage: "bolt.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Text(current.name.isEmpty ? "Untitled Hotkey" : current.name)
-                                    .font(.title2.bold())
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Text(detailActionSummary(for: current.action))
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer(minLength: 8)
+                        DetailHeader(
+                            kindLabel: "Custom Global Hotkey",
+                            systemImage: "bolt.fill",
+                            title: current.displayName,
+                            subtitle: detailActionSummary(for: current.action)
+                        ) {
                             Button(role: .destructive) {
                                 confirmDelete = true
                             } label: {
@@ -102,7 +94,15 @@ struct CustomHotkeyDetailView: View {
                     Divider()
 
                     if isEditorExpanded && draft.action.kind.isScript {
-                        expandedScriptEditorPane
+                        ExpandedScriptEditorPane(
+                            action: $draft.action,
+                            draftValuesByKind: $draftValuesByKind,
+                            installedApps: store.installedApps,
+                            shortcutsList: shortcutsList,
+                            minEditorHeight: 200,
+                            onCollapse: { isEditorExpanded = false },
+                            footer: { detailFooterActions }
+                        )
                     } else {
                         CustomHotkeyFormFields(
                             hotkey: $draft,
@@ -119,7 +119,7 @@ struct CustomHotkeyDetailView: View {
                     "Delete Custom Hotkey?",
                     isPresented: $confirmDelete,
                     confirmTitle: "Delete",
-                    message: "Are you sure you want to delete “\(current.name.isEmpty ? "Untitled Hotkey" : current.name)”?"
+                    message: "Are you sure you want to delete “\(current.displayName)”?"
                 ) {
                     cancelTestTask()
                     presentedError = Self.performDelete(id: hotkeyID, store: store, ui: ui)
@@ -135,7 +135,7 @@ struct CustomHotkeyDetailView: View {
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("“\(current.name.isEmpty ? "Untitled Hotkey" : current.name)” was imported disabled by Script Guard.\n\n\(draft.action.summary)")
+                    Text("“\(current.displayName)” was imported disabled by Script Guard.\n\n\(draft.action.summary)")
                 }
             }
         }
@@ -198,46 +198,6 @@ struct CustomHotkeyDetailView: View {
         .task {
             shortcutsList = await ActionRunner.listShortcuts()
         }
-    }
-
-    private var expandedScriptEditorPane: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Label(
-                    draft.action.kind == .shellScript ? "Shell Script (/bin/zsh)" : "AppleScript",
-                    systemImage: draft.action.kind.systemImage
-                )
-                .font(.callout.weight(.medium))
-
-                Spacer(minLength: 8)
-
-                Button {
-                    isEditorExpanded = false
-                } label: {
-                    Label("Collapse Editor", systemImage: "arrow.down.right.and.arrow.up.left")
-                }
-                .controlSize(.small)
-                .fixedSize()
-            }
-
-            MonospacedScriptEditor(
-                text: $draft.action.value,
-                minHeight: 200,
-                expandsVertically: true,
-                accessibilityLabel: draft.action.kind == .shellScript ? "Shell script" : "AppleScript"
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            if let actionError = CustomHotkeyFormValidation.actionValidationError(for: draft.action) {
-                FormInlineCallout(severity: .error, message: actionError)
-            }
-
-            Divider()
-
-            detailFooterActions
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var detailFooterActions: some View {

@@ -119,7 +119,10 @@ struct ImportWarningsBanner: View {
             }
         }
         .padding(8)
-        .background(backgroundTint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        .background(
+            DesignTokens.Surface.tint(backgroundTint),
+            in: RoundedRectangle(token: DesignTokens.Radius.banner)
+        )
     }
 }
 
@@ -248,14 +251,14 @@ struct ImportActionInspector: View {
                                             .foregroundStyle(.orange)
                                             .padding(.horizontal, 5)
                                             .padding(.vertical, 1)
-                                            .background(.orange.opacity(0.15), in: Capsule())
+                                            .background(.orange.opacity(DesignTokens.Opacity.pillFill), in: Capsule())
                                     } else if item.isBlocked {
                                         Text("Blocked")
                                             .font(.caption2)
                                             .foregroundStyle(.red)
                                             .padding(.horizontal, 5)
                                             .padding(.vertical, 1)
-                                            .background(.red.opacity(0.15), in: Capsule())
+                                            .background(.red.opacity(DesignTokens.Opacity.pillFill), in: Capsule())
                                     }
                                 }
                                 if let warning = item.warning {
@@ -277,7 +280,7 @@ struct ImportActionInspector: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .padding(8)
-                                        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                                        .background(.quaternary.opacity(0.5), in: RoundedRectangle(token: DesignTokens.Radius.chip))
                                 }
                             }
                         }

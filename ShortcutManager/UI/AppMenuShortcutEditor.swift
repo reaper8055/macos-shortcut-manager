@@ -81,19 +81,12 @@ struct AppMenuShortcutDetailView: View {
             if let info = domainAndTitle {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 12) {
-                        HStack(alignment: .top, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Label("App Menu Shortcut", systemImage: "menubar.rectangle")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Text(entry.title)
-                                    .font(.title2.bold())
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Text(entry.category)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 8)
+                        DetailHeader(
+                            kindLabel: "App Menu Shortcut",
+                            systemImage: "menubar.rectangle",
+                            title: entry.title,
+                            subtitle: entry.category
+                        ) {
                             Button(role: .destructive) {
                                 confirmDelete = true
                             } label: {
@@ -387,14 +380,7 @@ struct NewAppMenuShortcutSheet: View {
             )
             .padding(20)
         }
-        .frame(minWidth: 480, idealWidth: 540, maxWidth: .infinity, minHeight: 360, idealHeight: 420, maxHeight: .infinity)
-        .background(
-            SheetWindowConfigurator(
-                minSize: NSSize(width: 480, height: 360),
-                idealSize: NSSize(width: 540, height: 420),
-                layoutKey: "appMenu"
-            )
-        )
+        .resizableSheet(.form, layoutKey: "appMenu")
         .interactiveDismissDisabled(isSaving)
         .sheet(isPresented: $showMenuPicker) {
             RunningAppMenuPickerSheet(bundleID: selectedDomain) { pickedTitle in

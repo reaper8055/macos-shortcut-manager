@@ -2,6 +2,45 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Import / export profile sheets, shared by the main window and the Settings window.
+enum ProfileSheet: Identifiable, Hashable {
+    case importProfile(URL)
+    case exportProfile
+
+    var id: String {
+        switch self {
+        case .importProfile(let url): "import.\(url.path)"
+        case .exportProfile: "export"
+        }
+    }
+}
+
+/// Resolves a `ProfileSheet` to its sheet view.
+struct ProfileSheetContent: View {
+    @Environment(ShortcutStore.self) private var store
+    let sheet: ProfileSheet
+
+    var body: some View {
+        switch sheet {
+        case .exportProfile:
+            ExportProfileSheet()
+                .environment(store)
+        case .importProfile(let url):
+            ImportProfileSheet(fileURL: url)
+                .environment(store)
+        }
+    }
+}
+
+extension View {
+    /// Presents the import / export profile sheet for a non-nil `item`.
+    func profileSheet(item: Binding<ProfileSheet?>) -> some View {
+        sheet(item: item) { sheet in
+            ProfileSheetContent(sheet: sheet)
+        }
+    }
+}
+
 @MainActor
 enum ProfileFilePanels {
     static func chooseProfileURL() -> URL? {
@@ -14,7 +53,7 @@ enum ProfileFilePanels {
 
     static func importProfile(ui: UIState) {
         if let url = chooseProfileURL() {
-            ui.presentedSheet = .importProfile(url)
+            ui.presentedSheet = .profile(.importProfile(url))
         }
     }
 }
@@ -68,7 +107,7 @@ struct ExportProfileSheet: View {
             )
             .padding(20)
         }
-        .frame(width: 440)
+        .resizableSheet(.exportProfile)
     }
 
     private func exportFile() {
@@ -291,7 +330,7 @@ struct ImportProfileSheet: View {
             )
         }
         .padding(16)
-        .frame(minWidth: 620, idealWidth: 660, minHeight: 440, idealHeight: 480)
+        .resizableSheet(.importProfile)
         .interactiveDismissDisabled(isApplying)
         .task(id: fileURL) {
             await loadProfile()

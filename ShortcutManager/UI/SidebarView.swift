@@ -1,29 +1,5 @@
 import SwiftUI
 
-enum SidebarItem: Hashable {
-    case all
-    case conflicts
-    case systemAll
-    case systemCategory(String)
-    case appMenusAll
-    case appMenuDomain(String)
-    case custom
-
-    static func icon(forSystemCategory category: String) -> String {
-        switch category {
-        case "Mission Control": "macwindow.on.rectangle"
-        case "Screenshots": "camera.viewfinder"
-        case "Spotlight": "magnifyingglass"
-        case "Keyboard": "keyboard"
-        case "Input Sources": "globe"
-        case "Accessibility": "accessibility"
-        case "Launchpad & Dock": "dock.rectangle"
-        case "App Shortcuts": "menubar.arrow.up.rectangle"
-        default: "gearshape"
-        }
-    }
-}
-
 struct SidebarView: View {
     @Environment(ShortcutStore.self) private var store
     @Environment(UIState.self) private var ui

@@ -215,7 +215,7 @@ struct BackupInspectorSheet: View {
             footerBar
         }
         .padding(20)
-        .frame(minWidth: 620, idealWidth: 720, minHeight: 460, idealHeight: 540)
+        .resizableSheet(.backupInspector)
         .task(id: backup.id) {
             loadSnapshot()
         }
@@ -266,7 +266,7 @@ struct BackupInspectorSheet: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(
-                (isWarning ? Color.orange : Color.secondary).opacity(0.12),
+                (isWarning ? Color.orange : Color.secondary).opacity(DesignTokens.Opacity.bannerTint),
                 in: Capsule()
             )
             .fixedSize()
@@ -372,7 +372,7 @@ struct BackupInspectorSheet: View {
                     }
                     .frame(maxHeight: 96)
                     .padding(8)
-                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(token: DesignTokens.Radius.chip))
                 }
                 .padding(.top, 4)
             }

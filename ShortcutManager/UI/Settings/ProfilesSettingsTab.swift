@@ -3,7 +3,7 @@ import SwiftUI
 struct ProfilesSettingsTab: View {
     @Environment(ShortcutStore.self) private var store
     @Environment(UIState.self) private var ui: UIState?
-    @Binding var presentedSheet: SettingsSheet?
+    @Binding var presentedSheet: ProfileSheet?
 
     var body: some View {
         let pendingReviewIDs = store.pendingImportedReviewIDs

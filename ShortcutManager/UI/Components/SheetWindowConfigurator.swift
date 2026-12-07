@@ -1,6 +1,69 @@
 import AppKit
 import SwiftUI
 
+/// Minimum / ideal / maximum content size for a resizable sheet.
+struct SheetSizePreset: Equatable, Sendable {
+    let minSize: NSSize
+    let idealSize: NSSize
+    let maxSize: NSSize
+
+    init(minSize: NSSize, idealSize: NSSize, maxSize: NSSize = NSSize(width: 1400, height: 1200)) {
+        self.minSize = minSize
+        self.idealSize = idealSize
+        self.maxSize = maxSize
+    }
+
+    init(min: (width: CGFloat, height: CGFloat), ideal: (width: CGFloat, height: CGFloat)) {
+        self.init(
+            minSize: NSSize(width: min.width, height: min.height),
+            idealSize: NSSize(width: ideal.width, height: ideal.height)
+        )
+    }
+
+    /// Short single-purpose forms (New App Menu Shortcut).
+    static let form = SheetSizePreset(min: (480, 360), ideal: (540, 420))
+    /// New Custom Hotkey with a non-script action.
+    static let customHotkeyCompact = SheetSizePreset(min: (520, 380), ideal: (560, 420))
+    /// New Custom Hotkey with an inline script editor.
+    static let customHotkeyScript = SheetSizePreset(min: (600, 580), ideal: (660, 620))
+    /// New Custom Hotkey with the full-height script editor.
+    static let customHotkeyExpanded = SheetSizePreset(min: (640, 560), ideal: (740, 660))
+    /// Export Profile (opens at its historical fixed 440pt width).
+    static let exportProfile = SheetSizePreset(min: (440, 300), ideal: (440, 340))
+    /// Import Profile preview with change table and inspector.
+    static let importProfile = SheetSizePreset(min: (620, 440), ideal: (660, 480))
+    /// Running-app menu picker.
+    static let menuPicker = SheetSizePreset(min: (480, 360), ideal: (520, 420))
+    /// Backup inspector.
+    static let backupInspector = SheetSizePreset(min: (620, 460), ideal: (720, 540))
+    /// Backup diff.
+    static let backupDiff = SheetSizePreset(min: (640, 460), ideal: (760, 540))
+}
+
+extension View {
+    /// Makes a sheet edge-resizable between `preset.minSize` and `preset.maxSize`, opening at
+    /// `preset.idealSize`. Changing `layoutKey` re-applies the ideal size (keeping any larger
+    /// user-dragged size), e.g. when a form switches between compact and script layouts.
+    func resizableSheet(_ preset: SheetSizePreset, layoutKey: String = "default") -> some View {
+        frame(
+            minWidth: preset.minSize.width,
+            idealWidth: preset.idealSize.width,
+            maxWidth: .infinity,
+            minHeight: preset.minSize.height,
+            idealHeight: preset.idealSize.height,
+            maxHeight: .infinity
+        )
+        .background(
+            SheetWindowConfigurator(
+                minSize: preset.minSize,
+                idealSize: preset.idealSize,
+                maxSize: preset.maxSize,
+                layoutKey: layoutKey
+            )
+        )
+    }
+}
+
 /// Configures the hosting sheet `NSWindow` to be edge-resizable, bounded by `minSize`/`maxSize`,
 /// and smoothly resized when `layoutKey` changes while preserving any larger user-dragged size.
 @MainActor

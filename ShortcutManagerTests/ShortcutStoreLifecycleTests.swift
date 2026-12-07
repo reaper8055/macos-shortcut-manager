@@ -793,11 +793,14 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
         ui.modifiedOnly = true
         XCTAssertTrue(ui.hasActiveFilters)
 
-        // Switching to .conflicts keeps all facets including sourceFilter
+        // Switching to .conflicts keeps sourceFilter, categoryFilter and modifiedOnly, but resets the hidden State facet
         ui.requestSelectSidebar(.conflicts)
         XCTAssertEqual(ui.sidebar, .conflicts)
         XCTAssertEqual(ui.sourceFilter, .system)
         XCTAssertEqual(ui.categoryFilter, "Spotlight")
+        XCTAssertEqual(ui.enabledFilter, .all)
+        XCTAssertTrue(ui.modifiedOnly)
+        ui.enabledFilter = .enabled
 
         // Switching away from .all/.conflicts to .systemAll resets sourceFilter but preserves category, search, combo, enabled, modifiedOnly
         ui.requestSelectSidebar(.systemAll)
@@ -816,7 +819,7 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
         XCTAssertEqual(ui.enabledFilter, .enabled)
         XCTAssertTrue(ui.modifiedOnly)
 
-        // Switching to .appMenuDomain via dirty-draft discard sanitizes sourceFilter & categoryFilter
+        // Switching to .appMenuDomain via dirty-draft discard sanitizes sourceFilter, categoryFilter & modifiedOnly
         ui.sourceFilter = .custom
         ui.categoryFilter = "All Applications"
         ui.hasUnsavedDetailEdits = true
@@ -829,7 +832,7 @@ final class ShortcutStoreLifecycleTests: XCTestCase {
         XCTAssertEqual(ui.searchText, "spotlight")
         XCTAssertEqual(ui.comboFilter, combo)
         XCTAssertEqual(ui.enabledFilter, .enabled)
-        XCTAssertTrue(ui.modifiedOnly)
+        XCTAssertFalse(ui.modifiedOnly, "App Menu scopes hide the Modified facet, so it must reset")
 
         // clearAllFilters resets all 6 facets
         ui.clearAllFilters()

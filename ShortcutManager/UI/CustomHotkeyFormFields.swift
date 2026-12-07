@@ -99,47 +99,13 @@ struct CustomHotkeyFormFields<Footer: View>: View {
         self.footer = footer
     }
 
-    static func switchActionKind(
-        to newKind: HotkeyAction.Kind,
-        action: inout HotkeyAction,
-        draftValuesByKind: inout [HotkeyAction.Kind: String],
-        installedApps: [AppInfo],
-        shortcutsList: [String]
-    ) {
-        let oldKind = action.kind
-        guard oldKind != newKind else { return }
-        draftValuesByKind[oldKind] = action.value
-        action.kind = newKind
-        action.value = draftValuesByKind[newKind] ?? defaultActionValue(
-            for: newKind,
-            installedApps: installedApps,
-            shortcutsList: shortcutsList
-        )
-    }
-
-    static func defaultActionValue(
-        for kind: HotkeyAction.Kind,
-        installedApps: [AppInfo],
-        shortcutsList: [String]
-    ) -> String {
-        switch kind {
-        case .launchApp:
-            installedApps.first?.bundleID ?? "com.apple.finder"
-        case .openURL, .shellScript, .appleScript:
-            ""
-        case .runShortcut:
-            shortcutsList.first ?? ""
-        }
-    }
-
     private var actionKindBinding: Binding<HotkeyAction.Kind> {
         Binding(
             get: { hotkey.action.kind },
             set: { newKind in
                 var cache = externalDraftValuesByKind?.wrappedValue ?? ownedDraftValuesByKind
-                Self.switchActionKind(
+                hotkey.action.switchKind(
                     to: newKind,
-                    action: &hotkey.action,
                     draftValuesByKind: &cache,
                     installedApps: store.installedApps,
                     shortcutsList: shortcutsList
@@ -230,7 +196,7 @@ struct CustomHotkeyFormFields<Footer: View>: View {
                         case .launchApp:
                             let trimmedBundleID = hotkey.action.value.trimmingCharacters(in: .whitespacesAndNewlines)
                             let isAppInstalled = store.installedApps.contains(where: { $0.bundleID == trimmedBundleID })
-                                || (!trimmedBundleID.isEmpty && NSWorkspace.shared.urlForApplication(withBundleIdentifier: trimmedBundleID) != nil)
+                                || InstalledApps.isInstalled(bundleID: trimmedBundleID)
                             HStack(spacing: 12) {
                                 Text("Application")
                                 Spacer(minLength: 12)

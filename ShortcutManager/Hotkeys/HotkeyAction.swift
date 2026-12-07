@@ -90,6 +90,41 @@ struct HotkeyAction: Codable, Hashable, Sendable {
     /// Bundle ID, URL string, script source or shortcut name depending on `kind`.
     var value: String
 
+    /// Switches to `newKind`, stashing the current value so toggling back restores it, and seeding the
+    /// new kind from its stashed draft or a sensible default.
+    mutating func switchKind(
+        to newKind: Kind,
+        draftValuesByKind: inout [Kind: String],
+        installedApps: [AppInfo],
+        shortcutsList: [String]
+    ) {
+        let oldKind = kind
+        guard oldKind != newKind else { return }
+        draftValuesByKind[oldKind] = value
+        kind = newKind
+        value = draftValuesByKind[newKind] ?? Self.defaultValue(
+            for: newKind,
+            installedApps: installedApps,
+            shortcutsList: shortcutsList
+        )
+    }
+
+    /// Initial value for a freshly selected action kind.
+    static func defaultValue(
+        for kind: Kind,
+        installedApps: [AppInfo],
+        shortcutsList: [String]
+    ) -> String {
+        switch kind {
+        case .launchApp:
+            installedApps.first?.bundleID ?? "com.apple.finder"
+        case .openURL, .shellScript, .appleScript:
+            ""
+        case .runShortcut:
+            shortcutsList.first ?? ""
+        }
+    }
+
     var isExecutableScript: Bool {
         switch kind {
         case .shellScript, .appleScript, .runShortcut:
@@ -311,5 +346,19 @@ struct CustomHotkey: Codable, Hashable, Identifiable, Sendable {
 
     var isValidForSave: Bool {
         (try? validate()) != nil
+    }
+
+    /// Blank draft used by the "New Custom Hotkey" sheet: no name, no combo, launches Terminal.
+    static var newDraft: CustomHotkey {
+        CustomHotkey(
+            name: "",
+            combo: nil,
+            action: HotkeyAction(kind: .launchApp, value: "com.apple.Terminal")
+        )
+    }
+
+    /// Name shown in headers and dialogs, falling back to "Untitled Hotkey" when blank.
+    var displayName: String {
+        name.isEmpty ? "Untitled Hotkey" : name
     }
 }

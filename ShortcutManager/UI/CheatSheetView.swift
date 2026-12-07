@@ -40,7 +40,7 @@ struct CheatSheetView: View {
                         .fixedSize()
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.accentColor.opacity(0.18), in: Capsule())
+                        .background(Color.accentColor.opacity(DesignTokens.Opacity.focusedFill), in: Capsule())
                 }
                 Spacer(minLength: 8)
                 Text(isPreview ? "Press Esc or click × to close" : "Release ⌘ to close")
@@ -89,14 +89,14 @@ struct CheatSheetView: View {
                             }
                         }
                         .padding(10)
-                        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+                        .background(.quaternary.opacity(0.4), in: RoundedRectangle(token: DesignTokens.Radius.banner))
                     }
                 }
             }
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .background(.ultraThickMaterial, in: RoundedRectangle(token: DesignTokens.Radius.hud))
     }
 }
 
