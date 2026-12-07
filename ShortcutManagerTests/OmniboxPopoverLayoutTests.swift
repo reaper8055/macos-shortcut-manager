@@ -50,9 +50,16 @@ final class OmniboxPopoverLayoutTests: XCTestCase, UILayoutTestHarness {
             "MainView toolbar must not overflow with >> at 1080x560"
         )
 
-        let splitView = try XCTUnwrap(allSubviews(in: contentRoot).compactMap { $0 as? NSSplitView }.first)
-        XCTAssertGreaterThanOrEqual(splitView.arrangedSubviews.count, 3)
-        let contentPaneView = splitView.arrangedSubviews[1]
+        let splitViews = allSubviews(in: contentRoot).compactMap { $0 as? NSSplitView }
+        XCTAssertFalse(splitViews.isEmpty)
+        let entriesTable = try XCTUnwrap(entriesTableView(in: contentRoot))
+        let contentPaneView = try XCTUnwrap(
+            splitViews
+                .flatMap(\.arrangedSubviews)
+                .filter { entriesTable.isDescendant(of: $0) }
+                .min(by: { $0.bounds.width < $1.bounds.width }),
+            "Expected NSSplitView arrangedSubview hosting the content column"
+        )
         let contentPaneFrame = contentPaneView.convert(contentPaneView.bounds, to: contentRoot)
         XCTAssertGreaterThanOrEqual(contentPaneFrame.width, 515)
 

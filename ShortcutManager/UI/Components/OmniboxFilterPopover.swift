@@ -220,6 +220,7 @@ struct OmniboxFilterPopover: View {
             Text("State")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             HStack(spacing: 6) {
                 ForEach(ShortcutEnabledFilter.allCases) { option in
                     FilterChipButton(
@@ -231,6 +232,8 @@ struct OmniboxFilterPopover: View {
                     }
                 }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("State")
         }
     }
 
@@ -239,6 +242,7 @@ struct OmniboxFilterPopover: View {
             Text("Source")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             HStack(spacing: 6) {
                 ForEach(ShortcutSourceFilter.allCases) { option in
                     FilterChipButton(
@@ -259,6 +263,8 @@ struct OmniboxFilterPopover: View {
                     }
                 }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Source")
         }
     }
 

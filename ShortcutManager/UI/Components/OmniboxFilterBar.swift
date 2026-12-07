@@ -58,8 +58,11 @@ struct OmniboxFilterBar: View {
 
                 InlineSearchField(
                     text: $ui.searchText,
-                    placeholder: "Search name, category, or key symbol… (⌘F)",
+                    placeholder: recorderSession.isRecording
+                        ? "Press shortcut… (Esc cancel, ⌫ clear)"
+                        : "Search name, category, or key symbol… (⌘F)",
                     focusNonce: ui.searchFocusNonce,
+                    resignFocus: isFilterPopoverPresented,
                     minFieldWidth: 180,
                     onFocusChange: { isSearchFocused = $0 }
                 )
@@ -122,7 +125,7 @@ struct OmniboxFilterBar: View {
         if hasActiveFilters {
             (Text("\(count)")
                 .fontWeight(.semibold)
-                .foregroundStyle(count == 0 ? Color.orange : Color.primary)
+                .foregroundStyle(count == 0 ? Color.secondary : Color.primary)
                 + Text(" of \(totalCount)")
                 .foregroundStyle(.secondary))
                 .font(.caption.monospacedDigit())

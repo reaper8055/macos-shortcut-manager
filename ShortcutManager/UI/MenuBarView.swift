@@ -8,7 +8,13 @@ struct MenuBarView: View {
 
     @AppStorage(AppSettingsKey.iconVariant) private var iconVariantRaw = AppIconVariant.optionA.rawValue
     @State private var query = ""
+    @State private var highlightedIndex = 0
     var onDismiss: (@MainActor () -> Void)? = nil
+
+    init(onDismiss: (@MainActor () -> Void)? = nil, initialQuery: String = "") {
+        self.onDismiss = onDismiss
+        _query = State(initialValue: initialQuery)
+    }
 
     private var activeVariant: AppIconVariant {
         AppIconVariant(rawValue: iconVariantRaw) ?? .optionA
@@ -18,12 +24,18 @@ struct MenuBarView: View {
         query.trimmingCharacters(in: .whitespaces)
     }
 
-    private var matchingEntries: [ShortcutEntry] {
+    private static let searchResultLimit = 8
+
+    private var allMatchingEntries: [ShortcutEntry] {
         guard !trimmedQuery.isEmpty else { return [] }
-        return Array(store.filteredEntries(
+        return store.filteredEntries(
             scope: .all,
             criteria: ShortcutFilterCriteria(query: trimmedQuery, enabledFilter: .enabled)
-        ).prefix(8))
+        )
+    }
+
+    private var matchingEntries: [ShortcutEntry] {
+        Array(allMatchingEntries.prefix(Self.searchResultLimit))
     }
 
     private var enabledCustomHotkeys: [CustomHotkey] {
@@ -71,8 +83,14 @@ struct MenuBarView: View {
                 }
             }
 
-            TextField("Quick search shortcuts…", text: $query)
-                .textFieldStyle(.roundedBorder)
+            MenuBarSearchTextField(
+                text: $query,
+                focusNonce: ui.menuBarFocusNonce,
+                onMoveUp: { _ = moveHighlight(by: -1) },
+                onMoveDown: { _ = moveHighlight(by: 1) },
+                onSubmit: { openHighlightedMatch() }
+            )
+            .onChange(of: query) { _, _ in highlightedIndex = 0 }
 
             if hasScrollableMiddle {
                 ViewThatFits(in: .vertical) {
@@ -165,6 +183,33 @@ struct MenuBarView: View {
         .frame(width: 360)
     }
 
+    // MARK: Search keyboard navigation
+
+    private func moveHighlight(by delta: Int) -> KeyPress.Result {
+        let count = matchingEntries.count
+        guard count > 0 else { return .ignored }
+        highlightedIndex = min(max(highlightedIndex + delta, 0), count - 1)
+        return .handled
+    }
+
+    private func openHighlightedMatch() {
+        let matches = matchingEntries
+        guard !matches.isEmpty else { return }
+        let entry = matches[min(max(highlightedIndex, 0), matches.count - 1)]
+        query = ""
+        openMainWindow(selecting: entry.id)
+    }
+
+    private func showAllMatchesInMainWindow() {
+        let text = trimmedQuery
+        query = ""
+        ui.requestNavigate(sidebar: .all, selecting: nil, clearFilters: true)
+        if ui.pendingNavigation == nil {
+            ui.searchText = text
+        }
+        openMainWindow(selecting: nil)
+    }
+
     @ViewBuilder
     private var middleSections: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -174,8 +219,10 @@ struct MenuBarView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
+                    let totalMatches = allMatchingEntries.count
                     VStack(alignment: .leading, spacing: 4) {
-                        ForEach(matchingEntries) { entry in
+                        ForEach(Array(matchingEntries.enumerated()), id: \.element.id) { index, entry in
+                            let isHighlighted = index == highlightedIndex
                             Button {
                                 query = ""
                                 openMainWindow(selecting: entry.id)
@@ -192,10 +239,40 @@ struct MenuBarView: View {
                                             .lineLimit(1)
                                             .fixedSize()
                                     }
+                                    Label("Open", systemImage: "arrow.up.forward.app")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .fixedSize()
                                 }
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 2)
+                                .background(
+                                    DesignTokens.Surface.row(isSelected: isHighlighted),
+                                    in: RoundedRectangle(token: DesignTokens.Radius.chip)
+                                )
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .help("Open in Shortcut Manager")
+                            .accessibilityHint("Opens in Shortcut Manager")
+                            .accessibilityAddTraits(isHighlighted ? .isSelected : [])
+                        }
+
+                        if totalMatches > Self.searchResultLimit {
+                            Button {
+                                showAllMatchesInMainWindow()
+                            } label: {
+                                Text("Show all \(totalMatches) in Shortcut Manager…")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 4)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("menubar.showAll")
+                            .accessibilityHint("Opens Shortcut Manager filtered to all \(totalMatches) matching shortcuts")
                         }
                     }
                 }
@@ -232,10 +309,16 @@ struct MenuBarView: View {
                                     .lineLimit(1)
                                     .fixedSize()
                             }
+                            Label("Run", systemImage: "play.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
                         }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .help("Run now")
                     .disabled(!hotkey.isEnabled)
                     .accessibilityHint(regError.map { "Registration error: \($0). Runs custom hotkey action." } ?? "Runs custom hotkey action")
                 }
@@ -293,6 +376,121 @@ struct MenuBarView: View {
             coordinator.showMainWindow()
         } else {
             AppDelegate.showMainWindow()
+        }
+    }
+}
+
+/// AppKit rounded-bezel search text field for `MenuBarView` that auto-focuses when attached to a
+/// window (or when `focusNonce` bumps on popover re-open) and routes ↑ / ↓ / Return from its field
+/// editor to the search-results keyboard navigator.
+@MainActor
+private struct MenuBarSearchTextField: NSViewRepresentable {
+    @Binding var text: String
+    var focusNonce: Int
+    var onMoveUp: @MainActor () -> Void
+    var onMoveDown: @MainActor () -> Void
+    var onSubmit: @MainActor () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self, initialFocusNonce: focusNonce)
+    }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = AutoFocusingMenuBarTextField()
+        field.bezelStyle = .roundedBezel
+        field.isBezeled = true
+        field.isEditable = true
+        field.isSelectable = true
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byTruncatingTail
+        field.font = .systemFont(ofSize: NSFont.systemFontSize)
+        field.placeholderString = "Quick search shortcuts…"
+        field.stringValue = text
+        field.delegate = context.coordinator
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setContentHuggingPriority(.required, for: .vertical)
+        field.setContentCompressionResistancePriority(.required, for: .vertical)
+        field.setAccessibilityIdentifier("menubar.search")
+        field.setAccessibilityLabel("Quick search shortcuts")
+        return field
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        if !coordinator.isUpdatingFromField && nsView.stringValue != text {
+            nsView.stringValue = text
+        }
+        if coordinator.lastFocusNonce != focusNonce {
+            coordinator.lastFocusNonce = focusNonce
+            DispatchQueue.main.async {
+                AutoFocusingMenuBarTextField.requestFocus(on: nsView)
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: MenuBarSearchTextField
+        var lastFocusNonce: Int
+        var isUpdatingFromField = false
+
+        init(parent: MenuBarSearchTextField, initialFocusNonce: Int) {
+            self.parent = parent
+            self.lastFocusNonce = initialFocusNonce
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            if let editor = field.currentEditor() as? NSTextView, editor.hasMarkedText() {
+                return
+            }
+            let value = field.stringValue
+            guard parent.text != value else { return }
+            isUpdatingFromField = true
+            parent.text = value
+            isUpdatingFromField = false
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            switch commandSelector {
+            case #selector(NSResponder.moveUp(_:)):
+                parent.onMoveUp()
+                return true
+            case #selector(NSResponder.moveDown(_:)):
+                parent.onMoveDown()
+                return true
+            case #selector(NSResponder.insertNewline(_:)):
+                parent.onSubmit()
+                return true
+            default:
+                return false
+            }
+        }
+    }
+}
+
+private final class AutoFocusingMenuBarTextField: NSTextField {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                Self.requestFocus(on: self)
+            }
+        }
+    }
+
+    @MainActor
+    static func requestFocus(on field: NSTextField) {
+        guard let window = field.window else { return }
+        if field.currentEditor() == nil {
+            window.makeFirstResponder(field)
+        }
+        if let editor = field.currentEditor() {
+            editor.selectedRange = NSRange(location: field.stringValue.utf16.count, length: 0)
         }
     }
 }

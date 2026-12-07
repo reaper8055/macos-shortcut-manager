@@ -49,7 +49,7 @@ struct CustomHotkeyDetailView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: 12) {
                         DetailHeader(
-                            kindLabel: "Custom Global Hotkey",
+                            kindLabel: "Custom Hotkey",
                             systemImage: "bolt.fill",
                             title: current.displayName,
                             subtitle: detailActionSummary(for: current.action)
@@ -60,6 +60,7 @@ struct CustomHotkeyDetailView: View {
                                 Label("Delete", systemImage: "trash")
                             }
                             .fixedSize()
+                            .keyboardShortcut(store.isRecording ? nil : KeyboardShortcut(.delete, modifiers: .command))
                         }
 
                         if isUnreviewedImport {
@@ -227,6 +228,11 @@ struct CustomHotkeyDetailView: View {
         }
     }
 
+    /// "Test Draft" only when the editor holds an action that differs from what is saved.
+    private var testButtonTitle: String {
+        draft.action != lastSynced.action ? "Test Draft" : "Test Action"
+    }
+
     private var saveChangesButton: some View {
         Button("Save Changes") {
             do {
@@ -252,7 +258,7 @@ struct CustomHotkeyDetailView: View {
                 startTestAction()
             }
         } label: {
-            Label(isTesting ? "Running…" : "Test Action", systemImage: "play.fill")
+            Label(isTesting ? "Running…" : testButtonTitle, systemImage: "play.fill")
         }
         .fixedSize()
         .disabled(isTesting || !CustomHotkeyFormValidation.canTest(draft.action))

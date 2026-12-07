@@ -181,4 +181,21 @@ final class MenuBarControllerTests: XCTestCase {
         controller.teardown()
         XCTAssertFalse(controller.isStatusItemVisible)
     }
+
+    func testStatusButtonAppearsDisabledTracksCustomHotkeysPaused() async throws {
+        let store = ShortcutStore.makeTestStore(in: tempDir.url, userDefaults: defaults)
+        store.customHotkeysPaused = false
+        let controller = MenuBarController(store: store, ui: UIState(), userDefaults: defaults)
+        defer { controller.teardown() }
+
+        XCTAssertFalse(controller.statusButtonAppearsDisabled)
+
+        store.customHotkeysPaused = true
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(controller.statusButtonAppearsDisabled, "Paused hotkeys must dim the status item")
+
+        store.customHotkeysPaused = false
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertFalse(controller.statusButtonAppearsDisabled, "Observation must re-arm after the first change")
+    }
 }

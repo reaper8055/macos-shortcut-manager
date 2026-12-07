@@ -8,6 +8,7 @@ struct InlineSearchField: NSViewRepresentable {
     @Binding var text: String
     var placeholder: String = "Search name, category, or key symbol… (⌘F)"
     var focusNonce: Int
+    var resignFocus: Bool = false
     var minFieldWidth: CGFloat = 180
     var onFocusChange: (@MainActor (Bool) -> Void)? = nil
 
@@ -51,6 +52,12 @@ struct InlineSearchField: NSViewRepresentable {
         }
         if coordinator.lastPlaceholder != placeholder {
             applyPlaceholder(to: nsView, coordinator: coordinator)
+        }
+        if resignFocus,
+           let window = nsView.window,
+           let responder = window.firstResponder,
+           (responder === nsView || nsView.currentEditor() != nil) {
+            window.makeFirstResponder(nil)
         }
         if coordinator.lastFocusNonce != focusNonce {
             coordinator.lastFocusNonce = focusNonce

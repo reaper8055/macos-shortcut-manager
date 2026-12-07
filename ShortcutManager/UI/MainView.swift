@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct MainView: View {
@@ -15,6 +16,8 @@ struct MainView: View {
     @State private var filterCache = FilteredEntriesCache()
     @State private var presentedError: PresentableError?
     @State private var pendingEnableReviewHotkey: CustomHotkey?
+    @State private var pendingDeleteEntry: ShortcutEntry?
+    @State private var sortOrder: [ShortcutSortComparator] = []
     @State private var ownedFilterRecorderSession = RecorderSession()
     var filterRecorderSession: RecorderSession? = nil
 
@@ -24,6 +27,13 @@ struct MainView: View {
 
     private var filteredEntries: [ShortcutEntry] {
         filterCache.entries(for: store, ui: ui)
+    }
+
+    private var inspectorBinding: Binding<Bool> {
+        Binding(
+            get: { ui.isInspectorPresented },
+            set: { ui.requestSetInspectorPresented($0) }
+        )
     }
 
     private var reconcileKey: SelectionReconcileKey {
@@ -50,65 +60,9 @@ struct MainView: View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 280)
-        } content: {
+        } detail: {
             VStack(spacing: 0) {
-                if let backgroundError = store.backgroundError {
-                    StatusBanner(
-                        severity: .error,
-                        message: backgroundError.message,
-                        recovery: backgroundError.recovery,
-                        cornerRadius: 0,
-                        actionTitle: "Dismiss"
-                    ) {
-                        store.backgroundError = nil
-                    }
-                    Divider()
-                }
-                if store.needsLogout {
-                    StatusBanner(
-                        severity: .warning,
-                        message: "Some system shortcut changes may require logging out and back in to take effect.",
-                        cornerRadius: 0,
-                        actionTitle: "Dismiss"
-                    ) {
-                        store.needsLogout = false
-                    }
-                    Divider()
-                }
-                if let summary = store.lastImportSummary {
-                    let pendingReviewIDs = store.pendingImportedReviewIDs
-                    if !pendingReviewIDs.isEmpty, let firstID = pendingReviewIDs.first {
-                        let count = pendingReviewIDs.count
-                        let appliedWord = summary.appliedCount == 1 ? "shortcut" : "shortcuts"
-                        let actionWord = count == 1 ? "action" : "actions"
-                        StatusBanner(
-                            severity: .warning,
-                            message: "Imported \(summary.appliedCount) \(appliedWord) — \(count) guarded \(actionWord) imported disabled for review.",
-                            systemImage: "exclamationmark.shield.fill",
-                            cornerRadius: 0,
-                            actionTitle: "Review Disabled (\(count))"
-                        ) {
-                            ui.requestNavigate(
-                                sidebar: .custom,
-                                selecting: ShortcutEntry.id(forCustom: firstID),
-                                clearFilters: true
-                            )
-                        }
-                        Divider()
-                    }
-                }
-                if !store.lastImportWarnings.isEmpty {
-                    StatusBanner(
-                        severity: .warning,
-                        message: importWarningsSummary(store.lastImportWarnings),
-                        recovery: store.lastImportWarnings.count > 1 ? store.lastImportWarnings.joined(separator: " ") : nil,
-                        cornerRadius: 0,
-                        actionTitle: "Dismiss"
-                    ) {
-                        store.lastImportWarnings = []
-                    }
-                    Divider()
-                }
+                TopBannerSlot()
 
                 OmniboxFilterBar(
                     count: filterCount,
@@ -123,7 +77,7 @@ struct MainView: View {
                     ConflictsListView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    entriesTableView(entries: entries)
+                    entriesTableView(entries: entries, showsSourceColumn: sidebar == .all)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
@@ -136,10 +90,11 @@ struct MainView: View {
             }
             .frame(minWidth: 520, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .navigationSplitViewColumnWidth(min: 520, ideal: 580)
-        } detail: {
-            detailPane
-                .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                .navigationSplitViewColumnWidth(min: 360, ideal: 400)
+            .inspector(isPresented: inspectorBinding) {
+                detailPane
+                    .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .inspectorColumnWidth(min: 340, ideal: 380, max: 460)
+            }
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -163,6 +118,17 @@ struct MainView: View {
                     Label("Reload", systemImage: "arrow.clockwise")
                 }
                 .help("Reload shortcuts from macOS preferences (⌘R)")
+
+                Button {
+                    ui.requestSetInspectorPresented(!ui.isInspectorPresented)
+                } label: {
+                    Label(
+                        ui.isInspectorPresented ? "Hide Inspector" : "Show Inspector",
+                        systemImage: "sidebar.right"
+                    )
+                }
+                .help(ui.isInspectorPresented ? "Hide Inspector (⌥⌘I)" : "Show Inspector (⌥⌘I)")
+                .accessibilityIdentifier("toolbar.inspector")
             }
         }
         .sheet(item: $ui.presentedSheet) { sheet in
@@ -187,6 +153,12 @@ struct MainView: View {
         }
         .onChange(of: reconcileKey) { _, _ in
             reconcileSelectionWithVisibleEntries()
+        }
+        .onChange(of: ui.sidebar) { _, newSidebar in
+            // The Source column only exists in All Shortcuts; never keep sorting by a hidden column.
+            if (newSidebar ?? .all) != .all {
+                sortOrder.removeAll { $0.field == .source }
+            }
         }
         .confirmationDialog(
             "Discard Unsaved Changes?",
@@ -240,7 +212,13 @@ struct MainView: View {
         } message: { hotkey in
             Text("“\(hotkey.name)” was imported disabled by Script Guard (\(hotkey.action.kind.label)).\n\n\(hotkey.action.summary)\n\nEnable this hotkey now?")
         }
-        .frame(minWidth: 1080, minHeight: 560)
+        .destructiveConfirmation(
+            item: $pendingDeleteEntry,
+            title: { deleteTitle(for: $0) },
+            message: { deleteMessage(for: $0) },
+            onConfirm: { performDelete($0) }
+        )
+        .frame(minWidth: ui.isInspectorPresented ? 1060 : 740, minHeight: 560)
     }
 
     // MARK: Selection
@@ -266,13 +244,6 @@ struct MainView: View {
 
     // MARK: Subviews
 
-    private func importWarningsSummary(_ warnings: [String]) -> String {
-        if warnings.count == 1, let first = warnings.first {
-            return first
-        }
-        return "\(warnings.count) shortcuts were skipped during profile import."
-    }
-
     static func filterCountLabel(count: Int, isConflicts: Bool) -> String {
         let noun = isConflicts
             ? (count == 1 ? "conflict" : "conflicts")
@@ -281,7 +252,7 @@ struct MainView: View {
     }
 
     @ViewBuilder
-    private func entriesTableView(entries: [ShortcutEntry]) -> some View {
+    private func entriesTableView(entries: [ShortcutEntry], showsSourceColumn: Bool) -> some View {
         if entries.isEmpty {
             emptyEntriesView
         } else {
@@ -289,97 +260,263 @@ struct MainView: View {
                 get: { ui.selectedEntryID },
                 set: { ui.requestSelectEntry($0) }
             )
-            Table(entries, selection: selectionBinding) {
-            TableColumn("Shortcut") { entry in
-                let regError = hotkeyRegistrationError(for: entry)
-                let hasConflict = store.conflictingIDs.contains(entry.id)
-                let isDimmed = isDisabledCustomRow(entry)
-                HStack(spacing: 6) {
-                    if let regError {
-                        let tooltip = hasConflict
-                            ? "\(regError) Also conflicts with another active shortcut."
-                            : regError
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .foregroundStyle(.red)
-                            .help(tooltip)
-                            .accessibilityLabel("Hotkey registration error: \(tooltip)")
-                    } else if hasConflict {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                            .help("Conflicts with another active shortcut")
-                            .accessibilityLabel("Conflicts with another active shortcut")
+            let sortedEntries = ShortcutTableSorting.sorted(
+                entries,
+                using: effectiveSortOrder(showsSourceColumn: showsSourceColumn),
+                categoryName: { store.displayCategory(for: $0) }
+            )
+            if showsSourceColumn {
+                decorated(
+                    Table(sortedEntries, selection: selectionBinding, sortOrder: $sortOrder) {
+                        shortcutColumn
+                        nameColumn
+                        sourceColumn
+                        categoryColumn
+                        enabledColumn
                     }
-                    if let combo = entry.combo {
-                        Text(combo.displayString)
-                            .font(.system(.body, design: .monospaced))
-                            .lineLimit(1)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(.quaternary, in: RoundedRectangle(token: DesignTokens.Radius.micro))
-                    } else {
-                        Text("—")
-                            .foregroundStyle(.tertiary)
-                            .accessibilityLabel("No shortcut assigned")
+                )
+            } else {
+                decorated(
+                    Table(sortedEntries, selection: selectionBinding, sortOrder: $sortOrder) {
+                        shortcutColumn
+                        nameColumn
+                        categoryColumn
+                        enabledColumn
                     }
-                }
-                .opacity(isDimmed ? DesignTokens.Opacity.dimmedRow : 1)
-                .accessibilityElement(children: .combine)
+                )
             }
-            .width(min: 120, ideal: 150, max: 185)
-
-            TableColumn("Name") { entry in
-                let isDimmed = isDisabledCustomRow(entry)
-                let isUnreviewed = isUnreviewedImported(entry)
-                HStack(spacing: 6) {
-                    Text(entry.title)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .layoutPriority(1)
-                        .opacity(isDimmed ? DesignTokens.Opacity.dimmedRow : 1)
-                    if entry.isCustomized, case .system = entry.source {
-                        StatusPill(kind: .modified)
-                    } else if isUnreviewed {
-                        StatusPill(kind: .review)
-                    } else if isDimmed {
-                        StatusPill(kind: .disabled)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-            }
-            .width(min: 180, ideal: 230)
-
-            TableColumn("Source") { entry in
-                Text(entry.source.kindName)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .opacity(isDisabledCustomRow(entry) ? DesignTokens.Opacity.dimmedRow : 1)
-            }
-            .width(min: 62, ideal: 72, max: 90)
-
-            TableColumn("Category") { entry in
-                Text(categoryDisplay(for: entry))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .opacity(isDisabledCustomRow(entry) ? DesignTokens.Opacity.dimmedRow : 1)
-            }
-            .width(min: 95, ideal: 120, max: 170)
-
-            TableColumn("On") { entry in
-                let isAppMenu = isAppMenuEntry(entry)
-                Toggle("", isOn: Binding(
-                    get: { entry.isEnabled },
-                    set: { newValue in toggleEnabled(entry, to: newValue) }
-                ))
-                .labelsHidden()
-                .accessibilityLabel("Enable \(entry.title)")
-                .disabled(isToggleDisabled(for: entry))
-                .appMenuAlwaysEnabledNote(isAppMenu)
-                .frame(maxWidth: .infinity, alignment: .center)
-            }
-            .width(44)
         }
+    }
+
+    /// Sort order with the Source comparator dropped while that column is hidden.
+    private func effectiveSortOrder(showsSourceColumn: Bool) -> [ShortcutSortComparator] {
+        showsSourceColumn ? sortOrder : sortOrder.filter { $0.field != .source }
+    }
+
+    private func decorated<T: View>(_ table: T) -> some View {
+        table
+            .contextMenu(forSelectionType: ShortcutEntry.ID.self) { ids in
+                rowContextMenu(for: ids)
+            } primaryAction: { ids in
+                if let id = ids.first {
+                    ui.requestSelectEntry(id)
+                    ui.isInspectorPresented = true
+                }
+            }
+            .onDeleteCommand {
+                requestDeleteSelectedEntry()
+            }
+    }
+
+    // MARK: Columns
+
+    private var shortcutColumn: some TableColumnContent<ShortcutEntry, ShortcutSortComparator> {
+        TableColumn("Shortcut", sortUsing: ShortcutSortComparator(.shortcut)) { entry in
+            let regError = hotkeyRegistrationError(for: entry)
+            let hasConflict = store.conflictingIDs.contains(entry.id)
+            let isDimmed = isDisabledCustomRow(entry)
+            HStack(spacing: 6) {
+                if let regError {
+                    let tooltip = hasConflict
+                        ? "\(regError) Also conflicts with another active shortcut."
+                        : regError
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .foregroundStyle(.red)
+                        .help(tooltip)
+                        .accessibilityLabel("Hotkey registration error: \(tooltip)")
+                } else if hasConflict {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .help("Conflicts with another active shortcut")
+                        .accessibilityLabel("Conflicts with another active shortcut")
+                }
+                if let combo = entry.combo {
+                    Text(combo.displayString)
+                        .font(.system(.body, design: .monospaced))
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.quaternary, in: RoundedRectangle(token: DesignTokens.Radius.micro))
+                } else {
+                    Text("—")
+                        .foregroundStyle(.tertiary)
+                        .accessibilityLabel("No shortcut assigned")
+                }
+            }
+            .opacity(isDimmed ? DesignTokens.Opacity.dimmedRow : 1)
+            .accessibilityElement(children: .combine)
+        }
+        .width(min: 120, ideal: 150, max: 185)
+    }
+
+    private var nameColumn: some TableColumnContent<ShortcutEntry, ShortcutSortComparator> {
+        TableColumn("Name", sortUsing: ShortcutSortComparator(.name)) { entry in
+            let isDimmed = isDisabledCustomRow(entry)
+            let isUnreviewed = isUnreviewedImported(entry)
+            HStack(spacing: 6) {
+                Text(entry.title)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
+                    .opacity(isDimmed ? DesignTokens.Opacity.dimmedRow : 1)
+                if entry.isCustomized, case .system = entry.source {
+                    StatusPill(kind: .modified)
+                } else if isUnreviewed {
+                    StatusPill(kind: .review)
+                } else if isDimmed {
+                    StatusPill(kind: .disabled)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
+        .width(min: 180, ideal: 230)
+    }
+
+    private var sourceColumn: some TableColumnContent<ShortcutEntry, ShortcutSortComparator> {
+        TableColumn("Source", sortUsing: ShortcutSortComparator(.source)) { entry in
+            Text(entry.source.kindName)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .width(min: 62, ideal: 72, max: 90)
+    }
+
+    private var categoryColumn: some TableColumnContent<ShortcutEntry, ShortcutSortComparator> {
+        TableColumn("Category", sortUsing: ShortcutSortComparator(.category)) { entry in
+            Text(categoryDisplay(for: entry))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .width(min: 95, ideal: 120, max: 170)
+    }
+
+    private var enabledColumn: some TableColumnContent<ShortcutEntry, ShortcutSortComparator> {
+        TableColumn("On", sortUsing: ShortcutSortComparator(.enabled)) { entry in
+            let isAppMenu = isAppMenuEntry(entry)
+            Toggle("", isOn: Binding(
+                get: { entry.isEnabled },
+                set: { newValue in toggleEnabled(entry, to: newValue) }
+            ))
+            .labelsHidden()
+            .accessibilityLabel("Enable \(entry.title)")
+            .disabled(isToggleDisabled(for: entry))
+            .appMenuAlwaysEnabledNote(isAppMenu)
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .width(44)
+    }
+
+    // MARK: Row actions
+
+    @ViewBuilder
+    private func rowContextMenu(for ids: Set<ShortcutEntry.ID>) -> some View {
+        if ids.count == 1, let id = ids.first, let entry = store.entry(id: id) {
+            if let combo = entry.combo {
+                Button("Copy Shortcut") {
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    pasteboard.setString(combo.displayString, forType: .string)
+                }
+            }
+            if !isToggleDisabled(for: entry) {
+                Button(entry.isEnabled ? "Disable" : "Enable") {
+                    toggleEnabled(entry, to: !entry.isEnabled)
+                }
+            }
+            if case .system(let systemID) = entry.source, entry.isCustomized, !entry.isReadOnly {
+                Button("Reset to macOS Default") {
+                    do {
+                        try store.resetSystemShortcut(id: systemID)
+                    } catch {
+                        presentedError = PresentableError(error)
+                    }
+                }
+            }
+            if let appURL = applicationURL(for: entry) {
+                Button("Reveal Application in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([appURL])
+                }
+            }
+            if isDeletable(entry) {
+                Divider()
+                Button("Delete…", role: .destructive) {
+                    pendingDeleteEntry = entry
+                }
+            }
+        }
+    }
+
+    private func isDeletable(_ entry: ShortcutEntry) -> Bool {
+        switch entry.source {
+        case .custom, .appMenu: true
+        case .system: false
+        }
+    }
+
+    /// Bundle location of the application an entry belongs to / launches, when it is installed.
+    private func applicationURL(for entry: ShortcutEntry) -> URL? {
+        let bundleID: String
+        switch entry.source {
+        case .appMenu(let domain, _):
+            guard domain != PreferenceDomains.global else { return nil }
+            bundleID = domain
+        case .custom(let uuid):
+            guard let hotkey = store.customHotkey(id: uuid), hotkey.action.kind == .launchApp else { return nil }
+            bundleID = hotkey.action.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .system:
+            return nil
+        }
+        guard !bundleID.isEmpty else { return nil }
+        return store.installedApps.first(where: { $0.bundleID == bundleID })?.url
+            ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+    }
+
+    /// ⌫ on the table: asks to delete the selected app-menu / custom entry.
+    private func requestDeleteSelectedEntry() {
+        guard !store.isRecording,
+              ui.presentedSheet == nil,
+              pendingDeleteEntry == nil,
+              let id = ui.selectedEntryID,
+              let entry = store.entry(id: id),
+              isDeletable(entry) else { return }
+        pendingDeleteEntry = entry
+    }
+
+    private func deleteTitle(for entry: ShortcutEntry) -> String {
+        if case .custom = entry.source { return "Delete Custom Hotkey?" }
+        return "Delete App Menu Shortcut?"
+    }
+
+    private func deleteMessage(for entry: ShortcutEntry) -> String {
+        if case .custom = entry.source {
+            return "Are you sure you want to delete “\(entry.title)”?"
+        }
+        return "This will remove the custom shortcut for “\(entry.title)” in \(entry.category)."
+    }
+
+    private func performDelete(_ entry: ShortcutEntry) {
+        // The detail helpers clear the unsaved-edits flag; only the selected entry owns that draft.
+        let preservedDirtyFlag = ui.hasUnsavedDetailEdits
+        let ownsDraft = ui.selectedEntryID == entry.id
+        switch entry.source {
+        case .custom(let uuid):
+            presentedError = CustomHotkeyDetailView.performDelete(id: uuid, store: store, ui: ui)
+            if !ownsDraft { ui.hasUnsavedDetailEdits = preservedDirtyFlag }
+        case .appMenu(let domain, let menuTitle):
+            Task {
+                let error = await AppMenuShortcutDetailView.performDelete(
+                    domain: domain,
+                    menuTitle: menuTitle,
+                    store: store,
+                    ui: ui
+                )
+                if !ownsDraft { ui.hasUnsavedDetailEdits = preservedDirtyFlag }
+                presentedError = error
+            }
+        case .system:
+            break
         }
     }
 

@@ -21,6 +21,7 @@ enum PendingNavigation: Equatable {
     case selectEntry(String?)
     case selectSidebar(SidebarItem?)
     case navigate(sidebar: SidebarItem?, entryID: String?, clearFilters: Bool)
+    case hideInspector
 }
 
 /// UI-only state shared between the main window, menu bar and commands.
@@ -40,6 +41,10 @@ final class UIState {
     var hasUnsavedDetailEdits = false
     var pendingNavigation: PendingNavigation?
     var discardDraftNonce = 0
+    /// Whether the trailing detail inspector of the main window is shown.
+    var isInspectorPresented = true
+    /// Bumped by the menu bar controller each time the popover opens so its search field takes focus.
+    var menuBarFocusNonce = 0
 
     var filterCriteria: ShortcutFilterCriteria {
         ShortcutFilterCriteria(
@@ -116,6 +121,17 @@ final class UIState {
         }
     }
 
+    /// Shows or hides the inspector. Hiding it tears down the detail editor, so unsaved edits are
+    /// protected behind the same discard confirmation as other navigation.
+    func requestSetInspectorPresented(_ presented: Bool) {
+        guard presented != isInspectorPresented else { return }
+        if !presented, hasUnsavedDetailEdits {
+            pendingNavigation = .hideInspector
+        } else {
+            isInspectorPresented = presented
+        }
+    }
+
     func requestSelectSidebar(_ item: SidebarItem?) {
         guard item != sidebar else { return }
         if hasUnsavedDetailEdits {
@@ -159,6 +175,8 @@ final class UIState {
             sidebar = item
         case .navigate(let targetSidebar, let entryID, let clearFilters):
             applyNavigation(sidebar: targetSidebar, entryID: entryID, clearFilters: clearFilters)
+        case .hideInspector:
+            isInspectorPresented = false
         }
     }
 

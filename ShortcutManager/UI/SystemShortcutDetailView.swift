@@ -33,16 +33,7 @@ struct SystemShortcutDetailView: View {
                 systemImage: "apple.logo",
                 title: entry.title,
                 subtitle: entry.category
-            ) {
-                if let systemID {
-                    Text("ID #\(systemID)")
-                        .font(.caption.monospaced())
-                        .fixedSize()
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(.quaternary, in: Capsule())
-                }
-            }
+            )
             .padding(20)
 
             Divider()
@@ -53,6 +44,10 @@ struct SystemShortcutDetailView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(20)
+                if let systemID {
+                    symbolicIDRow(systemID)
+                        .padding(.horizontal, 20)
+                }
                 Spacer(minLength: 0)
             } else if let id = systemID {
                 Form {
@@ -110,6 +105,8 @@ struct SystemShortcutDetailView: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
+
+                        symbolicIDRow(id)
                     }
 
                     if entry.isCustomized {
@@ -137,6 +134,19 @@ struct SystemShortcutDetailView: View {
         .onAppear { syncFromEntry() }
         .onChange(of: entry) { _, _ in syncFromEntry() }
         .errorAlert($presentedError)
+    }
+
+    /// Low-emphasis info row for the `com.apple.symbolichotkeys` identifier.
+    private func symbolicIDRow(_ id: Int) -> some View {
+        LabeledContent {
+            Text("\(id)")
+                .font(.system(.body, design: .monospaced))
+                .foregroundStyle(.secondary)
+        } label: {
+            Text("Symbolic Hotkey ID")
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityIdentifier("detail.symbolicHotkeyID")
     }
 
     private func syncFromEntry() {

@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import Observation
 import SwiftUI
 
 /// Manages the menu bar `NSStatusItem` and `NSPopover` so both left-click and right-click
@@ -33,6 +34,8 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
     var isPopoverShown: Bool { popover.isShown }
     var isStatusItemVisible: Bool { statusItem?.isVisible ?? false }
+    /// Mirrors `store.customHotkeysPaused` on the status button (dimmed while custom hotkeys are paused).
+    var statusButtonAppearsDisabled: Bool { statusItem?.button?.appearsDisabled ?? false }
 
     /// Convenience for callers (and tests) that only have a store and UI state.
     convenience init(
@@ -85,6 +88,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         self.statusItem = item
 
         applySettingsFromDefaults()
+        syncPausedAppearance()
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
             object: userDefaults,
@@ -168,6 +172,21 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         }
     }
 
+    /// Keeps `statusItem.button.appearsDisabled` equal to `store.customHotkeysPaused`, re-arming the
+    /// observation after every change (`withObservationTracking` fires once, before the new value lands).
+    private func syncPausedAppearance() {
+        guard !isTornDown else { return }
+        let store = coordinator.store
+        statusItem?.button?.appearsDisabled = store.customHotkeysPaused
+        withObservationTracking {
+            _ = store.customHotkeysPaused
+        } onChange: { [weak self] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.syncPausedAppearance() }
+            }
+        }
+    }
+
     @objc private func handleStatusBarButtonClick(_ sender: Any?) {
         togglePopover()
     }
@@ -222,6 +241,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
                 guard let self, !self.isTornDown, self.popover.isShown else { return }
                 NSApp.activate()
                 self.popover.contentViewController?.view.window?.makeKeyAndOrderFront(nil)
+                self.coordinator.ui.menuBarFocusNonce &+= 1
             }
         }
     }

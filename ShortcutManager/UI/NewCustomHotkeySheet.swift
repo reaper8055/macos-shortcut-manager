@@ -43,7 +43,7 @@ struct NewCustomHotkeySheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("New Custom Global Hotkey")
+            Text("New Custom Hotkey")
                 .font(.title3.bold())
                 .padding(20)
 

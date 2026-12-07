@@ -22,7 +22,7 @@ final class MainViewLayoutTests: XCTestCase, UILayoutTestHarness {
         )
         defer { window.orderOut(nil) }
 
-        XCTAssertGreaterThanOrEqual(window.minSize.width, 1020)
+        XCTAssertGreaterThanOrEqual(window.minSize.width, 1060, "Inspector-on minimum: sidebar 200 + content 520 + inspector 340")
         XCTAssertGreaterThanOrEqual(window.minSize.height, 560)
 
         window.setContentSize(NSSize(width: max(1080, window.minSize.width), height: max(560, window.minSize.height)))
@@ -139,7 +139,7 @@ final class MainViewLayoutTests: XCTestCase, UILayoutTestHarness {
             XCTAssertLessThanOrEqual(frame.maxX, 580)
         }
 
-        // 3. MainView stacked banners keep Filter by key pinned when recording starts
+        // 3. MainView TopBannerSlot consolidates all 4 notices to 1 + "+3 more" and keeps Filter by key pinned when recording
         store.backgroundError = PresentableError(title: "Sync Error", message: "Background sync failed")
         store.needsLogout = true
         store.customHotkeysPaused = true
@@ -151,6 +151,10 @@ final class MainViewLayoutTests: XCTestCase, UILayoutTestHarness {
             skippedMessages: ["Warning 1"]
         )
         store.lastImportWarnings = ["Warning 1", "Warning 2"]
+        XCTAssertEqual(
+            TopBannerSlot.activeKinds(in: store),
+            [.backgroundError, .pendingReview, .importWarnings, .needsLogout]
+        )
         let ui = UIState()
         let filterSession = RecorderSession()
         let (mainWindow, _) = hostInWindow(
@@ -160,6 +164,17 @@ final class MainViewLayoutTests: XCTestCase, UILayoutTestHarness {
             size: NSSize(width: 1080, height: 620)
         )
         defer { mainWindow.orderOut(nil) }
+
+        XCTAssertNotNil(
+            axElementFrame(identifier: "banner.moreToggle", inView: mainWindow.contentView),
+            "Consolidated TopBannerSlot must expose banner.moreToggle when multiple banners are active"
+        )
+        let bannerAXTexts = Set(accessibilityTextValues(in: mainWindow).map(\.text))
+        XCTAssertTrue(bannerAXTexts.contains("+3 more"))
+        XCTAssertFalse(
+            bannerAXTexts.contains(where: { $0.contains("logging out and back in") }),
+            "Lower-priority needsLogout banner must stay collapsed behind +3 more"
+        )
 
         let filterInitialFrame = try omniboxKeyFilterFrame(in: mainWindow.contentView)
         filterSession.start(store: store, interpreter: KeyEventInterpreter(requireModifier: false)) { _ in }

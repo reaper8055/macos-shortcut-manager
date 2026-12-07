@@ -1392,20 +1392,21 @@ final class UIEndToEndFlowTests: XCTestCase, UILayoutTestHarness {
         XCTAssertEqual(store.unreviewedImportedHotkeyIDs, [guardedScript.id])
         XCTAssertEqual(store.pendingImportedReviewIDs, [guardedScript.id])
 
-        // 3. MainView renders both review banner and skipped-warnings banner, and clears each independently
+        // 3. MainView shows ONE top banner (review > warnings) plus a "+N more" disclosure, and clears each independently
         ui.selectedEntryID = ShortcutEntry.id(forCustom: guardedScript.id)
+        XCTAssertEqual(TopBannerSlot.activeKinds(in: store), [.pendingReview, .importWarnings])
         pumpRunLoop()
         mainWindow.layoutIfNeeded()
         mainWindow.displayIfNeeded()
-        let topBothBanners = entriesTableView(in: mainWindow.contentView)?.enclosingScrollView?.superview?.frame.minY ?? 0
-        XCTAssertGreaterThan(topBothBanners, 100, "Both summary and skipped-warnings banners must offset table top")
+        let topCollapsed = entriesTableView(in: mainWindow.contentView)?.enclosingScrollView?.superview?.frame.minY ?? 0
+        XCTAssertGreaterThan(topCollapsed, 60, "Highest-priority banner plus disclosure must offset table top")
 
         store.lastImportWarnings = []
         pumpRunLoop()
         mainWindow.layoutIfNeeded()
         mainWindow.displayIfNeeded()
         let topSummaryOnly = entriesTableView(in: mainWindow.contentView)?.enclosingScrollView?.superview?.frame.minY ?? 0
-        XCTAssertLessThan(topSummaryOnly, topBothBanners)
+        XCTAssertLessThan(topSummaryOnly, topCollapsed, "Disclosure row must disappear when a single banner remains")
         XCTAssertGreaterThan(topSummaryOnly, 60, "Summary review banner must offset table top after warnings are dismissed")
 
         // ProfilesSettingsTab mounts cleanly and shows Last Import review banner button

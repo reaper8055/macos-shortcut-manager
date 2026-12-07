@@ -94,6 +94,7 @@ struct AppMenuShortcutDetailView: View {
                             }
                             .fixedSize()
                             .disabled(isBusy)
+                            .keyboardShortcut(store.isRecording ? nil : KeyboardShortcut(.delete, modifiers: .command))
                         }
 
                         if hasExternalUpdate {

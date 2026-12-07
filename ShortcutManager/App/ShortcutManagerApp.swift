@@ -133,12 +133,21 @@ private struct ShortcutCommands: Commands {
             .disabled(ui.presentedSheet != nil)
         }
         CommandGroup(after: .toolbar) {
+            Button(ui.isInspectorPresented ? "Hide Inspector" : "Show Inspector") {
+                ensureMainWindow()
+                ui.requestSetInspectorPresented(!ui.isInspectorPresented)
+            }
+            .keyboardShortcut("i", modifiers: [.command, .option])
+            .disabled(store.isRecording)
+            Divider()
             Button("Reload Shortcuts") { Task { await store.reloadAll() } }
                 .keyboardShortcut("r")
             Divider()
             Button(store.customHotkeysPaused ? "Resume Custom Hotkeys" : "Pause Custom Hotkeys") {
                 store.customHotkeysPaused.toggle()
             }
+            .keyboardShortcut("p", modifiers: [.command, .option])
+            .disabled(store.isRecording)
         }
     }
 }
