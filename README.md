@@ -2,6 +2,8 @@
 
 A native SwiftUI macOS application (main window + menu bar icon) that lets you inspect, search, create, and manage all OS-level keyboard shortcuts in one place — built with **zero third-party dependencies** using only Apple's system frameworks.
 
+**[Features](#features)** · **[Permissions & Privacy](#permissions--privacy)** · **[Building & Running](#building--running)** · **[AI Disclosure](AI_DISCLOSURE.md)**
+
 ## Features
 
 1. **System Shortcuts (`com.apple.symbolichotkeys`)** — View, rebind, enable/disable, or reset shortcuts from *System Settings → Keyboard → Keyboard Shortcuts* (Mission Control, Spotlight, Screenshots, Accessibility, Input Sources, Spaces). Changes apply immediately via `activateSettings -u`.
@@ -47,3 +49,11 @@ You can also open `ShortcutManager.xcodeproj` directly in Xcode.
 make site       # Serve docs/ locally at http://localhost:8080 (override with PORT=...)
 make test-site  # Syntax-check docs/app.js and run docs/verify.test.mjs
 ```
+
+## AI Disclosure
+
+Shortcut Manager is developed in **Google Antigravity** using **Google Gemini** and **Anthropic Claude (Opus & Sonnet)** models, with human-directed architecture, UX design, security boundaries, and code review across phased implementation, hardening, and testing iterations.
+
+The shipped macOS app itself contains **no AI/LLM features, SDKs, or network calls** — it runs 100% locally using Apple's native system frameworks.
+
+For a full breakdown of tools, models, human-vs-AI responsibilities, and verification safeguards, see **[AI_DISCLOSURE.md](AI_DISCLOSURE.md)**.
